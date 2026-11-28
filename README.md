@@ -1,4 +1,20 @@
 # ClaudeX
+
+## 可執行版本 0.1.0
+
+ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作，宿主可透過本機 stdio MCP 查少量相關經驗及送候選。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
+
+```sh
+python3 -m claudex --version
+python3 acceptance/demo.py
+python3 -m unittest discover -s tests -v
+```
+
+示範會在臨時目錄建立合成記憶庫，提交並審查三條經驗，依估算或原型任務取回不同結果，再進行健康檢查。換成自己的記憶庫前，請先選擇獨立、僅限本人或授權團隊存取的目錄。[安裝、CLI 與 MCP](docs/usage.md) · [Git 與同步](docs/git.md) · [還原與宿主設定](docs/restore.md) · [審查與證據](docs/pool.md)
+
+首版實機驗收仍有缺項。請以[驗收報告](docs/acceptance.md)、[需求矩陣](docs/requirements.csv)及[開發進度](PROGRESS.md)核對目前可用範圍。下方保留原始產品規格與當時的規劃狀態。
+
+## 原始規格
 獨立的跨 Agent 記憶與工作環境還原工具。換電腦或換 Agent，已確認的工作規則、專案決策、踩雷教訓和核准工具仍能用，不必重講或重新找套件。
 
 **首發目標：Claude（先以 Claude Desktop 驗證）、Codex、Antigravity。** Claude Code 的 hooks 是獨立相容性項，不用 Desktop 的測試代替。所有內容為規劃，未開始開發，未承諾任何宿主功能已實測。

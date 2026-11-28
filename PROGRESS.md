@@ -22,3 +22,16 @@
 - 實機門檻為指定版本宿主實際查詢與送件，Windows 還原和三個 Git 後端逐項計分；部分成功必須列可重跑的未通過項目。
 
 實作、套件、測試案例及報告僅進產品庫；實驗在臨時目錄使用合成資料。既有私人庫不在授權內。開工基準時本機可找到 Codex CLI 0.172.0-alpha.2；Claude Desktop、Antigravity、Windows 與已授權的私人 GitHub／Forgejo 端點仍待實證。
+
+## 交付結果
+
+| 階段 | 已核實版本與證據 | 後續或阻塞 |
+|---|---|---|
+| 1 規格與基準 | [19da475](https://github.com/jaylooloomi/ClaudeX/commit/19da4752af84e3598b37fefc6d6a57b55300b76e)，102 列，八份文件 444 行分段回查 | 依矩陣實作與測試 |
+| 2 共用核心 | [65047e2](https://github.com/jaylooloomi/ClaudeX/commit/65047e2636e07ca76465276b06315375c42d9fcf)，38 項回歸全數通過；CLI、MCP、Git、檢索、固定還原及歷史匯入 | 核對實際案例、修正重複糾正分支 |
+| 3 驗收／修正 | [a1e2a3b](https://github.com/jaylooloomi/ClaudeX/commit/a1e2a3b8b05dea3d666d38993c39bf61f52b0d1e)，39 項回歸全過、套件離線安裝、Qt 原型、兩個估算案例、10,000 條量測 | 指定宿主、乾淨 Windows、私有遠端與模型總用量仍有缺口 |
+| 4 交付核對 | 含本段之版本只更新入口、矩陣與交付文件。重讀原七份規格；所有條款及實作歸屬可在矩陣雙向查核 | 以專用合成環境補實機驗收，重跑 06 所列流程 |
+
+首版 92 列中，77 列通過、1 列部分驗證、14 列受阻。另 10 列屬後續、待決或參考。部分驗證的 CASE-07 已驗可點原型及規則修正，布局與風格仍待真人判斷。受阻項保留個別已通過的子步驟。沒有獨立列為失敗或完全未測的項目；受阻列所需的實機步驟仍未測。[逐列證據](docs/requirements.csv) · [詳細驗收報告](docs/acceptance.md)
+
+Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建立具有上一階段為親代的正常 commit，並以預期舊 SHA 快轉 main。各階段在 Dot VM 用標準 Git 重新抓回核對 commit 和 tree。開發期間只操作指定的公開產品 repo 及本機合成測試庫。未部署服務、未發布套件或建立 GitHub Release。
