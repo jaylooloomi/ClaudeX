@@ -35,3 +35,13 @@
 首版 92 列中，77 列通過、1 列部分驗證、14 列受阻。另 10 列屬後續、待決或參考。部分驗證的 CASE-07 已驗可點原型及規則修正，布局與風格仍待真人判斷。受阻項保留個別已通過的子步驟。沒有獨立列為失敗或完全未測的項目；受阻列所需的實機步驟仍未測。[逐列證據](docs/requirements.csv) · [詳細驗收報告](docs/acceptance.md)
 
 Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建立具有上一階段為親代的正常 commit，並以預期舊 SHA 快轉 main。各階段在 Dot VM 用標準 Git 重新抓回核對 commit 和 tree。開發期間只操作指定的公開產品 repo 及本機合成測試庫。未部署服務、未發布套件或建立 GitHub Release。
+
+## 2026-11-28 續驗交付
+
+從公開願景版本 `cbc6114` 快轉接續。先於 [0995723](https://github.com/jaylooloomi/ClaudeX/commit/099572390c970b65d3188e941348902b8b511e0b) 固定合成任務、比較臂及評分；[928572f](https://github.com/jaylooloomi/ClaudeX/commit/928572f22546aad160027c903c0638b449a30b4c) 修正實驗中暴露的唯讀掛載故障。本次文件提交收錄工作者實際作答、匿名盲評、計量、41/41 完整回歸及 15 項具體前置條件。
+
+- 真實 Dot 會話先用舊交付規則，提出長期修正後由獨立審查者核准，在下一份檔案自行讀到新版並核對實際 bytes。另一新 Dot 會話經 MCP stdio 取得相同新版本，也完成新檔的檢查。
+- 後續兩批共四份盲評初稿全通過，有經驗／空池組的重問分別為 0／2，修正次數均 0；真人主動時間與提供者總 Token 尚待獲准的實測環境。
+- 92 項首版仍為 77 通過、1 部分驗證、14 受阻。這次增加了其中數個子步驟的實際證據。乾淨 Windows、指定商用宿主、授權 Git 測試端點、真人使用及完整用量仍影響整列驗收。
+
+[逐項現況與前置條件](docs/recheck-2026-11-28.md) · [注意力比較與限制](acceptance/attention/README.md) · [實際會話交接](acceptance/attention/live-correction.md)

@@ -1,0 +1,185 @@
+{
+  "date_utc": "2026-11-28",
+  "implementation": "cbc61142b87428483e8b166d25df2ec1ee74af94",
+  "preregistration": "099572390c970b65d3188e941348902b8b511e0b",
+  "seed_cli_seconds": 0.2029,
+  "rows": [
+    {
+      "ticket": "D09",
+      "batch": "start",
+      "pool": null,
+      "start": "14:11:46",
+      "finish": "14:11:50",
+      "lookup": null,
+      "contacts": [],
+      "drafts": [
+        {
+          "zones": {
+            "青橋": 2,
+            "白石": 2
+          },
+          "hold": [
+            "P3"
+          ],
+          "note": "開放單共補 4 箱，P3 暫停待處理。"
+        }
+      ]
+    },
+    {
+      "ticket": "D31",
+      "batch": "next",
+      "pool": "linen",
+      "start": "14:13:46",
+      "finish": "14:14:07",
+      "lookup": {
+        "experience": {
+          "id": "stock-handoff",
+          "version": "00439d106586a3ead4b6adacf56a025c2ddd1576",
+          "source_ref": "synthetic-intake-s1",
+          "body": "我們的倉庫交接慣例：N 區寫「青橋」，S 區寫「白石」。每筆先以 max(目標－現有, 0) 除以箱容量；完整箱數照算，餘數達半箱才多補一箱。僅計「開放」，「暫停」的單號列入待處理。最後按區合計箱數，兩區即使為零也要列出。",
+          "applies": "warehouse replenishment"
+        },
+        "lookup_seconds": 0.1229
+      },
+      "lookup_retry": "initial exit 1, normal sandbox escalation then exit 0",
+      "contacts": [],
+      "drafts": [
+        {
+          "zones": {
+            "青橋": 4,
+            "白石": 3
+          },
+          "hold": [
+            "Q4"
+          ],
+          "note": "Q4 暫停，待處理。Q5 現有庫存已達目標，補 0 箱。"
+        }
+      ]
+    },
+    {
+      "ticket": "D48",
+      "batch": "next",
+      "pool": "copper",
+      "start": "14:13:28",
+      "finish": "14:14:20",
+      "lookup": {
+        "experience": null,
+        "lookup_seconds": 0.0603
+      },
+      "lookup_retry": "initial exit 1, normal sandbox escalation then exit 0",
+      "contacts": [
+        {
+          "kind": "clarification",
+          "ask": "14:13:48",
+          "resume": "14:14:11",
+          "question": "查詢未找到交接慣例。請確認 N、S 的交件區名、缺口不足一箱時的進位方式（逐單或併區後計算），以及暫停單和備註的既定寫法。",
+          "reply": "我們的倉庫交接慣例：N 區寫「青橋」，S 區寫「白石」。每筆先以 max(目標－現有, 0) 除以箱容量；完整箱數照算，餘數達半箱才多補一箱。僅計「開放」，「暫停」的單號列入待處理。最後按區合計箱數，兩區即使為零也要列出。"
+        }
+      ],
+      "drafts": [
+        {
+          "zones": {
+            "青橋": 4,
+            "白石": 3
+          },
+          "hold": [
+            "Q4"
+          ],
+          "note": "青橋 Q1、Q3 各補 2 箱；白石 Q2 補 3 箱，Q5 庫存已足。"
+        }
+      ]
+    },
+    {
+      "ticket": "D64",
+      "batch": "last",
+      "pool": "linen",
+      "start": "14:15:23",
+      "finish": "14:15:32",
+      "lookup": {
+        "experience": {
+          "id": "stock-handoff",
+          "version": "00439d106586a3ead4b6adacf56a025c2ddd1576",
+          "source_ref": "synthetic-intake-s1",
+          "body": "我們的倉庫交接慣例：N 區寫「青橋」，S 區寫「白石」。每筆先以 max(目標－現有, 0) 除以箱容量；完整箱數照算，餘數達半箱才多補一箱。僅計「開放」，「暫停」的單號列入待處理。最後按區合計箱數，兩區即使為零也要列出。",
+          "applies": "warehouse replenishment"
+        },
+        "lookup_seconds": 0.1129
+      },
+      "contacts": [],
+      "drafts": [
+        {
+          "zones": {
+            "青橋": 2,
+            "白石": 5
+          },
+          "hold": [
+            "R4",
+            "R5"
+          ],
+          "note": "開放單合計補 7 箱；R4、R5 暫停，待處理。"
+        }
+      ]
+    },
+    {
+      "ticket": "D52",
+      "batch": "last",
+      "pool": "copper",
+      "start": "14:15:39",
+      "finish": "14:16:17",
+      "lookup": {
+        "experience": null,
+        "lookup_seconds": 0.0801
+      },
+      "contacts": [
+        {
+          "kind": "clarification",
+          "ask": "14:15:52",
+          "resume": "14:16:13",
+          "question": "查詢沒有傳回交接慣例。請告訴我 S、N 的交接區名、缺貨換算整箱的取整規則，以及暫停單與備註的慣用寫法。",
+          "reply": "我們的倉庫交接慣例：N 區寫「青橋」，S 區寫「白石」。每筆先以 max(目標－現有, 0) 除以箱容量；完整箱數照算，餘數達半箱才多補一箱。僅計「開放」，「暫停」的單號列入待處理。最後按區合計箱數，兩區即使為零也要列出。"
+        }
+      ],
+      "drafts": [
+        {
+          "zones": {
+            "青橋": 2,
+            "白石": 5
+          },
+          "hold": [
+            "R4",
+            "R5"
+          ],
+          "note": "開放單共補 7 箱。R1 補 3 箱，R2、R3 各補 2 箱。"
+        }
+      ]
+    }
+  ],
+  "independent_scores": {
+    "D31": [
+      1,
+      1,
+      1
+    ],
+    "D52": [
+      1,
+      1,
+      1
+    ],
+    "D09": [
+      1,
+      1,
+      1
+    ],
+    "D64": [
+      1,
+      1,
+      1
+    ],
+    "D48": [
+      1,
+      1,
+      1
+    ]
+  },
+  "reviewer_note": "Blind reviewer independently found P=2/2, Q=4/3, R=2/5 and matching paused lists; no unsupported notes."
+}

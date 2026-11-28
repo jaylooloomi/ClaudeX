@@ -169,3 +169,7 @@ python -m claudex --repo "$pool" --scope global index --json '{"limit":5}' > "$v
 ```
 
 已用兩個合成條目、兩種 scope 實際寫出新檔，以字串逐項比對來源正文前 120 字、可見 ID、Markdown 路徑與另一專案 ID 的排除結果。原有庫內 `MEMORY.md` 保留安裝入口；跨 scope 共用一份含私人摘要的目錄會暴露條目資料。此取捨將含摘要的檔案放在獲授權的本機目錄。
+
+## 同日注意力續驗
+
+公開願景提交 [cbc6114](https://github.com/jaylooloomi/ClaudeX/commit/cbc61142b87428483e8b166d25df2ec1ee74af94) 強調以實際投入及操作衡量注意力。沿 CASE-12 增加一組配對盲評，不變更原 102 列分母。15 個待完成項均已重新檢查。實際 Dot 同會話的下一次交付及新會話接手有了行為證據；跨指定宿主與真人測量仍按原門檻判定。[逐項前置條件](recheck-2026-11-28.md) · [盲評結果](../acceptance/attention/README.md)

@@ -1,5 +1,7 @@
 # ClaudeX 0.1.0 驗收報告
 
+**同日續驗**已逐項核對原有 14 個受阻項與 1 個部分驗證項，並修復唯讀環境的索引問題，修正後完整回歸 41/41。另以相同提示執行注意力盲評，並在實際 Dot 會話驗證長期修正後的下一次交件。下文保留首次交付的原始數據。[續驗逐項表](recheck-2026-11-28.md) · [注意力比較](../acceptance/attention/README.md) · [修正後回歸](../acceptance/attention/regression.txt)
+
 2026-11-28，Dot Linux x86_64 VM。Python 3.12.14、Git 2.56.1、SQLite 3.53.1。可交付範圍為本機 CLI、stdio MCP、Markdown/Git 共用經驗庫、版本還原與合成驗收套件。**整體首版驗收仍受阻**。平台逐項結果見下表。規格以 [b84a5b0](https://github.com/jaylooloomi/ClaudeX/tree/b84a5b008aed45d01fd7a78094158144243ffca1) 為基準，需求數和每條狀態以[追蹤矩陣](requirements.csv)與[統計及核對紀錄](traceability.md)為準。
 
 ## 從產品入口重跑

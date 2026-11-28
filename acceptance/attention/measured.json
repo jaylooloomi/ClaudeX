@@ -1,0 +1,138 @@
+{
+  "tokenizer": "cl100k_base",
+  "human_active_time_s": null,
+  "provider_total_tokens": null,
+  "paired_gate": true,
+  "sessions": [
+    {
+      "ticket": "D09",
+      "batch": "start",
+      "pool": null,
+      "quality": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "repeated_clarifications": 0,
+      "corrections": 0,
+      "elapsed_s": 4,
+      "wait_s": 0,
+      "agent_segment_s": 4,
+      "successful_cli_s": null,
+      "followup_read_chars": 0,
+      "followup_reply_chars": 0,
+      "followup_proxy_s_8_to_4_cps": [
+        0.0,
+        0.0
+      ],
+      "boundary_in_tokens": 247,
+      "boundary_out_tokens": 50
+    },
+    {
+      "ticket": "D31",
+      "batch": "next",
+      "pool": "linen",
+      "quality": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "repeated_clarifications": 0,
+      "corrections": 0,
+      "elapsed_s": 21,
+      "wait_s": 0,
+      "agent_segment_s": 21,
+      "successful_cli_s": 0.1229,
+      "followup_read_chars": 0,
+      "followup_reply_chars": 0,
+      "followup_proxy_s_8_to_4_cps": [
+        0.0,
+        0.0
+      ],
+      "boundary_in_tokens": 336,
+      "boundary_out_tokens": 63
+    },
+    {
+      "ticket": "D48",
+      "batch": "next",
+      "pool": "copper",
+      "quality": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "repeated_clarifications": 1,
+      "corrections": 0,
+      "elapsed_s": 52,
+      "wait_s": 23,
+      "agent_segment_s": 29,
+      "successful_cli_s": 0.0603,
+      "followup_read_chars": 59,
+      "followup_reply_chars": 106,
+      "followup_proxy_s_8_to_4_cps": [
+        20.625,
+        41.25
+      ],
+      "boundary_in_tokens": 288,
+      "boundary_out_tokens": 149
+    },
+    {
+      "ticket": "D64",
+      "batch": "last",
+      "pool": "linen",
+      "quality": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "repeated_clarifications": 0,
+      "corrections": 0,
+      "elapsed_s": 9,
+      "wait_s": 0,
+      "agent_segment_s": 9,
+      "successful_cli_s": 0.1129,
+      "followup_read_chars": 0,
+      "followup_reply_chars": 0,
+      "followup_proxy_s_8_to_4_cps": [
+        0.0,
+        0.0
+      ],
+      "boundary_in_tokens": 337,
+      "boundary_out_tokens": 58
+    },
+    {
+      "ticket": "D52",
+      "batch": "last",
+      "pool": "copper",
+      "quality": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "repeated_clarifications": 1,
+      "corrections": 0,
+      "elapsed_s": 38,
+      "wait_s": 21,
+      "agent_segment_s": 17,
+      "successful_cli_s": 0.0801,
+      "followup_read_chars": 50,
+      "followup_reply_chars": 106,
+      "followup_proxy_s_8_to_4_cps": [
+        19.5,
+        39.0
+      ],
+      "boundary_in_tokens": 289,
+      "boundary_out_tokens": 142
+    }
+  ]
+}

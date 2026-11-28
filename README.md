@@ -20,6 +20,8 @@ python3 -m unittest discover -s tests -v
 
 首版實機驗收仍有缺項。請以[驗收報告](docs/acceptance.md)、[需求矩陣](docs/requirements.csv)及[開發進度](PROGRESS.md)核對目前可用範圍。下方保留原始產品規格與當時的規劃狀態。
 
+最近一次續驗已在唯讀掛載跑通 CLI 與 MCP 檢索。配對注意力實驗使用相同短提示，每個後續會話處理新的合成批次，並保留提問、作業時間、盲評與可見 Token。[續驗與環境前置條件](docs/recheck-2026-11-28.md) · [注意力實驗](acceptance/attention/README.md)
+
 ## 原始規格
 獨立的跨 Agent 記憶與工作環境還原工具。換電腦或換 Agent，已確認的工作規則、專案決策、踩雷教訓和核准工具仍能用，不必重講或重新找套件。
 

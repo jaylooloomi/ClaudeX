@@ -1,0 +1,46 @@
+test_selected_exports_paging_and_private_batch (test_history.HistoryTests.test_selected_exports_paging_and_private_batch) ... ok
+test_real_stdio_errors_permissions_and_restart (test_interface.InterfaceTests.test_real_stdio_errors_permissions_and_restart) ... ok
+test_reference_sdk_same_session_refresh (test_interface.InterfaceTests.test_reference_sdk_same_session_refresh) ... ok
+test_all_types_and_method_handoff (test_pool.PoolTest.test_all_types_and_method_handoff) ... ok
+test_external_unknown_privacy_scope_and_batch (test_pool.PoolTest.test_external_unknown_privacy_scope_and_batch) ... ok
+test_feedback_attribution_context_replay_and_revert (test_pool.PoolTest.test_feedback_attribution_context_replay_and_revert) ... ok
+test_feedback_replay_on_another_device (test_pool.PoolTest.test_feedback_replay_on_another_device) ... ok
+test_independent_authority_and_five_reviewers (test_pool.PoolTest.test_independent_authority_and_five_reviewers) ... ok
+test_independently_verified_repeated_corrections (test_pool.PoolTest.test_independently_verified_repeated_corrections) ... ok
+test_pinned_review_dirty_conflict_and_interruption (test_pool.PoolTest.test_pinned_review_dirty_conflict_and_interruption) ... ok
+test_return_amend_and_scope_protected_preview (test_pool.PoolTest.test_return_amend_and_scope_protected_preview) ... ok
+test_topic_private_queue_replay_and_correction (test_pool.PoolTest.test_topic_private_queue_replay_and_correction) ... ok
+test_bare_two_machines_offline_merge_backup_and_repeat (test_repository.MemoryGitTests.test_bare_two_machines_offline_merge_backup_and_repeat) ... ok
+test_cli_new_sync_connect_health (test_repository.MemoryGitTests.test_cli_new_sync_connect_health) ... ok
+test_distinct_files_conflicting_id_preserved (test_repository.MemoryGitTests.test_distinct_files_conflicting_id_preserved) ... ok
+test_idempotent_init_health_and_local_mode (test_repository.MemoryGitTests.test_idempotent_init_health_and_local_mode) ... ok
+test_invalid_connect_does_not_leave_partial_install (test_repository.MemoryGitTests.test_invalid_connect_does_not_leave_partial_install) ... ok
+test_lock_is_released_by_exiting_process (test_repository.MemoryGitTests.test_lock_is_released_by_exiting_process) ... ok
+test_other_repositories_creds_nonempty_and_host_refused (test_repository.MemoryGitTests.test_other_repositories_creds_nonempty_and_host_refused) ... ok
+test_push_checks_removed_history_and_destination (test_repository.MemoryGitTests.test_push_checks_removed_history_and_destination) ... ok
+test_remote_policy_stale_or_different_target (test_repository.MemoryGitTests.test_remote_policy_stale_or_different_target) ... ok
+test_remote_refusal_and_dirty_worktree_keep_local_content (test_repository.MemoryGitTests.test_remote_refusal_and_dirty_worktree_keep_local_content) ... ok
+test_revert_exact_diff_restore_history_and_noop (test_repository.MemoryGitTests.test_revert_exact_diff_restore_history_and_noop) ... ok
+test_same_topic_conflict_keeps_both_heads_worktree (test_repository.MemoryGitTests.test_same_topic_conflict_keeps_both_heads_worktree) ... ok
+test_codex_config_and_guide_preserve_revalidate (test_restore.RestoreTests.test_codex_config_and_guide_preserve_revalidate) ... ok
+test_gui_json_adapter_preserves_settings_and_customizations (test_restore.RestoreTests.test_gui_json_adapter_preserves_settings_and_customizations) ... ok
+test_hash_mismatch_partial_rerun_and_local_edits (test_restore.RestoreTests.test_hash_mismatch_partial_rerun_and_local_edits) ... ok
+test_interrupted_receipt_retried_through_cli (test_restore.RestoreTests.test_interrupted_receipt_retried_through_cli) ... ok
+test_pin_install_repeat_new_revision_backup (test_restore.RestoreTests.test_pin_install_repeat_new_revision_backup) ... ok
+test_review_auth_and_source_safety (test_restore.RestoreTests.test_review_auth_and_source_safety) ... ok
+test_stale_plan_and_wrong_version (test_restore.RestoreTests.test_stale_plan_and_wrong_version) ... ok
+test_all_read_paths_scope_status_and_exclusion (test_search.SearchTest.test_all_read_paths_scope_status_and_exclusion) ... ok
+test_cli_rechecks_authorized_reference_after_project_commit (test_search.SearchTest.test_cli_rechecks_authorized_reference_after_project_commit) ... ok
+test_feedback_updates_excluded_context (test_search.SearchTest.test_feedback_updates_excluded_context) ... ok
+test_owner_history_and_scoped_catalog (test_search.SearchTest.test_owner_history_and_scoped_catalog) ... ok
+test_rank_limits_absence_and_validation (test_search.SearchTest.test_rank_limits_absence_and_validation) ... ok
+test_read_only_cli_cold_warm_and_stale (test_search.SearchTest.test_read_only_cli_cold_warm_and_stale) ... ok
+test_read_only_recovers_from_damaged_disposable_index (test_search.SearchTest.test_read_only_recovers_from_damaged_disposable_index) ... ok
+test_stable_id_current_commit_only_and_incremental (test_search.SearchTest.test_stable_id_current_commit_only_and_incremental) ... ok
+test_task_switch_reranks_shared_query (test_search.SearchTest.test_task_switch_reranks_shared_query) ... ok
+test_time_context_reference_and_language (test_search.SearchTest.test_time_context_reference_and_language) ... ok
+
+----------------------------------------------------------------------
+Ran 41 tests in 9.667s
+
+OK
