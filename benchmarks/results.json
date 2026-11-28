@@ -1,0 +1,278 @@
+{
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "logical_cpus": 9,
+  "python": "3.12.14",
+  "sqlite": "3.53.1",
+  "git": "git version 2.56.1",
+  "tokenizer": "cl100k_base / tiktoken 0.12.0",
+  "measurements": [
+    {
+      "entries": 100,
+      "topic_files": 2,
+      "cold": {
+        "rounds": 3,
+        "p50_ms": 23.42,
+        "p95_ms": 23.63
+      },
+      "forced_rebuild": {
+        "rounds": 3,
+        "p50_ms": 22.43,
+        "p95_ms": 24.27
+      },
+      "warm": {
+        "rounds": 30,
+        "p50_ms": 4.21,
+        "p95_ms": 5.38
+      },
+      "one_topic_update": {
+        "rounds": 3,
+        "p50_ms": 13.28,
+        "p95_ms": 13.87
+      },
+      "full_scan": {
+        "rounds": 3,
+        "p50_ms": 8.97,
+        "p95_ms": 10.78
+      },
+      "full_authorized_bytes": 50965,
+      "full_authorized_tokens": 14140,
+      "queries": {
+        "prototype wireflow": {
+          "expected": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "returned": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 968,
+          "tokens": 266,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 4.61,
+            "p95_ms": 5.6
+          }
+        },
+        "estimate labor": {
+          "expected": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "returned": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 946,
+          "tokens": 266,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 4.61,
+            "p95_ms": 5.38
+          }
+        },
+        "unmatchedquasar": {
+          "expected": [],
+          "returned": [],
+          "recall_at_5": null,
+          "full_corpus_recall": null,
+          "exact_result": true,
+          "bytes": 67,
+          "tokens": 32,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.82,
+            "p95_ms": 5.36
+          }
+        }
+      },
+      "minimum_byte_reduction": 0.98101,
+      "passed": true
+    },
+    {
+      "entries": 1000,
+      "topic_files": 20,
+      "cold": {
+        "rounds": 3,
+        "p50_ms": 122.11,
+        "p95_ms": 127.0
+      },
+      "forced_rebuild": {
+        "rounds": 3,
+        "p50_ms": 144.46,
+        "p95_ms": 164.47
+      },
+      "warm": {
+        "rounds": 30,
+        "p50_ms": 3.84,
+        "p95_ms": 4.88
+      },
+      "one_topic_update": {
+        "rounds": 3,
+        "p50_ms": 14.94,
+        "p95_ms": 15.51
+      },
+      "full_scan": {
+        "rounds": 3,
+        "p50_ms": 62.93,
+        "p95_ms": 63.15
+      },
+      "full_authorized_bytes": 532573,
+      "full_authorized_tokens": 146764,
+      "queries": {
+        "prototype wireflow": {
+          "expected": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "returned": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 968,
+          "tokens": 263,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.91,
+            "p95_ms": 9.23
+          }
+        },
+        "estimate labor": {
+          "expected": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "returned": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 946,
+          "tokens": 263,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.68,
+            "p95_ms": 4.14
+          }
+        },
+        "unmatchedquasar": {
+          "expected": [],
+          "returned": [],
+          "recall_at_5": null,
+          "full_corpus_recall": null,
+          "exact_result": true,
+          "bytes": 67,
+          "tokens": 31,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.84,
+            "p95_ms": 4.04
+          }
+        }
+      },
+      "minimum_byte_reduction": 0.99818,
+      "passed": true
+    },
+    {
+      "entries": 10000,
+      "topic_files": 200,
+      "cold": {
+        "rounds": 3,
+        "p50_ms": 1153.06,
+        "p95_ms": 1189.17
+      },
+      "forced_rebuild": {
+        "rounds": 3,
+        "p50_ms": 1547.33,
+        "p95_ms": 1627.52
+      },
+      "warm": {
+        "rounds": 30,
+        "p50_ms": 3.68,
+        "p95_ms": 4.76
+      },
+      "one_topic_update": {
+        "rounds": 3,
+        "p50_ms": 14.99,
+        "p95_ms": 16.4
+      },
+      "full_scan": {
+        "rounds": 3,
+        "p50_ms": 624.23,
+        "p95_ms": 660.14
+      },
+      "full_authorized_bytes": 5384653,
+      "full_authorized_tokens": 1509004,
+      "queries": {
+        "prototype wireflow": {
+          "expected": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "returned": [
+            "sample-00000",
+            "sample-00001"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 968,
+          "tokens": 263,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.85,
+            "p95_ms": 5.21
+          }
+        },
+        "estimate labor": {
+          "expected": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "returned": [
+            "sample-00002",
+            "sample-00003"
+          ],
+          "recall_at_5": 1.0,
+          "full_corpus_recall": 1.0,
+          "exact_result": true,
+          "bytes": 946,
+          "tokens": 263,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.64,
+            "p95_ms": 4.0
+          }
+        },
+        "unmatchedquasar": {
+          "expected": [],
+          "returned": [],
+          "recall_at_5": null,
+          "full_corpus_recall": null,
+          "exact_result": true,
+          "bytes": 67,
+          "tokens": 31,
+          "warm": {
+            "rounds": 10,
+            "p50_ms": 3.68,
+            "p95_ms": 4.76
+          }
+        }
+      },
+      "minimum_byte_reduction": 0.99982,
+      "passed": true
+    }
+  ]
+}

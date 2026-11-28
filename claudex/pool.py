@@ -387,7 +387,7 @@ def _reviews(items):
 
 def _auto(repo, row, context):
     item, original = row["entry"], row["original"]
-    if (not original or row["intent"] != "long-term" or item["source_kind"] == "external"
+    if (not original or row["intent"] not in {"long-term", "candidate"} or item["source_kind"] == "external"
             or item["type"] not in {"lesson", "acceptance", "preference", "method"}
             or item["status"] != "active" or row.get("ambiguous")
             or any(r["vote"] == "oppose" for r in row.get("reviews", []))):
@@ -421,6 +421,13 @@ def _auto(repo, row, context):
             or proof.get("passed") is not True or not isinstance(proof.get("evidence"), str)
             or not proof["evidence"].strip()):
         return False
+    if row["intent"] == "candidate":
+        minimum = config.get("repeat_threshold")
+        observations = proof.get("observations")
+        if (type(minimum) is not int or not isinstance(observations, list)
+                or not all(isinstance(ref, str) and SLUG.fullmatch(ref) for ref in observations)
+                or len(set(observations)) < minimum):
+            return False
     promotable(item)
     row["verification"] = {"receipt_digest": digest(proof), "evidence": proof["evidence"]}
     _approve(repo, row, context, _preview(repo, row, context)["digest"])
@@ -613,7 +620,10 @@ def dispatch(action, repo, context, args):
             require(path.is_absolute() and path == path.resolve() and path.is_file()
                     and not path.is_relative_to(repo) and not path.is_relative_to(gitstore.PRODUCT),
                     "select an independent local verifier receipt outside both repositories")
-            _save(dest, {"receipt_file": str(path), "scope": found[1]["scope"]})
+            minimum = args.get("repeat_threshold")
+            require(minimum is None or (type(minimum) is int and 2 <= minimum <= 100),
+                    "repeat_threshold must be between 2 and 100")
+            _save(dest, {"receipt_file": str(path), "scope": found[1]["scope"], "repeat_threshold": minimum})
             return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
         if action == "feedback":
             return _feedback(repo, context, args)

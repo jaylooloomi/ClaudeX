@@ -1,0 +1,71 @@
+# ClaudeX 0.1.0 驗收報告
+
+2026-11-28，Dot Linux x86_64 VM。Python 3.12.14、Git 2.56.1、SQLite 3.53.1。可交付範圍為本機 CLI、stdio MCP、Markdown/Git 共用經驗庫、版本還原與合成驗收套件。**整體首版驗收仍受阻**。平台逐項結果見下表。規格以 [b84a5b0](https://github.com/jaylooloomi/ClaudeX/tree/b84a5b008aed45d01fd7a78094158144243ffca1) 為基準，需求數和每條狀態以[追蹤矩陣](requirements.csv)與[統計及核對紀錄](traceability.md)為準。
+
+## 從產品入口重跑
+
+在本 repo 根目錄執行。前兩個指令僅需要 Python 和 Git。第三個指令的 SDK 測試在裝有官方 Python MCP SDK 的環境中執行，此次使用 1.29.0。PyQt5 與 tokenizer 僅供對應的額外驗收使用。
+
+```sh
+python3 -m claudex --version
+python3 acceptance/demo.py
+python3 -B -m unittest discover -s tests -v
+python3 acceptance/prototype.py --ui-python /usr/bin/python3
+python3 -m benchmarks.retrieval
+```
+
+`acceptance/demo.py` 只建立新合成庫。欲保留資料，可加 `--keep-new /absolute/new-test-pool`。安裝、建庫、連接、歷史沉澱、設定 MCP 及人工審查請依[操作手冊](usage.md)。規格內部允許替代技術，採 Python 標準函式庫與系統 Git，免公共服務或套件註冊表。Git 是正式版本；索引可重建。宿主負責理解自然語言、動態選取經驗。外部材料按來源、版本及授權進候選，宿主讀取經驗並不取得新的外部操作權限。
+
+## 產品與整合證據
+
+| 測試層級、入口及輸入 | 預期與實際結果 |
+|---|---|
+| CLI／MCP 協定整合：合成 delivery 規則、官方 Python SDK、同一 ClientSession | 提案待審且查無結果，CLI 預覽並以 digest 核准，MCP 讀到相符 ID 與 commit。更新後同一 ClientSession 取得 v2，唯讀服務只提供搜尋和展開。 |
+| 產品核心整合：12 類、3 層 scope、4 種來源、外部候選、單次／長期變更 | 可稽核的版本與差異；證據不足、反證或超出 scope 時保持待審。既有低風險條目由所有人指定獨立驗證來源；重複糾正可由所有人選擇觀察門檻。重送同一觀察只計一次。 |
+| 核心／檔案故障注入：過期 base、工作樹變更、核准中斷、雜湊錯誤 | 保留本機修改；核准綁定預覽內容與 base；中斷後重試可恢復。五份合成審查意見的分歧和證據可追溯。四種回饋結果、歸因及跨 clone 重送均有測試。 |
+| 使用者入口：明選舊對話、部分資料、多選／批次、再執行 | 真實 CLI 分頁讀取合成匯出檔，標示缺漏；精煉後只送候選。健康檢查通過；重跑沒有多餘正式條目。 |
+| 標準 Git 整合：兩個合成工作副本及本機 bare 遠端 | 實際 init、fetch、push、connect、離線提交、非衝突合併、相同 ID／同主題衝突保留、本機備份復原。服務拒絕可區分本機與遠端狀態。 |
+| 固定版本還原：Linux 檔案系統、合成 Skill／1.0.0 資料套件及宿主設定 | hash 不合保留現況、來源修正後只補缺項；成功後重跑零重裝、零重複設定、零多餘 commit。自訂設定有備份。套件 provider 支援預先備妥的檔案，原生安裝程式及登入交由人處理。 |
+| 安裝：暫存副本離線建置 wheel，在獨立目錄執行安裝後指令 | `claudex --version` 回傳 0.1.0，成功初始化合成 Git 庫並查到空的有效集。無套件發布。 |
+
+39 項整合與回歸測試通過（9.530 秒）。部分測試使用例外注入或合成事件；Git、檔案系統、CLI 程序、stdio 與上述客戶端連線是真實執行。過程修正了 URL 輸入驗證、跨檔穩定 ID 衝突、舊 scope 的審查可見性，以及重複糾正依據。[逐項原始輸出](../acceptance/runs/regression.txt) · [測試程式](../tests)
+
+## 宿主與環境
+
+| 宿主／環境 | 版本與 OS | 本地連線 | 正式查詢 | 提案 | 重開／新 session | 自動 hook |
+|---|---|---|---|---|---|---|
+| Claude Desktop | 版本未測，VM 無此客戶端 | 未測 | 未測 | 未測 | 未測 | 未測 |
+| Codex CLI | 0.172.0-alpha.2，Linux | 原生 app-server 成功列出 get、propose、search | 受阻 | 受阻 | thread/start 受阻 | 未測 |
+| Antigravity | 版本未測，VM 無此客戶端 | 未測 | 未測 | 未測 | 未測 | 未測 |
+| Claude Code | 相容性待定，VM 無 CLI | 未測 | 未測 | 未測 | 未測 | 獨立待定 |
+| 參考 MCP Python SDK／合成客戶端 | 1.29.0，Linux | stdio 通過 | 通過 | 通過 | 程序重啟通過；同一 SDK 連線亦成功重讀新版 | 不適用 |
+
+Codex 原生探針以無登入的暫存設定初始化實際客戶端，再開啟一次性 thread。受管 bubblewrap 回報 app-server socket 目錄不符擁有者／0700 要求。在獨立 profile、runtime 與暫存目錄各重試後仍受阻。未修改系統管理目錄。可在正常配置的 Codex 工作站重跑 `python3 acceptance/codex_client.py`。該探針驗證客戶端工具通道；驗收自主遵循規則仍需另在實際模型對話留存查詢及交付紀錄。[原生客戶端探針](../acceptance/codex_client.py)
+
+Windows 換機尚無乾淨實機。GitHub 私庫和私有 Forgejo 均未讀寫，也未以產品庫的公開 push 代替記憶後端驗收；SSH／HTTPS 的版本比對、遠端拒絕及自架備份恢復須用另行授權的合成測試端點。工作進度保留在原專案。夜間調度、Tauri、向量索引、公共 HTTP 以及 Claude Code hooks 維持原規格的後續或待定狀態。
+
+## 實際工作及成效對照
+
+兩名獨立 Dot Agent 先讀原專案進度，在不同合成任務回取同一 `estimate-risk-first` 及來源 `synthetic-estimate-rubric`（合成記憶 SHA `a220c4c2d076adbfb25b564dd903f1b1cd874788`）。A 經 stdio MCP，B 經 CLI，各自選方案、執行最小驗證再重算。另以第三名 Agent 執行相同 B 任務作對照。[事前簡報及六項驗收條件](../acceptance/cases.md)
+
+| 案例／入口 | 原估 → 需求變更後 | 實際驗證 | 六項驗收 | 操作時間 | 使用者糾正 | 存檔產出 Token |
+|---|---|---|---:|---:|---:|---:|
+| A 使用 MCP | 22 h／1,760 → 25 h／2,000 | 產出並重新解析 175-byte SVG，確認尺寸與跳脫字元 | 6/6 | 72 秒 | 0 | 1,346 |
+| B 使用 CLI | 14 h／1,120 → 16 h／1,280 | 實際驗證含引號逗號之 CSV，按 7 h/日及 560/日換算 | 6/6 | 54 秒 | 0 | 1,340 |
+| B 未用記憶 | 14 h／1,120 → 16 h／1,280 | 獨立測通另一筆含逗號的合成書名 | 6/6 | 31 秒 | 0 | 625 |
+
+評分核對工作項、基準與變更後算式、兩個備選方案及取捨、實際測試與證據層級、未知與排除範圍。原始結果含可執行檢查及金額，B 兩組各自通過。這個樣本中取用記憶多用 23 秒，同樣達標，未觀察到節省時間或減少糾正。實驗各臂只有一次，參與者不同、輸出語言不同、控制組讀到了評分條件。Token 採 tiktoken 0.12.0 cl100k_base 對存檔全文計數；模型整次呼叫包含隱藏推理及工具流量的用量未知。[A 使用紀錄](../acceptance/runs/a-assisted.md) · [B 使用紀錄](../acceptance/runs/b-assisted.md) · [B 對照紀錄](../acceptance/runs/b-control.md)
+
+原型案例經 CLI 取用 `test-prototype` 與 `check-delivery`，理由為需要驗證互動及交付檔。Qt 5.15.15 的實際按鈕收到兩次離屏滑鼠事件後，詳細資訊依序隱藏、顯示、隱藏。修正交付規則後驗證相同 ID 的新 commit，檔案 1,372 bytes；轉換成本估算目標時命中另一條方法。Chromium 的本機啟動器缺少執行檔，臨時 headless 元件下載收到 HTTP 403，因此使用 VM 已有的 Qt。這是測試程序驅動的可點原型；實際使用者對版面、風格的主觀驗收仍需本人操作。[驗收程式](../acceptance/prototype.py) · [可操作原型](../acceptance/reading_room.py)
+
+## 檢索效能
+
+同一部 Linux x86_64 VM、AMD EPYC 9V74、9 個可見邏輯 CPU。預先標註原型、估算、無相關結果三組；每種規模含同詞但無權限的干擾資料。熱查詢共 30 次，冷查／重建／單主題變更各 3 次。冷指應用程式沒有可用索引，未清除 OS 頁面快取。時間是核心 API 延遲，CLI 另含程序啟動成本。
+
+| 合成條目 | 熱查 p95 | 冷查 p95 | 增量 p95 | 完整授權內容 Token | 原型兩筆摘要 Token |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 5.38 ms | 23.63 ms | 13.87 ms | 14,140 | 266 |
+| 1,000 | 4.88 ms | 127.00 ms | 15.51 ms | 146,764 | 263 |
+| 10,000 | 4.76 ms | 1,189.17 ms | 16.40 ms | 1,509,004 | 263 |
+
+兩個有答案的查詢在三種規模下都命中全部人工標註的條目，無答案查詢回傳空集合，未見越界。10,000 條時全量掃描 p95 為 660.14 ms，第一次建索引的冷查詢較慢；已有索引的互動查詢符合事前 p95 <250 ms 的門檻。此小型標註集無法推論陌生專案的語意召回率。[門檻及重現方法](../benchmarks/README.md) · [含 p50/p95 的原始數據](../benchmarks/results.json)

@@ -110,6 +110,21 @@ class PoolTest(unittest.TestCase):
         self.run_action("authorize", id="delivery", revoke=True)
         self.assertEqual(self.host_propose("unverified", entry(body="Unverified"), intent="long-term")["status"], "pending")
 
+    def test_independently_verified_repeated_corrections(self):
+        base = self.approved("original", entry())["version"]
+        revised = entry(body="Verify the exported byte count.")
+        receipt = Path(self.temp.name) / "repeat.json"
+        receipt.write_text("{}")
+        self.run_action("authorize", id="delivery", receipt_file=str(receipt), repeat_threshold=2)
+        self.assertEqual(self.host_propose("repeat", revised)["status"], "pending")
+        normalized = self.run_action("preview", event_id="repeat")["proposal"]
+        for refs, status in [(["case-a", "case-a"], "pending"), (["case-a", "case-b"], "approved")]:
+            receipt.write_text(json.dumps({"id":"delivery","scope":"global","base":base,
+                "entry_digest":pool.digest(normalized),"passed":True,
+                "evidence":"two independent synthetic checks", "observations":refs}))
+            self.assertEqual(self.host_propose("repeat", revised)["status"], status)
+        self.assertNotEqual(repository.head(self.repo), base)
+
     def test_external_unknown_privacy_scope_and_batch(self):
         external = entry(source_kind="external", source_ref="public-guide", evidence="")
         result = self.run_action("import", proposals=[{"event_id": "study", "entry": external},

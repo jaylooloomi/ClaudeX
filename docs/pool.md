@@ -43,7 +43,7 @@ Git 存放 UTF-8 主題檔，`rules/<topic>.md` 放協作規則、判斷原則�
 
 宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時在同一 ID 提案 `status: "disabled"`，重新啟用時改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
 
-客觀檢查可配合本機 `authorize`。擁有者選定某個已核准 ID 與獨立驗證流程會更新的固定 `receipt_file` 絕對路徑。檔案必須已存在並放在產品與記憶庫之外。這個來源應由獲授權的驗證者控制，宿主不能寫入或選擇其路徑。若驗證者與宿主擁有相同作業系統寫入權，擁有者應使用手動審查。撤銷可呼叫 `authorize {"id":"artifact-check","revoke":true}`。
+客觀檢查可配合本機 `authorize`。擁有者選定某個已核准 ID 與獨立驗證流程會更新的固定 `receipt_file` 絕對路徑。檔案必須已存在並放在產品與記憶庫之外。這個來源應由獲授權的驗證者控制，宿主不能寫入或選擇其路徑。若驗證者與宿主擁有相同作業系統寫入權，擁有者應使用手動審查。需要依重複糾正提升時，可由擁有人在 `authorize` 明定 `repeat_threshold`（2–100）。獨立驗證者在通過的同版本收據中列出不同觀察的來源代號 `observations`。同一代號重送只計一次，單次例外及語意未明的候選保持原判斷。未設定門檻時，收據提升僅用於明確長期修正。撤銷可呼叫 `authorize {"id":"artifact-check","revoke":true}`。
 
 每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。沒有獨立收據時保持待審。
 
