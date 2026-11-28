@@ -80,6 +80,60 @@ class SearchTest(unittest.TestCase):
         self.assertEqual((report["topics"], report["entries"]), (2, 2))
         self.assertTrue(repository.clean(self.repo))
 
+    def test_read_only_cli_cold_warm_and_stale(self):
+        item = record("approved")
+        topic = self.save("checks", [item, record("other", scope="project:other"),
+                                     record("retired", status="disabled"), record("skip", excludes="demo")])
+        gitdir = self.repo / ".git"
+        private = gitdir / "claudex"
+        flags = [sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "--read-only"]
+        query = {"query": "delivery", "task": "demo"}
+
+        def cli(action, args):
+            return subprocess.check_output([*flags, action, "--json", json.dumps(args)], text=True)
+
+        topic.touch()  # A status call may otherwise refresh the cached mtime in the Git index.
+        index = gitdir / "index"
+        index_before = (index.stat().st_mtime_ns, index.read_bytes())
+        version = repository.head(self.repo)
+        self.assertEqual(json.loads(cli("status", {})), {
+            "version": version, "clean": True, "remote": None, "branch": "main"})
+        topic.write_text("uncommitted synthetic change", encoding="utf-8")
+        self.assertFalse(json.loads(cli("status", {}))["clean"])
+        self.assertEqual((index.stat().st_mtime_ns, index.read_bytes()), index_before)
+        cold = json.loads(cli("search", query))
+        self.assertEqual([r["id"] for r in cold["results"]], ["approved"])
+        self.assertEqual(json.loads(cli("get", {"id": "approved"}))["entry"]["body"], item["body"])
+        self.assertIn("approved", cli("index", {"task": "demo"}))
+        self.assertIn("ID: approved", cli("export", query))
+        self.assertFalse(private.exists())
+
+        # A normal writable read builds the reusable cache. A read-only call
+        # can use this exact revision without parsing topic files again.
+        self.assertEqual(self.call("search", query), cold)
+        cache = private / "search-v1.sqlite3"
+        before = (cache.stat().st_mtime_ns, cache.read_bytes())
+        with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
+            self.assertEqual(self.call("search", query, {**self.owner, "read_only": True}), cold)
+            parser.assert_not_called()
+        self.save("checks", [dict(item, body="Revised after review.")])
+        detail = json.loads(cli("get", {"id": "approved"}))
+        self.assertEqual(detail["entry"]["body"], "Revised after review.")
+        self.assertEqual(detail["version"], repository.head(self.repo))
+        self.assertNotEqual(detail["version"], version)
+        self.assertEqual((cache.stat().st_mtime_ns, cache.read_bytes()), before)
+        self.assertEqual(list(private.iterdir()), [cache])
+
+    def test_read_only_recovers_from_damaged_disposable_index(self):
+        self.save("checks", [record("approved"), record("hidden", scope="project:other")])
+        self.call("reindex", {})
+        cache = repository.private_dir(self.repo) / "search-v1.sqlite3"
+        damaged = bytes(18) + b"\x01\x01" + bytes(100)
+        cache.write_bytes(damaged)
+        result = self.call("search", {"query": "delivery"}, {**self.owner, "read_only": True})
+        self.assertEqual([r["id"] for r in result["results"]], ["approved"])
+        self.assertEqual(cache.read_bytes(), damaged)
+
     def test_owner_history_and_scoped_catalog(self):
         item = record("approved")
         self.save("checks", [item, record("hidden", scope="project:other")])

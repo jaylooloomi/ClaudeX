@@ -1,6 +1,6 @@
 """User-owned memory repositories. All remote operations require an explicit target."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -87,11 +87,12 @@ def require_memory(repo):
     return repo
 
 
-def private_dir(repo):
+def private_dir(repo, *, create=True):
     path = Path(repo) / ".git" / "claudex"
     if path.is_symlink():
         raise ValueError("private state directory cannot be a symbolic link")
-    path.mkdir(mode=0o700, exist_ok=True)
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
     return path
 
 
@@ -149,7 +150,7 @@ def _remote(value):
 
 
 def _state(repo):
-    path = private_dir(repo) / "remote.json"
+    path = private_dir(repo, create=False) / "remote.json"
     if path.is_symlink():
         raise ValueError("invalid local remote policy")
     if not path.exists():
@@ -165,6 +166,26 @@ def _save_remote(repo, remote, branch):
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, directory / "remote.json")
+
+
+def _status(repo):
+    # Obtain the worktree state, branch and commit together. Git otherwise
+    # can refresh its index file as a side effect of a status read.
+    report = git(repo, "--no-optional-locks", "status", "--porcelain=v2", "--branch",
+                 "-z", "--untracked-files=all")
+    headers = {}
+    clean_tree = True
+    for row in report.split("\0"):
+        if not row:
+            continue
+        if not row.startswith("# "):
+            clean_tree = False
+            break
+        key, _, value = row[2:].partition(" ")
+        headers[key] = value
+    branch = headers["branch.head"]
+    return {"version": headers["branch.oid"], "clean": clean_tree, "remote": _state(repo),
+            "branch": "" if branch == "(detached)" else branch}
 
 
 def _check_checkout(repo):
@@ -354,10 +375,9 @@ def dispatch(action, repo, context, args):
     if action in {"init", "connect"}:
         return _create(repo, args, action == "connect")
     repo = require_memory(repo)
-    with lock(repo):
+    with nullcontext() if action == "status" and context.get("read_only") else lock(repo):
         if action == "status":
-            return {"version": head(repo), "clean": clean(repo), "remote": _state(repo),
-                    "branch": git(repo, "branch", "--show-current")}
+            return _status(repo)
         if action == "health":
             _check_checkout(repo)
             # Real read and write in the same private filesystem as the inbox.

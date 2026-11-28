@@ -68,7 +68,8 @@ def main(argv=None):
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
                         help="owner-supplied current project commit for checking references")
-    parser.add_argument("--read-only", action="store_true", help="disable proposal and owner writes")
+    parser.add_argument("--read-only", action="store_true",
+                        help="read the pool without writing proposals, owner changes or derived indexes")
     parser.add_argument("action", choices=sorted([*ACTIONS, "mcp"]))
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--json", metavar="OBJECT")
@@ -79,7 +80,7 @@ def main(argv=None):
     if opts.action == "mcp" and (opts.file is not None or opts.json is not None):
         parser.error("MCP reads protocol messages on stdin")
     scopes = list(dict.fromkeys(opts.scope or ["global"]))
-    context = {"actor": "host" if opts.action == "mcp" else "owner",
+    context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
                "scopes": scopes, "revisions": dict(opts.revision or [])}
     try:
         repo = opts.repo.expanduser().absolute()

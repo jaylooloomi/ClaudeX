@@ -301,18 +301,52 @@ def _historical(repo, context, args):
     return {"version": version, "entry": found}
 
 
+def _cache_path(root, *, create):
+    cache = repository.private_dir(root, create=create) / "search-v1.sqlite3"
+    if cache.is_symlink() or (cache.exists() and not cache.is_file()):
+        raise ValueError("index must be a private regular file")
+    return cache
+
+
+def _read_only_lookup(root, action, args, context):
+    version = repository.head(root)
+    try:
+        cache = _cache_path(root, create=False)
+        # A WAL database can create shared-memory sidecars even when opened
+        # read-only. Only reuse ClaudeX's normal rollback-journal format.
+        with cache.open("rb") as stream:
+            stream.seek(18)
+            rollback_journal = stream.read(2) == b"\x01\x01"
+        if rollback_journal:
+            with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0)) as conn:
+                conn.execute("PRAGMA temp_store=MEMORY")
+                # Pin metadata and entries to the same SQLite read transaction.
+                conn.execute("BEGIN")
+                row = conn.execute("SELECT value FROM metadata WHERE key='version'").fetchone()
+                if row == (version,):
+                    return _lookup(conn, action, args, context, version)
+    except (FileNotFoundError, PermissionError, sqlite3.DatabaseError):
+        # No usable snapshot: rebuild from readable committed Git objects.
+        pass
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute("PRAGMA temp_store=MEMORY")
+        _schema(conn)
+        _refresh(conn, root, version, False)
+        return _lookup(conn, action, args, context, version)
+
+
 def dispatch(action: str, repo: Path, context: dict, args: dict):
     if action not in _FIELDS or args.keys() - _FIELDS[action]:
         raise ValueError("unknown retrieval action or arguments")
-    if action == "reindex" and context.get("actor") != "owner":
-        raise ValueError("reindex requires owner access")
+    if action == "reindex" and (context.get("actor") != "owner" or context.get("read_only")):
+        raise ValueError("reindex requires owner write access")
     root = repository.require_memory(repo)
     if action == "get" and "version" in args:
         return _historical(root, context, args)
-    cache = repository.private_dir(root) / "search-v1.sqlite3"
-    if cache.is_symlink():
-        raise ValueError("index must be a private regular file")
     try:
+        if context.get("read_only"):
+            return _read_only_lookup(root, action, args, context)
+        cache = _cache_path(root, create=True)
         with closing(sqlite3.connect(cache, timeout=30)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             _schema(conn)
