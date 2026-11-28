@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claudex"
+version = "0.1.0"
+description = "Local, versioned Markdown experience pool for multiple agents"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+claudex = "claudex.cli:main"
+
+[tool.setuptools]
+packages = ["claudex"]

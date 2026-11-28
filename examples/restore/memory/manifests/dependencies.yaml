@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "check-delivery",
+      "kind": "skill",
+      "version": "1.0.0",
+      "source": "skills/check-delivery/SKILL.md",
+      "destination": "skills/check-delivery/SKILL.md",
+      "sha256": "c27e7f4f457ac53354f2311d819c7573e5eb88f7ff04cc99f8ded976cca6df50",
+      "approved": true,
+      "os": [
+        "any"
+      ],
+      "arch": [
+        "any"
+      ],
+      "hosts": {
+        "codex": {
+          "min": "1.0",
+          "max": "1.9"
+        }
+      },
+      "requires": [],
+      "login_required": false
+    },
+    {
+      "id": "checklist",
+      "kind": "package",
+      "version": "1.0.0",
+      "source": "checklist-1.0.0.json",
+      "destination": "packages/checklist/checks.json",
+      "sha256": "8d92d43243a98f17d1f4a55400730ffde5097e0d35dfbee0c5c83d513a98053b",
+      "approved": true,
+      "os": [
+        "any"
+      ],
+      "arch": [
+        "any"
+      ],
+      "hosts": {
+        "codex": {
+          "min": "1.0",
+          "max": "1.9"
+        }
+      },
+      "requires": [
+        "check-delivery"
+      ],
+      "login_required": false
+    }
+  ]
+}

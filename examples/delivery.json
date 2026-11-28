@@ -1,0 +1,21 @@
+{
+  "event_id": "delivery-v1",
+  "entry": {
+    "id": "check-delivery",
+    "topic": "delivery",
+    "type": "acceptance",
+    "scope": "global",
+    "title": "Check delivery files",
+    "body": "Verify that the expected file exists before delivery.",
+    "why": "A missing deliverable cannot be reviewed.",
+    "source_kind": "joint",
+    "source_ref": "synthetic-delivery-check",
+    "applies": "file delivery",
+    "excludes": "brainstorming",
+    "evidence": "The acceptance fixture tests the existence of an expected file.",
+    "tags": [
+      "delivery",
+      "verification"
+    ]
+  }
+}

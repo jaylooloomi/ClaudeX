@@ -1,0 +1,195 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from claudex import pool, repository
+
+
+def entry(**changes):
+    return dict(dict(id="delivery", topic="export", type="acceptance", scope="global",
+                     title="檢查輸出", body="確認合成檔案存在。", source_ref="fixture-a",
+                     why="避免空輸出", applies="export", excludes="draft",
+                     evidence="fixture-a produced one file"), **changes)
+
+
+class PoolTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name) / "memory"
+        self.owner = {"actor": "owner", "scopes": ["global", "project:demo"]}
+        self.host = dict(self.owner, actor="host")
+        repository.dispatch("init", self.repo, self.owner, {})
+
+    def run_action(self, action, **args):
+        return pool.dispatch(action, self.repo, self.owner, args)
+
+    def host_propose(self, event, item, **opts):
+        return pool.dispatch("propose", self.repo, self.host, {"event_id": event, "entry": item, **opts})
+
+    def approved(self, event, item):
+        self.host_propose(event, item)
+        review = self.run_action("preview", event_id=event)
+        return self.run_action("approve", event_id=event, digest=review["digest"])
+
+    def test_topic_private_queue_replay_and_correction(self):
+        old = repository.head(self.repo)
+        row = self.host_propose("a", entry())
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(repository.head(self.repo), old)
+        self.assertNotIn("fixture-a", repository.git(self.repo, "ls-files"))
+        self.assertTrue(repository.clean(self.repo))
+        self.assertEqual(self.host_propose("a", entry()), row)
+        with self.assertRaises(ValueError):
+            self.host_propose("a", entry(body="another"))
+        self.assertEqual(self.host_propose("alias", entry())["status"], "duplicate")
+        v1 = self.approved("a", entry())["version"]
+        self.assertEqual(self.host_propose("same", entry())["status"], "duplicate")
+        self.assertEqual(self.host_propose("once", entry(body="task exception"), intent="once")["status"], "task-only")
+        self.assertEqual(repository.head(self.repo), v1)
+        self.approved("b", entry(body="確認合成檔案與 SHA。"))
+        self.approved("sibling", entry(id="format", body="Check the format"))
+        path = "rules/export.md"
+        current = pool.parse_topic((self.repo / path).read_text())
+        self.assertEqual({e["id"] for e in current}, {"delivery", "format"})
+        self.assertEqual(pool.parse_topic(repository.git(self.repo, "show", v1 + ":" + path))[0]["body"], entry()["body"])
+        self.assertEqual({e["id"]: e["body"] for e in current}["delivery"], "確認合成檔案與 SHA。")
+        self.assertTrue(repository.clean(self.repo))
+
+    def test_pinned_review_dirty_conflict_and_interruption(self):
+        self.approved("first", entry())
+        self.host_propose("second", entry(body="B"))
+        stale = self.run_action("preview", event_id="second")
+        self.approved("another", entry(id="other", body="C"))
+        with self.assertRaises(ValueError):
+            self.run_action("approve", event_id="second", digest=stale["digest"])
+        current = self.run_action("preview", event_id="second")
+        with self.assertRaises(ValueError):
+            self.run_action("approve", event_id="second", digest=current["digest"])
+        self.run_action("rebase", event_id="second", digest=current["digest"])
+        pinned = self.run_action("preview", event_id="second")["digest"]
+        (self.repo / "untouched.txt").write_text("user edit")
+        with self.assertRaises(ValueError):
+            self.run_action("approve", event_id="second", digest=pinned)
+        self.assertEqual((self.repo / "untouched.txt").read_text(), "user edit")
+        (self.repo / "untouched.txt").unlink()
+        old = repository.head(self.repo)
+        with patch.object(pool, "_apply_prepared", side_effect=RuntimeError("synthetic interruption")):
+            with self.assertRaises(RuntimeError):
+                self.run_action("approve", event_id="second", digest=pinned)
+        self.assertEqual(old, repository.head(self.repo))
+        self.assertTrue(repository.clean(self.repo))
+        version = self.run_action("approve", event_id="second", digest=pinned)["version"]
+        self.assertEqual(self.run_action("approve", event_id="second", digest=pinned)["version"], version)
+
+    def test_independent_authority_and_five_reviewers(self):
+        first = self.approved("a", entry())["version"]
+        new = entry(body="Confirm file length is positive.", evidence="byte count: 4")
+        receipt = Path(self.temp.name) / "verified.json"
+        receipt.write_text("{}")
+        self.run_action("authorize", id="delivery", receipt_file=str(receipt))
+        reviews = [dict(reviewer=f"r{n}", specialty=f"area-{n}", vote="support" if n else "oppose",
+                        why="fixture report", evidence="", counterevidence="only a vote") for n in range(5)]
+        self.assertEqual(self.host_propose("debate", new, intent="long-term", reviews=reviews)["status"], "pending")
+        self.assertEqual(self.run_action("preview", event_id="debate")["reviews"], reviews)
+        with self.assertRaises(ValueError):
+            pool.dispatch("authorize", self.repo, self.host, {"id": "delivery", "receipt_file": str(receipt)})
+        self.assertEqual(self.host_propose("routine", new, intent="long-term")["status"], "pending")
+        normalized = self.run_action("preview", event_id="routine")["proposal"]
+        # Independent check against an actual synthetic output, performed outside the host.
+        artifact = Path(self.temp.name) / "export.txt"
+        artifact.write_bytes(b"test")
+        receipt.write_text(json.dumps(dict(id="delivery", scope="global", base=first,
+                                          entry_digest=pool.digest(normalized), passed=artifact.stat().st_size == 4,
+                                          evidence="four bytes present")))
+        self.assertEqual(self.host_propose("routine", new, intent="long-term")["status"], "pending")
+        self.run_action("reject", event_id="debate", why="Independent measurement resolved the dissent.")
+        self.assertEqual(self.host_propose("routine", new, intent="long-term")["status"], "approved")
+        self.run_action("authorize", id="delivery", revoke=True)
+        self.assertEqual(self.host_propose("unverified", entry(body="Unverified"), intent="long-term")["status"], "pending")
+
+    def test_external_unknown_privacy_scope_and_batch(self):
+        external = entry(source_kind="external", source_ref="public-guide", evidence="")
+        result = self.run_action("import", proposals=[{"event_id": "study", "entry": external},
+                    {"event_id": "forbidden", "entry": entry(scope="project:elsewhere")}])
+        self.assertFalse(result["ok"])
+        self.assertIn("error", result["results"][1])
+        review = self.run_action("preview", event_id="study")
+        with self.assertRaises(ValueError):
+            self.run_action("approve", event_id="study", digest=review["digest"])
+        self.run_action("return", event_id="study", why="Need version and observed results")
+        self.assertEqual(self.run_action("preview", event_id="study")["review_reason"], "Need version and observed results")
+        self.run_action("reject", event_id="study", why="Replaced by a separately verified proposal")
+        full = entry(source_kind="external", source_ref="public-guide", source_url="https://example.org/guide", license="CC0", source_version="2026-01")
+        self.approved("verified", full)
+        self.assertEqual(pool.parse_topic((self.repo / "rules/export.md").read_text())[0]["source_kind"], "external")
+        with self.assertRaises(ValueError):
+            self.host_propose("bad", entry(body="Contact synthetic@example.invalid"))
+        with self.assertRaises(ValueError):
+            self.host_propose("untrusted", {**entry(), "command": "synthetic"})
+        with self.assertRaises(ValueError):
+            self.host_propose("cross", entry(code_ref={"repo":"demo","path":"a.txt","revision":"a"*40}))
+        self.assertTrue(repository.clean(self.repo))
+
+    def test_feedback_attribution_context_replay_and_revert(self):
+        original = self.approved("a", entry())["version"]
+        outcomes = [("pass", True, "fixture passed", "+"), ("error", True, "case 2 failed", "-"),
+                    ("unknown", False, "", "="), ("inapplicable", False, "different task", "=")]
+        for n, (outcome, attribution, evidence, effect) in enumerate(outcomes):
+            args = dict(event_id=f"observation-{n}", id="delivery", version=original, outcome=outcome,
+                        attributable=attribution, evidence=evidence, why="synthetic trial", context=f"task-{n}")
+            report = self.run_action("feedback", **args)
+            self.assertEqual(report["effect"], effect)
+            self.assertEqual(self.run_action("feedback", **args)["version"], report["version"])
+        log = self.run_action("feedback-list")["feedback"]
+        self.assertEqual([r["effect"] for r in log], ["+", "-", "=", "="])
+        self.assertEqual({r["version"] for r in log}, {original})
+        self.run_action("feedback-revert", event_id="observation-1", why="measurement invalid")
+        self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 3)
+        self.approved("changed", entry(body="updated"))
+        self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 3)
+
+    def test_feedback_replay_on_another_device(self):
+        v1 = self.approved("a", entry())["version"]
+        data = dict(event_id="obs", id="delivery", version=v1, outcome="pass",
+                    context="export", why="passed", evidence="fixture proof", attributable=True)
+        self.run_action("feedback", **data)
+        bare = Path(self.temp.name) / "synthetic.git"
+        repository.git(self.repo, "clone", "--bare", str(self.repo), str(bare))
+        self.repo = Path(self.temp.name) / "second"
+        repository.dispatch("connect", self.repo, self.owner, {"remote":str(bare), "private_confirmed": True})
+        before = repository.head(self.repo)
+        self.assertEqual(self.run_action("feedback", **data)["status"], "duplicate")
+        self.assertEqual(repository.head(self.repo), before)
+        self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 1)
+
+    def test_return_amend_and_scope_protected_preview(self):
+        self.approved("a", entry(scope="project:demo"))
+        self.host_propose("move", entry())
+        only_global = {"actor": "owner", "scopes": ["global"]}
+        with self.assertRaises(ValueError):
+            pool.dispatch("preview", self.repo, only_global, {"event_id": "move"})
+        self.assertEqual(pool.dispatch("pending", self.repo, only_global, {})["candidates"], [])
+        self.run_action("return", event_id="move", why="Keep the original project boundary")
+        review = self.run_action("preview", event_id="move")
+        self.run_action("rebase", event_id="move", digest=review["digest"],
+                        entry=entry(scope="project:demo", body="Revised scoped rule"))
+        pinned = self.run_action("preview", event_id="move")
+        self.assertEqual(pinned["proposal"]["scope"], "project:demo")
+        result = self.run_action("approve", event_id="move", digest=pinned["digest"])
+        self.assertEqual(result["status"], "approved")
+
+    def test_all_types_and_method_handoff(self):
+        for kind in pool.TYPES:
+            args = {"type": kind, "id": "id-" + kind}
+            if kind == "method":
+                args["method"] = {k: "synthetic " + k for k in pool.METHOD}
+            self.approved("event-" + kind, entry(**args))
+        self.host_propose("incomplete", entry(type="method", id="incomplete"))
+        review = self.run_action("preview", event_id="incomplete")
+        with self.assertRaises(ValueError):
+            self.run_action("approve", event_id="incomplete", digest=review["digest"])
+        self.assertEqual(len(pool.parse_topic((self.repo / "memory/export.md").read_text())), 9)
+        self.assertEqual(len(pool.parse_topic((self.repo / "rules/export.md").read_text())), 3)

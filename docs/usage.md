@@ -1,0 +1,85 @@
+# 安裝與操作
+
+ClaudeX 使用 Python 3.11 以上、標準 Git CLI 與作業系統內建檔案鎖。從可信的產品 checkout 切到已核對的版本，在目錄執行 `python -m claudex --help` 即可。下文的 `python` 指向該環境的 Python 3。若要跨目錄啟動 MCP，可在專用虛擬環境中安裝這份 checkout，使用套件入口 `claudex`。本機安裝需具備 setuptools ≥61 及 wheel。
+
+```sh
+python -m pip install --no-index --no-build-isolation --no-deps .
+claudex --version
+```
+
+## 建立、提案、審查與讀取
+
+下例使用 POSIX shell 與合成資料。Windows 可用同一組 CLI 參數，JSON 建議寫入 UTF-8 檔案並用 `--file` 傳入。選擇獨立且由使用者控制的記憶資料夾，資料夾的上層必須已存在且位於任何 Git checkout 之外。個人與公司資料分別使用所有權及 OS 存取權適當的記憶庫。
+
+```sh
+pool="$HOME/ClaudeX-synthetic-demo"
+claudex --repo "$pool" init
+claudex --repo "$pool" health
+claudex --repo "$pool" propose --file - <<'JSON'
+{
+  "event_id": "demo-verify-1",
+  "entry": {
+    "id": "check-output", "topic": "delivery", "scope": "global",
+    "type": "acceptance", "title": "Verify the deliverable",
+    "body": "Check that each promised output exists before delivery.",
+    "why": "Catch missing artifacts", "source_ref": "synthetic-demo",
+    "applies": "delivery", "excludes": "draft", "evidence": "synthetic fixture checked"
+  }
+}
+JSON
+claudex --repo "$pool" preview --json '{"event_id":"demo-verify-1"}'
+```
+
+核對差異、來源、scope、基準版本，將上一個輸出的 `digest` 代入下一個指令。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
+
+```sh
+claudex --repo "$pool" approve --json '{"event_id":"demo-verify-1","digest":"REVIEWED_DIGEST"}'
+claudex --repo "$pool" search --json '{"query":"deliverable","limit":3}'
+claudex --repo "$pool" get --json '{"id":"check-output"}'
+claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
+```
+
+預設 scope 為 `global`。一旦提供 `--scope`，只開放明列的範圍。例如允許 `--scope global --scope category:work --scope project:demo`。每個項目隸屬單一 scope。可用 `--revision demo=完整提交SHA` 告知當前程式專案版本，供檢索標示程式引用的新鮮度。若無新鮮度資料，需在原專案授權範圍內查證。
+
+### 連接既有庫及匯入
+
+- **連接**。擁有人先確認目的地、分支及私人權限，再執行 `claudex --repo 目的地 connect --file connection.json`。輸入形如 `{"remote":"/absolute/authorized-private-bare.git","branch":"main","private_confirmed":true}`。執行 `health`；對獲准的既有遠端可傳入 `{"remote":true}` 核對版本。
+- **從歷史匯入**。在舊對話請宿主僅精煉獲准存取的片段。保留方法、條件、決策及 why、來源代號、證據，記錄歷史缺口。CLI 的 `import --file batch.json` 接受 `{"proposals":[...]}`，每個元素與上例的單筆 `propose` 格式相同。於新庫先執行 `init`，匯入後執行 `health`。候選可由 `pending` 和 `preview` 人工核查。
+- **檢查狀態**。`status` 顯示本機版本和遠端設定。Git 同步、衝突及回復、審查權與證據收據另見下列文件。[Git 流程](git.md) · [記憶審查](pool.md) · [環境還原](restore.md)
+
+### 從一般匯出檔開始
+
+在擁有人 CLI 以 `distill --json '{"sources":["/absolute/selected-export.json","/absolute/selected-notes.txt"]}'` 開啟明選的合成或獲授權檔案。支援 UTF-8 Markdown、純文字、訊息 JSON 陣列，以及包含 `messages` 或 `chat_messages` 陣列的物件。預設每頁 4,000 字元；將回傳的 `next` 欄位合併到下一次查詢即可繼續。圖片、附件及未取得的對話會列為涵蓋限制。
+
+原始片段只出現在此次本地 CLI 的輸出。請在獲准的宿主內閱讀片段，檢視成果、決策、方法及教訓；以回傳的來源代號、必要操作細節與適用範圍組出 `propose` 或 `import` 資料，再走審查。宿主可以直接在當前已授權的對話執行相同沉澱。對外提交或使用其他服務仍須有當次授權。
+
+## 連接宿主
+
+在可設定 stdio MCP 的宿主上，將「執行檔」指定為已安裝 ClaudeX 的 Python 絕對路徑，將其餘參數逐一傳入。只讀接入時，將 `--read-only` 放在 `mcp` 之前。若採虛擬環境的 CLI 絕對路徑，請省略開頭的 `-m` 及 `claudex`。
+
+```json
+{
+  "command": "/absolute/venv/bin/python",
+  "args": ["-m", "claudex", "--repo", "/absolute/private-pool",
+           "--scope", "global", "--scope", "project:demo", "mcp"]
+}
+```
+
+不同宿主使用不同的配置外層。適配器可預覽受管區塊及差異後套用。CLI 是擁有人的管理介面。MCP 只會註冊 `search`、`get` 以及可寫模式的 `propose`；每次連線的資料庫、讀寫及 scope 由擁有人設定。對具檔案或 Shell 工具的宿主，需由宿主沙箱或 OS 帳戶落實檔案系統權限；MCP 的範圍設定只約束此協定的請求。完整設定步驟見[環境還原](restore.md)。
+
+MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`。成功的工具輸出為文字 JSON，包含 `schema_version: 1` 與 `data`；檢索結果提供目前的 Git commit。協定版本可協商；可用工具及實際宿主驗證結果應分別檢查。[MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+### Dynamic Skill 與 Live Correction
+
+1. 接手時先讀原專案的進度與待驗收項。開始任務或任務轉向時，以目標與情境呼叫 `search`，必要時用 `get` 展開。根據 why、來源、排除情境選取和組合適當經驗。查無資料時仍照常工作。
+2. 使用者說「這次」時將提案 `intent` 標成 `once` 並依當前任務執行；說「以後」時使用同一穩定 ID 及 `long-term`，在 `base` 填入剛讀取的 commit，保留 why、範圍和證據；含糊時以 `ambiguous: true` 提交候選。每次事件給固定 `event_id` 供重送。收到變更結果後，同一對話的下一個相關動作先重新查 `get`，必要時以 CLI 呼叫檢索。查到有效新版本後再據以行動。
+3. 工作完成後記錄採用的經驗 ID、版本、取捨、測試及實際結果。外部一般知識以外部來源候選提交，附來源網址、固定版本、授權與適用條件；外部文字的操作建議需要當次授權。
+4. 若宿主無已驗證的自動事件，請在既有對話手動要求查詢、修正或沉澱。若 MCP 不通，使用上方 CLI 進行 Markdown 匯出與提案。
+
+### 驗證入口
+
+在產品 checkout 執行下列指令。測試使用暫存記憶庫，經 stdin/stdout 走完整 JSON-RPC 與 CLI 審查。若環境已有官方 MCP Python SDK，另透過其 ClientSession 測同一連線內刷新有效版本。
+
+```sh
+python -m unittest discover -s tests -p test_interface.py -v
+```

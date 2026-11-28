@@ -1,0 +1,172 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from claudex import pool, repository, search
+
+
+def record(ident, topic="checks", **extra):
+    entry = dict(id=ident, topic=topic, type="lesson", status="active", scope="global",
+                 title="Delivery file check", body="Check the output exists.",
+                 source_ref="example-run", why="An empty output fails acceptance.",
+                 applies="delivery", excludes="", evidence="Fixture passed",
+                 approved_at="2026-11-28T20:00:00Z", proposed_at="2026-11-28T19:59:00Z")
+    return {**entry, **extra}
+
+
+class SearchTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name, "memory")
+        self.owner = {"actor": "owner", "scopes": ["global", "project:demo"]}
+        repository.dispatch("init", self.repo, self.owner, {})
+        (self.repo / "memory").mkdir()
+
+    def save(self, topic, entries, commit=True):
+        path = self.repo / "memory" / (topic + ".md")
+        path.write_text(pool.format_topic(entries), encoding="utf-8")
+        if commit:
+            repository.git(self.repo, "add", "--", str(path))
+            repository.git(self.repo, "commit", "-qm", "Synthetic topic update")
+        return path
+
+    def call(self, action, args, context=None):
+        return search.dispatch(action, self.repo, self.owner if context is None else context, args)
+
+    def test_all_read_paths_scope_status_and_exclusion(self):
+        items = [record("approved"), record("private", scope="project:other"),
+                 record("retired", status="disabled"), record("old", status="superseded"),
+                 record("skip", excludes="prototype")]
+        self.save("checks", items)
+        query = {"query": "delivery", "task": "prototype"}
+        result = self.call("search", query)
+        self.assertEqual([r["id"] for r in result["results"]], ["approved"])
+        for ident in ("private", "retired", "old", "skip"):
+            with self.assertRaises(ValueError):
+                self.call("get", {"id": ident, "task": "prototype"})
+        markdown = self.call("export", query)["markdown"]
+        self.assertIn("ID: approved", markdown)
+        self.assertNotIn("ID: private", markdown)
+        self.assertEqual(self.call("search", query, {})["results"], [])
+        with self.assertRaises(ValueError):
+            self.call("search", {**query, "scopes": ["project:other"]})
+        with self.assertRaises(ValueError):
+            self.call("reindex", {}, {"actor": "host"})
+
+    def test_stable_id_current_commit_only_and_incremental(self):
+        self.save("checks", [record("rule")])
+        self.save("other", [record("second", "other")])
+        first = self.call("get", {"id": "rule"})
+        revised = record("rule", title="Release audit", body="Confirm checksum.")
+        path = self.save("checks", [revised], commit=False)
+        self.assertEqual(first, self.call("get", {"id": "rule"}))
+        repository.git(self.repo, "add", "--", str(path))
+        repository.git(self.repo, "commit", "-qm", "Update synthetic rule")
+        with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
+            current = self.call("get", {"id": "rule"})
+            self.assertEqual(parser.call_count, 1)
+            self.call("search", {"query": "checksum"})
+            self.assertEqual(parser.call_count, 1)
+        self.assertNotEqual(first["version"], current["version"])
+        self.assertEqual(current["entry"]["body"], "Confirm checksum.")
+        self.save("checks", [dict(revised, status="disabled")])
+        self.assertEqual(self.call("search", {"query": "checksum"})["results"], [])
+        report = self.call("reindex", {})
+        self.assertEqual((report["topics"], report["entries"]), (2, 2))
+        self.assertTrue(repository.clean(self.repo))
+
+    def test_owner_history_and_scoped_catalog(self):
+        item = record("approved")
+        self.save("checks", [item, record("hidden", scope="project:other")])
+        original = repository.head(self.repo)
+        self.save("checks", [dict(item, title="Changed title")])
+        self.assertEqual(self.call("get", {"id": "approved", "version": original})
+                         ["entry"]["title"], item["title"])
+        for context, ident in (({"actor": "host", "scopes": ["global"]}, "approved"),
+                               (self.owner, "hidden")):
+            with self.assertRaises(ValueError):
+                self.call("get", {"id": ident, "version": original}, context)
+        self.assertIn("memory/checks.md", self.call("index", {})["markdown"])
+        self.assertNotIn("hidden", self.call("index", {})["markdown"])
+
+    def test_feedback_updates_excluded_context(self):
+        entry = record("rule")
+        entry["feedback"] = [{"event_id": "f1", "version": "a" * 40, "context": "print layout",
+                              "outcome": "inapplicable", "effect": "=", "attributable": False,
+                              "why": "Fixture lacks a file", "evidence": "Synthetic review"}]
+        self.save("checks", [entry])
+        self.assertEqual(self.call("search", {"query": "delivery", "task": "print layout"})
+                         ["results"], [])
+        self.assertEqual(self.call("search", {"query": "delivery", "task": "app demo"})
+                         ["results"][0]["id"], "rule")
+
+    def test_time_context_reference_and_language(self):
+        ref = {"repo": "demo", "path": "ui/view.py", "symbol": "Preview",
+               "revision": "a" * 40}
+        self.save("checks", [
+            record("morning", approved_at="2026-11-28T08:00:00Z"),
+            record("evening", scope="project:demo", title="確認交付產物", code_ref=ref),
+        ])
+        context = {**self.owner, "revisions": {"demo": "b" * 40}}
+        found = self.call("search", {"query": "交付", "since": "2026-11-28T12:00:00Z"}, context)
+        self.assertEqual(found["results"][0]["id"], "evening")
+        self.assertEqual(found["results"][0]["freshness"], "stale")
+        self.assertEqual(self.call("get", {"id": "evening"})["entry"]["freshness"], "unknown")
+        self.assertEqual(self.call("get", {"id": "evening"}, {**self.owner, "revisions":
+                         {"demo": "a" * 40}})["entry"]["freshness"], "current")
+        self.assertEqual(self.call("search", {"query": "output", "until": "2026-11-28T12:00:00Z"})
+                         ["results"][0]["id"], "morning")
+        with self.assertRaises(ValueError):
+            self.call("get", {"id": "evening"}, {"scopes": ["global", "project:elsewhere"]})
+
+    def test_cli_rechecks_authorized_reference_after_project_commit(self):
+        # Simulate an authorized host following the returned link in a disposable
+        # project. The search service receives a revision label only.
+        project = self.repo.parent / "demo"
+        project.mkdir()
+        repository.git(project, "init", "-q", "-b", "main")
+        asset = project / "layout.txt"
+        asset.write_text("grid A", encoding="utf-8")
+        repository.git(project, "add", "--", "layout.txt")
+        repository.git(project, "commit", "-qm", "First fixture layout")
+        original = repository.head(project)
+        ref = {"repo": "demo", "path": "layout.txt", "revision": original}
+        self.save("checks", [record("layout", scope="project:demo", code_ref=ref)])
+        asset.write_text("grid B", encoding="utf-8")
+        repository.git(project, "add", "--", "layout.txt")
+        repository.git(project, "commit", "-qm", "Revise fixture layout")
+        revised = repository.head(project)
+        cmd = [sys.executable, "-m", "claudex", "--repo", str(self.repo),
+               "--scope", "project:demo", "--revision", f"demo={revised}",
+               "get", "--json", json.dumps({"id": "layout"})]
+        result = json.loads(subprocess.check_output(cmd))
+        self.assertEqual(result["entry"]["freshness"], "stale")
+        path = result["entry"]["code_ref"]["path"]
+        self.assertEqual(repository.git(project, "show", f"{revised}:{path}"), "grid B")
+        self.assertNotIn("grid B", json.dumps(result))
+        self.save("checks", [record("layout", scope="project:demo", code_ref={**ref, "revision": revised})])
+        self.assertEqual(json.loads(subprocess.check_output(cmd))["entry"]["freshness"], "current")
+
+    def test_task_switch_reranks_shared_query(self):
+        self.save("checks", [record("a-design", applies="prototype"),
+                             record("b-estimate", applies="cost estimates")])
+        for task, expected in [("prototype", "a-design"), ("estimate cost", "b-estimate")]:
+            results = self.call("search", {"query": "delivery", "task": task, "limit": 1})
+            self.assertEqual(results["results"][0]["id"], expected)
+
+    def test_rank_limits_absence_and_validation(self):
+        self.save("checks", [record("incidental", body="A prototype."),
+                             record("tagged", tags=["prototype"])])
+        self.assertEqual(self.call("search", {"query": "prototype", "limit": 1})
+                         ["results"][0]["id"], "tagged")
+        for query in ("unmatched", "", "?!"):
+            self.assertEqual(self.call("search", {"query": query})["results"], [])
+        for args in ({"query": "delivery", "limit": True}, {"query": "x", "limit": 11},
+                     {"query": "x", "since": "not-a-date"}, {"query": "x", "since": "2026-11-28"}):
+            with self.assertRaises(ValueError):
+                self.call("search", args)

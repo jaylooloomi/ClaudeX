@@ -1,0 +1,20 @@
+{
+  "event_id": "prototype-v1",
+  "entry": {
+    "id": "test-prototype",
+    "topic": "design",
+    "type": "acceptance",
+    "scope": "global",
+    "title": "Verify the clickable prototype",
+    "body": "Carry forward the chosen layout and test both state transitions through a real button.",
+    "why": "Static previews do not exercise the user's action.",
+    "source_ref": "synthetic-prototype-rubric",
+    "applies": "prototype design",
+    "excludes": "cost estimation",
+    "evidence": "Exercise the synthetic two-state fixture and observe the changed label.",
+    "tags": [
+      "prototype",
+      "interaction"
+    ]
+  }
+}

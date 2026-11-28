@@ -1,0 +1,118 @@
+"""Synthetic end-to-end checks through the same CLI and stdio entry points hosts use."""
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+PRODUCT = Path(__file__).resolve().parents[1]
+ENTRY = {
+    "id": "verify-output", "topic": "delivery", "type": "acceptance", "scope": "global",
+    "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
+    "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
+    "evidence": "synthetic output existence check",
+}
+
+
+def request(request_id, method, params):
+    return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+
+
+def initialize():
+    return request(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                      "clientInfo": {"name": "synthetic-client", "version": "1"}})
+
+
+READY = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+
+class InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.repo = Path(work.name) / "synthetic-pool"
+        self.cmd = [sys.executable, "-m", "claudex", "--repo", str(self.repo)]
+        self.cli("init", {})
+
+    def cli(self, name, args, *flags, expect=0):
+        result = subprocess.run([*self.cmd, *flags, name, "--file", "-"], input=json.dumps(args),
+                                cwd=PRODUCT, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(result.returncode, expect, result.stderr)
+        if expect:
+            return result.stderr
+        return result.stdout if name == "export" else json.loads(result.stdout)
+
+    def wire(self, requests, *flags):
+        data = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in requests)
+        result = subprocess.run([*self.cmd, *flags, "mcp"], cwd=PRODUCT, input=data,
+                                text=True, encoding="utf-8", capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_real_stdio_errors_permissions_and_restart(self):
+        proposal = {"event_id": "synthetic-check", "entry": ENTRY}
+        def call(i, name, args):
+            return request(i, "tools/call", {"name": name, "arguments": args})
+        frames = self.wire([
+            "{", request(0, "tools/list", {}), initialize(), READY, request(2, "tools/list", {}),
+            call(3, "propose", proposal), call(4, "search", {"query": "artifact"}),
+            call(5, "approve", {}), call(6, "search", {"query": "artifact", "scopes": ["project:other"]}),
+            call(7, "propose", {**proposal, "entry": {**ENTRY, "scope": "project:other"}}),
+        ])
+        self.assertEqual(frames[0]["error"]["code"], -32700)
+        self.assertEqual(frames[1]["error"]["code"], -32002)
+        self.assertEqual(frames[2]["result"]["protocolVersion"], "2025-11-25")
+        self.assertEqual({t["name"] for t in frames[3]["result"]["tools"]}, {"search", "get", "propose"})
+        self.assertFalse(frames[4]["result"]["isError"])
+        self.assertEqual(json.loads(frames[5]["result"]["content"][0]["text"])["data"]["results"], [])
+        self.assertEqual(frames[6]["error"]["code"], -32602)
+        self.assertTrue(frames[7]["result"]["isError"])
+        self.assertTrue(frames[8]["result"]["isError"])
+        preview = self.cli("preview", {"event_id": proposal["event_id"]})
+        approved = self.cli("approve", {"event_id": proposal["event_id"], "digest": preview["digest"]})
+        restarted = self.wire([initialize(), READY, request(2, "tools/list", {}),
+                               call(3, "get", {"id": ENTRY["id"]}),
+                               call(4, "propose", proposal)], "--read-only")
+        self.assertEqual({t["name"] for t in restarted[1]["result"]["tools"]}, {"search", "get"})
+        detail = json.loads(restarted[2]["result"]["content"][0]["text"])["data"]
+        self.assertEqual(detail["entry"]["body"], ENTRY["body"])
+        self.assertEqual(detail["version"], approved["version"])
+        self.assertEqual(restarted[3]["error"]["code"], -32602)
+        markdown = self.cli("export", {"query": "artifact"})
+        self.assertIn(ENTRY["body"], markdown)
+        self.assertIn(approved["version"], markdown)
+        self.assertIn("JSON object", self.cli("search", [], expect=1))
+        self.assertIn("write access", self.cli("approve", {}, "--read-only", expect=2))
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional reference MCP Python SDK unavailable")
+    def test_reference_sdk_same_session_refresh(self):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        async def run():
+            params = StdioServerParameters(command=self.cmd[0], args=[*self.cmd[1:], "mcp"], cwd=PRODUCT)
+            async with stdio_client(params) as (reader, writer):
+                async with ClientSession(reader, writer) as client:
+                    initialized = await client.initialize()
+                    self.assertEqual(initialized.serverInfo.name, "claudex")
+                    self.assertIn("get", [t.name for t in (await client.list_tools()).tools])
+                    versions = []
+                    for number, body in enumerate([ENTRY["body"], "Verify the output and its type."]):
+                        event_id = f"sdk-correction-{number}"
+                        proposed = await client.call_tool("propose", {"event_id": event_id,
+                                                          "entry": {**ENTRY, "body": body}})
+                        self.assertFalse(proposed.isError, proposed.content)
+                        review = self.cli("preview", {"event_id": event_id})
+                        self.cli("approve", {"event_id": event_id, "digest": review["digest"]})
+                        latest = await client.call_tool("get", {"id": ENTRY["id"]})
+                        self.assertFalse(latest.isError)
+                        data = json.loads(latest.content[0].text)["data"]
+                        self.assertEqual(data["entry"]["body"], body)
+                        versions.append(data["version"])
+                    self.assertNotEqual(*versions)
+
+        asyncio.run(asyncio.wait_for(run(), timeout=45))

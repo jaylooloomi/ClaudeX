@@ -1,0 +1,408 @@
+"""User-owned memory repositories. All remote operations require an explicit target."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from urllib.parse import urlsplit
+import uuid
+
+
+MARKER = ".claudex-memory"
+PRODUCT = Path(__file__).resolve().parents[1]
+ACTIONS = {"init", "connect", "health", "status", "sync", "remote-preview",
+           "remote-set", "revert-preview", "revert"}
+OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,199}")
+
+
+def _run(repo, *args, check=True, input_bytes=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_PROTOCOL_FROM_USER="0",
+               GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+               LC_ALL="C")
+    cmd = ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
+           "-c", "protocol.file.allow=always", "-c", "protocol.ssh.allow=always",
+           "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true",
+           "-c", "user.name=ClaudeX local", "-c", "user.email=local@claudex.invalid",
+           "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false",
+           "-c", "fetch.recurseSubmodules=false", "-C", str(repo), *map(str, args)]
+    try:
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL if input_bytes is None else None,
+                              input=input_bytes, capture_output=True,
+                              env=env, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("Git unavailable or timed out; inspect local status before retry") from exc
+    if check and proc.returncode:
+        # stderr from a remote/helper can include credentials. Keep it out of logs.
+        raise ValueError(f"git {args[0]} failed ({proc.returncode}); inspect local status and retry")
+    return proc
+
+
+def git_bytes(repo, *args, data=None):
+    return _run(repo, *args, input_bytes=data).stdout
+
+
+def git(repo, *args, input_bytes=None):
+    """Return UTF-8 Git output, preserving embedded NULs and data whitespace."""
+    return git_bytes(repo, *args, data=input_bytes).decode("utf-8").removesuffix("\n")
+
+
+def head(repo):
+    return git(repo, "rev-parse", "--verify", "HEAD^{commit}")
+
+
+def clean(repo):
+    return not git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+
+
+def _separate(repo):
+    repo = Path(repo).absolute()
+    if repo != repo.resolve() or repo == PRODUCT or PRODUCT in repo.parents or repo in PRODUCT.parents:
+        raise ValueError("choose a separate memory directory outside the product; avoid symlinks")
+    if any((p / ".git").exists() or (p / ".git").is_symlink() for p in repo.parents):
+        raise ValueError("memory cannot be nested inside another Git checkout")
+    return repo
+
+
+def _identity(repo, rev="HEAD"):
+    marker = git(repo, "show", f"{rev}:{MARKER}")
+    if not re.fullmatch(r"claudex-memory-v1 [0-9a-f]{32}", marker):
+        raise ValueError("unsupported memory repository marker")
+    return marker
+
+
+def require_memory(repo):
+    repo = _separate(repo)
+    gitdir = repo / ".git"
+    if (not gitdir.is_dir() or gitdir.is_symlink() or
+            (repo / MARKER).is_symlink() or not (repo / MARKER).is_file()):
+        raise ValueError("a standalone ClaudeX memory repository is required")
+    if not (repo / MARKER).read_text(encoding="utf-8") == _identity(repo) + "\n":
+        raise ValueError("memory repository marker changed")
+    return repo
+
+
+def private_dir(repo):
+    path = Path(repo) / ".git" / "claudex"
+    if path.is_symlink():
+        raise ValueError("private state directory cannot be a symbolic link")
+    path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+@contextmanager
+def lock(repo):
+    """OS releases the advisory lock if a process is interrupted."""
+    path = private_dir(repo) / "writer.lock"
+    if path.is_symlink():
+        raise ValueError("invalid writer lock")
+    with path.open("a+b") as stream:
+        if os.name == "nt":
+            import msvcrt
+            if stream.seek(0, os.SEEK_END) == 0:
+                stream.write(b"\0")
+                stream.flush()
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise ValueError("another operation holds the memory lock; retry") from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("another operation holds the memory lock; retry") from exc
+        yield
+
+
+def _branch(repo, name):
+    if not isinstance(name, str) or not BRANCH.fullmatch(name):
+        raise ValueError("invalid branch name")
+    git(repo, "check-ref-format", f"refs/heads/{name}")
+    return name
+
+
+def _remote(value):
+    if not isinstance(value, str) or not value or any(ord(c) < 32 for c in value):
+        raise ValueError("supply an absolute local path, HTTPS or SSH Git URL")
+    if os.path.isabs(value):
+        path = Path(value).resolve()
+        if path == PRODUCT or PRODUCT in path.parents or path in PRODUCT.parents:
+            raise ValueError("the product cannot be the memory remote")
+        return str(path)
+    # SCP-like SSH syntax. Pass only a simple account/host and repository path.
+    if "://" not in value and re.fullmatch(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9_./-]+", value):
+        return value
+    u = urlsplit(value)
+    if (u.scheme not in ("https", "ssh") or not u.hostname or not u.path.strip("/") or
+            u.password is not None or (u.scheme == "https" and u.username is not None) or
+            u.query or u.fragment or not re.fullmatch(r"[A-Za-z0-9_.@:\[\]-]+", u.netloc) or
+            not re.fullmatch(r"/[A-Za-z0-9_~./%-]+", u.path)):
+        raise ValueError("invalid remote; store credentials in an OS credential helper or SSH agent")
+    return value
+
+
+def _state(repo):
+    path = private_dir(repo) / "remote.json"
+    if path.is_symlink():
+        raise ValueError("invalid local remote policy")
+    if not path.exists():
+        return None
+    state = json.loads(path.read_text(encoding="utf-8"))
+    return {"remote": _remote(state["remote"]), "branch": _branch(repo, state["branch"])}
+
+
+def _save_remote(repo, remote, branch):
+    directory = private_dir(repo)
+    with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8", delete=False) as f:
+        json.dump({"remote": remote, "branch": branch}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, directory / "remote.json")
+
+
+def _check_checkout(repo):
+    if not clean(repo):
+        changes = git(repo, "status", "--porcelain", "--untracked-files=normal")
+        raise ValueError(f"local changes preserved; review or commit them before retrying:\n{changes}")
+    if any((repo / ".git" / name).exists() for name in
+           ["MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"]):
+        raise ValueError("finish the existing Git operation first")
+
+
+def _check_tree(repo, rev):
+    # A private, explicitly trusted memory remote is still data, not executable
+    # installation instructions. Reject links, submodules and Git control files.
+    _identity(repo, rev)
+    for entry in git(repo, "ls-tree", "-rz", rev).split("\0"):
+        if not entry:
+            continue
+        mode, path = entry.split("\t", 1)
+        allowed = (path in (MARKER, "MEMORY.md", ".gitignore") or
+                   path.split("/", 1)[0] in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
+        if (not allowed or mode.split(" ")[0] not in ("100644", "100755") or
+                (path not in (MARKER, ".gitignore") and any(part.startswith(".") for part in path.split("/")))):
+            raise ValueError("memory tree contains unapproved paths, links or Git control files")
+
+
+def _create(repo, args, connect):
+    repo = _separate(repo)
+    branch = args.get("branch", "main")
+    remote = _remote(args.get("remote")) if connect else None
+    if connect and args.get("private_confirmed") is not True:
+        raise ValueError("confirm privacy and ownership of the exact remote before connecting")
+    if repo.is_dir() and any(repo.iterdir()):
+        require_memory(repo)
+        if connect and _state(repo) != {"remote": remote, "branch": branch}:
+            raise ValueError("existing repository has a different remote; preview a remote change")
+        return {"repo": str(repo), "version": head(repo), "changed": False}
+    if not repo.parent.is_dir():
+        raise ValueError("create the parent directory first")
+    # Never leave an incomplete init/clone in the chosen destination.
+    with tempfile.TemporaryDirectory(prefix=".claudex-setup-", dir=repo.parent) as stage:
+        staged = Path(stage) / "memory"
+        staged.mkdir(mode=0o700)
+        _branch(staged, branch)
+        git(staged, "init", "--quiet", "-b", branch)
+        if connect:
+            _check_route(staged, remote)
+            git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+            _check_tree(staged, "FETCH_HEAD")
+            git(staged, "merge", "--ff-only", "FETCH_HEAD")
+            _save_remote(staged, remote, branch)
+        else:
+            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n", encoding="utf-8")
+            (staged / "MEMORY.md").write_text(
+                "# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "
+                "Expand a result by its stable ID and commit.\n", encoding="utf-8")
+            git(staged, "add", "--", MARKER, "MEMORY.md")
+            git(staged, "commit", "-qm", "Initialize local experience pool")
+        if repo.exists() and (not repo.is_dir() or any(repo.iterdir())):
+            raise ValueError("destination changed during setup; retry with a separate directory")
+        # Windows cannot atomically replace an empty directory. Move the staged
+        # directory into a vacant path after checking the requested empty target.
+        if repo.is_dir() and os.name == "nt":
+            repo.rmdir()
+        os.rename(staged, repo)
+    return {"repo": str(repo), "version": head(repo), "changed": True}
+
+
+def _check_route(repo, remote):
+    if git(repo, "ls-remote", "--get-url", "--", remote) != remote:
+        raise ValueError("Git URL rewriting changes the destination; review the effective URL first")
+
+
+def _remote_head(repo, remote, branch):
+    _check_route(repo, remote)
+    lines = git(repo, "ls-remote", "--heads", "--", remote, f"refs/heads/{branch}")
+    return lines.split("\t")[0] if lines else None
+
+
+def _changes(repo, base, tip):
+    data = git(repo, "diff", "--no-renames", "--name-only", "-z", base, tip, "--")
+    return set(filter(None, data.split("\0")))
+
+
+def _semantic_keys(repo, base, tip, paths):
+    from .pool import parse_topic
+    keys = set()
+    for rev in (base, tip):
+        for path in paths:
+            spec = f"{rev}:{path}"
+            if _run(repo, "cat-file", "-e", spec, check=False).returncode:
+                continue
+            for item in parse_topic(git(repo, "show", spec)):
+                keys.add(("id", item["id"]))
+                keys.add(("title", item["scope"], item["title"].casefold().strip()))
+                keys.update(("id", link) for link in item.get("links", []))
+                if item.get("supersedes"):
+                    keys.add(("id", item["supersedes"]))
+    return keys
+
+
+def _sync(repo, args):
+    _check_checkout(repo)
+    state = _state(repo)
+    current = head(repo)
+    if not state:
+        if args.get("push"):
+            raise ValueError("no approved remote; local commits retained")
+        return {"status": "local-only", "version": current}
+    remote, branch = state["remote"], state["branch"]
+    if git(repo, "symbolic-ref", "-q", "HEAD") != f"refs/heads/{branch}":
+        raise ValueError("switch to the approved local branch before synchronizing")
+    push = args.get("push", False)
+    if not isinstance(push, bool) or (push and args.get("expected_remote") != remote):
+        raise ValueError("a push requires the exact approved remote as expected_remote")
+    advertised = _remote_head(repo, remote, branch)
+    if advertised:
+        git(repo, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+        fetched = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+        _check_tree(repo, fetched)
+        if _identity(repo, fetched) != _identity(repo):
+            raise ValueError("different memory identity; local and remote commits preserved")
+        base = git(repo, "merge-base", current, fetched)
+        if current == base:
+            git(repo, "merge", "--ff-only", fetched)
+        elif fetched != base:
+            left = _changes(repo, base, current)
+            right = _changes(repo, base, fetched)
+            overlap = left & right
+            if overlap:
+                raise ValueError(
+                    f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
+                    f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
+            # Only independent topical memories qualify for automatic merge.
+            # Other repo-wide changes (policy, manifest, adapters) require review.
+            if not all(re.fullmatch(r"(memory|rules)/[A-Za-z0-9_-]+\.md", p) for p in left | right):
+                raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
+            if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
+                raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
+            git(repo, "merge", "--no-edit", "--no-ff", fetched)
+    local = head(repo)
+    if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
+        raise ValueError("remote contains other refs but no approved branch; inspect the destination")
+    if push and advertised != local:
+        # Changes later removed from HEAD still travel in Git history. Inspect all
+        # outgoing trees before publishing the first commit or a batch of updates.
+        outgoing = git(repo, "rev-list", local, *(["^" + advertised] if advertised else []))
+        for version in outgoing.splitlines():
+            _check_tree(repo, version)
+        # An explicit pushurl keeps pushInsteadOf aliases from silently routing
+        # the approved fetch URL to a second write destination.
+        probe = "claudex-" + uuid.uuid4().hex
+        update = _run(repo, "-c", f"remote.{probe}.url={remote}",
+                      "-c", f"remote.{probe}.pushurl={remote}",
+                      "push", "--porcelain", "--", probe, f"HEAD:refs/heads/{branch}", check=False)
+        if update.returncode:
+            raise ValueError(f"git push failed ({update.returncode}); local commits retained")
+    actual = _remote_head(repo, remote, branch)
+    if push and actual != local:
+        raise ValueError("the remote no longer points at the local commit; fetch and review")
+    return {"status": "synchronized" if actual == local else "local-ahead",
+            "version": local, "remote_version": actual}
+
+
+def _review_revert(repo, version):
+    if not isinstance(version, str) or not OID.fullmatch(version):
+        raise ValueError("a full Git commit ID is required")
+    _check_checkout(repo)
+    current = head(repo)
+    if git(repo, "rev-parse", "--verify", version + "^{commit}") != version:
+        raise ValueError("version is not a commit")
+    if git(repo, "merge-base", current, version) != version:
+        raise ValueError("select a reviewed ancestor of this memory history")
+    _check_tree(repo, version)
+    if _identity(repo, version) != _identity(repo):
+        raise ValueError("memory identity differs")
+    diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", "--binary", current, version, "--")
+    review = hashlib.sha256((current + version + diff).encode()).hexdigest()
+    return {"expected_head": current, "version": version, "diff": diff, "review": review}
+
+
+def dispatch(action, repo, context, args):
+    if action not in ACTIONS:
+        raise ValueError("unknown repository action")
+    if context.get("actor", "owner") != "owner":
+        raise ValueError("this action requires the owner CLI")
+    if action in {"init", "connect"}:
+        return _create(repo, args, action == "connect")
+    repo = require_memory(repo)
+    with lock(repo):
+        if action == "status":
+            return {"version": head(repo), "clean": clean(repo), "remote": _state(repo),
+                    "branch": git(repo, "branch", "--show-current")}
+        if action == "health":
+            _check_checkout(repo)
+            # Real read and write in the same private filesystem as the inbox.
+            with tempfile.TemporaryFile(dir=private_dir(repo)) as probe:
+                probe.write(b"claudex-health")
+                probe.seek(0)
+                if probe.read() != b"claudex-health":
+                    raise ValueError("private candidate storage failed read after write")
+            report = {"status": "healthy", "version": head(repo), "read": "passed",
+                      "private_write": "passed", "remote_check": "not requested"}
+            git(repo, "show", "HEAD:MEMORY.md")
+            if args.get("remote"):
+                state = _state(repo)
+                if not state:
+                    raise ValueError("no approved remote to check")
+                report["remote_version"] = _remote_head(repo, state["remote"], state["branch"])
+                if report["remote_version"] != report["version"]:
+                    raise ValueError("local and remote commits differ; review sync status")
+                report["remote_check"] = "matching commit"
+            return report
+        if action.startswith("remote-"):
+            remote = _remote(args.get("remote"))
+            branch = _branch(repo, args.get("branch", "main"))
+            old = _state(repo)
+            preview = {"expected_head": head(repo), "expected_old": old["remote"] if old else None,
+                       "remote": remote, "branch": branch}
+            if action == "remote-preview":
+                return preview
+            if (args.get("private_confirmed") is not True or "expected_old" not in args or
+                    any(args.get(k) != preview[k] for k in ("expected_head", "expected_old"))):
+                raise ValueError("review the current remote preview and confirm private access")
+            _save_remote(repo, remote, branch)
+            return {**preview, "changed": old != {"remote": remote, "branch": branch}}
+        if action == "sync":
+            return _sync(repo, args)
+        reviewed = _review_revert(repo, args.get("version"))
+        if action == "revert-preview":
+            return reviewed
+        if any(args.get(k) != reviewed[k] for k in ("review", "expected_head")):
+            raise ValueError("stale revert preview; review the current diff")
+        if not reviewed["diff"]:
+            return {"version": head(repo), "changed": False}
+        # Make a new commit whose complete tree matches the selected snapshot.
+        # The subsequent fast-forward uses Git's working tree/index safety checks.
+        commit = git(repo, "commit-tree", reviewed["version"] + "^{tree}",
+                     "-p", reviewed["expected_head"], "-m", "Restore memory snapshot " + reviewed["version"])
+        git(repo, "merge", "--ff-only", commit)
+        return {"version": head(repo), "changed": True}

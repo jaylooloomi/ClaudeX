@@ -1,0 +1,658 @@
+"""Portable topic documents and a private, version-bound review queue."""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import urlsplit
+
+from . import repository as gitstore
+
+
+TYPES = frozenset("background preference collaboration-rule judgment-principle lesson method template acceptance project-context decision progress resource".split())
+RULES = {"collaboration-rule", "judgment-principle", "acceptance"}
+STATES = {"active", "disabled", "superseded"}
+SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}\Z")
+SCOPE = re.compile(r"(?:global|(?:category|project):[a-z0-9][a-z0-9_-]{0,79})\Z")
+REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
+METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
+REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
+OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes"}
+SYSTEM = {"proposed_at", "approved_at"}
+SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/]+@|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def label(value, name):
+    require(isinstance(value, str) and SLUG.fullmatch(value), f"invalid {name}")
+    return value
+
+
+def string(value, name, *, empty=False, maximum=8192):
+    require(isinstance(value, str) and len(value) <= maximum, f"invalid {name}")
+    require(not any(ord(c) < 32 and c not in "\n\t" for c in value), f"control character in {name}")
+    value = value.strip()
+    require(empty or value, f"missing {name}")
+    return value
+
+
+def validate(entry, stored=False):
+    require(isinstance(entry, dict), "entry must be an object")
+    allowed = REQUIRED | OPTIONAL | ((SYSTEM | {"feedback"}) if stored else set())
+    require(not set(entry) - allowed and REQUIRED <= set(entry), "unknown or missing entry fields")
+    item = dict(entry)
+    for key in ("id", "topic"):
+        label(item[key], key)
+    require(isinstance(item["type"], str) and item["type"] in TYPES | {"unclassified"}, "unknown memory type")
+    require(isinstance(item["scope"], str) and SCOPE.fullmatch(item["scope"]), "invalid scope")
+    for key in ("body", "title", "why", "applies", "excludes", "evidence", "source_ref"):
+        item[key] = string(item[key], key, empty=key in {"excludes", "evidence", "source_ref"}, maximum=32768 if key == "body" else 2048)
+    require(not re.search(r"^<!-- claudex-entry:", item["body"], re.MULTILINE), "reserved body marker")
+    item.setdefault("status", "active")
+    require(isinstance(item["status"], str) and item["status"] in STATES, "unknown status")
+    item.setdefault("source_kind", "joint")
+    require(isinstance(item["source_kind"], str) and item["source_kind"] in {"personal", "joint", "agent", "external"}, "unknown source kind")
+    for key in ("tags", "links"):
+        items = item.get(key, [])
+        require(isinstance(items, list) and len(items) <= 32, f"invalid {key}")
+        item[key] = list(dict.fromkeys(string(x, key, maximum=100) for x in items))
+    for key in ("supersedes",):
+        if key in item:
+            label(item[key], key)
+    for key in ("source_version", "license", "source_url"):
+        if key in item:
+            item[key] = string(item[key], key, maximum=1024)
+    if "source_url" in item:
+        u = urlsplit(item["source_url"])
+        require(u.scheme == "https" and u.hostname and not u.username and not u.password and not u.query and not u.fragment, "public HTTPS source URL required")
+    if "code_ref" in item:
+        ref = item["code_ref"]
+        require(isinstance(ref, dict) and {"repo", "path", "revision"} <= set(ref) <= {"repo", "path", "revision", "symbol"}, "invalid code reference")
+        label(ref["repo"], "code repo")
+        require(item["scope"] == "project:" + ref["repo"], "code reference belongs to a different project")
+        path = string(ref["path"], "code path")
+        require(not path.startswith("/") and "\\" not in path and ":" not in path and all(p not in ("", ".", "..") for p in path.split("/")), "relative code path required")
+        require(isinstance(ref["revision"], str) and REVISION.fullmatch(ref["revision"]), "pin the code commit")
+        if "symbol" in ref:
+            string(ref["symbol"], "symbol", maximum=200)
+    if "method" in item:
+        require(isinstance(item["method"], dict) and set(item["method"]) == METHOD, "incomplete method")
+        item["method"] = {k: string(v, k) for k, v in item["method"].items()}
+    if stored:
+        if "feedback" in item:
+            require(isinstance(item["feedback"], list), "invalid feedback log")
+            for report in item["feedback"]:
+                require(isinstance(report, dict) and {"event_id", "version", "context", "outcome", "why", "evidence", "attributable", "effect"} == set(report)
+                        and report["effect"] in {"+", "-", "="} and report["outcome"] in {"pass", "error", "unknown", "inapplicable"},
+                        "invalid feedback record")
+                for field in ("event_id", "version", "context", "why", "evidence"):
+                    string(report[field], field, empty=field == "evidence")
+        for k in SYSTEM:
+            string(item.get(k), k)
+    require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
+    require(len(canonical(item).encode()) <= 65536, "entry exceeds 64 KiB")
+    return item
+
+
+def promotable(item):
+    require(item["type"] in TYPES and item["source_ref"] and item["evidence"], "classification, source and verification required")
+    if item["source_kind"] == "external":
+        require(all(item.get(k) for k in ("source_url", "license", "source_version")), "external candidate requires provenance, version and license")
+    if item["type"] == "method":
+        require(item.get("method"), "method requires handoff details")
+
+
+def format_topic(entries):
+    """YAML 1.2 front matter uses JSON flow maps, bodies remain plain Markdown."""
+    require(entries, "empty topic")
+    entries = sorted(entries, key=lambda item: item["id"])
+    topics = {item["topic"] for item in entries}
+    require(len(topics) == 1, "mixed topics")
+    front = ["---", "schema_version: 1", "topic: " + canonical(entries[0]["topic"]), "entries:"]
+    bodies = []
+    for item in entries:
+        front.append("  - " + canonical({k: v for k, v in item.items() if k != "body"}))
+        bodies.append("<!-- claudex-entry:" + item["id"] + " -->\n" + item["body"].strip())
+    return "\n".join(front + ["---", ""]) + "\n" + "\n\n".join(bodies) + "\n"
+
+
+def parse_topic(text):
+    front, sep, body = text.replace("\r\n", "\n").partition("\n---\n")
+    lines = front.splitlines()
+    require(sep and len(lines) >= 5 and lines[:2] == ["---", "schema_version: 1"] and lines[2].startswith("topic: ") and lines[3] == "entries:", "invalid topic header")
+    topic = json.loads(lines[2][7:])
+    parts = re.split(r"^<!-- claudex-entry:([a-z0-9][a-z0-9_-]{0,79}) -->\n", body, flags=re.MULTILINE)
+    require(not parts[0].strip(), "unexpected unlabelled Markdown")
+    bodies = dict(zip(parts[1::2], parts[2::2]))
+    require(len(bodies) == len(parts[1::2]) == len(lines[4:]), "missing or duplicate body")
+    entries = []
+    for line in lines[4:]:
+        require(line.startswith("  - "), "expected a topic entry")
+        item = json.loads(line[4:])
+        require(isinstance(item, dict) and item.get("topic") == topic and item.get("id") in bodies, "invalid entry locator")
+        item["body"] = bodies.pop(item["id"]).strip()
+        entries.append(validate(item, stored=True))
+    return entries
+
+
+def _file(item):
+    group = "rules" if item["type"] in RULES else "memory"
+    return f"{group}/{item['topic']}.md"
+
+
+def _visible(context, scope):
+    require(scope in context.get("scopes", []), "outside configured scope")
+
+
+def _atomic(path, text):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not path.is_symlink(), "symlink destination")
+    fd, tmp = tempfile.mkstemp(prefix=".claudex-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _save(path, row):
+    _atomic(path, canonical(row) + "\n")
+
+
+def _load(path):
+    require(path.is_file() and not path.is_symlink(), "record not found")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _private(repo):
+    path = gitstore.private_dir(repo) / "pool"
+    require(not path.is_symlink(), "invalid private directory")
+    path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def _record(repo, event):
+    return _private(repo) / ("event-" + label(event, "event_id") + ".json")
+
+
+def _version(repo):
+    return gitstore.head(repo).strip()
+
+
+def _files(repo, version):
+    paths = gitstore.git(repo, "ls-tree", "-r", "--name-only", version, "--", "rules", "memory")
+    return [p for p in paths.splitlines() if re.fullmatch(r"(memory|rules)/[a-z0-9][a-z0-9_-]{0,79}\.md", p)]
+
+
+def _blob(repo, version, path):
+    return gitstore.git(repo, "show", f"{version}:{path}")
+
+
+def _find(repo, version, entry_id, hint):
+    paths = _files(repo, version)
+    if hint in paths:
+        paths.remove(hint)
+        paths.insert(0, hint)
+    result = None
+    for path in paths:
+        for item in parse_topic(_blob(repo, version, path)):
+            if item["id"] == entry_id:
+                require(result is None, "duplicate stable ID in committed data")
+                result = (path, item)
+    return result
+
+
+def _content(item):
+    return {k: v for k, v in item.items() if k not in SYSTEM} if item else None
+
+
+def _diff(before, after):
+    def pretty(obj):
+        return (json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n").splitlines(True) if obj else []
+    return "".join(difflib.unified_diff(pretty(before), pretty(after), "current", "proposal"))
+
+
+def _target(repo, path):
+    target = repo / path
+    require(not target.parent.is_symlink() and not target.is_symlink() and target.resolve().is_relative_to(repo), "unsafe topic path")
+    return target
+def _entries(repo, version, path):
+    if path not in _files(repo, version):
+        return []
+    return parse_topic(_blob(repo, version, path))
+
+
+def _match(repo, version, item, context):
+    found = _find(repo, version, item["id"], _file(item))
+    if found:
+        _visible(context, found[1]["scope"])
+    return found
+
+
+def _tree(repo, version, changes):
+    """Build immutable Git trees; index and working files stay untouched until ff."""
+    def treespec(ref):
+        if ref is None:
+            return {}
+        raw = gitstore.git(repo, "ls-tree", "-z", ref)
+        return {name: spec for record in raw.split("\0") if record
+                for spec, name in [record.split("\t", 1)]}
+
+    def store_tree(entries):
+        records = "".join(f"{spec}\t{name}\0" for name, spec in sorted(entries.items()))
+        return gitstore.git(repo, "mktree", "-z", input_bytes=records.encode())
+
+    root = treespec(version)
+    for directory in sorted({p.split("/")[0] for p in changes}):
+        parent = root.get(directory)
+        require(parent is None or parent.startswith("040000 tree "), "topic directory is not a Git tree")
+        members = treespec(parent.split()[2] if parent else None)
+        for path, data in changes.items():
+            prefix, name = path.split("/")
+            if prefix != directory:
+                continue
+            require(name not in members or members[name].startswith("100644 blob "), "unsupported topic file mode")
+            if data is None:
+                members.pop(name, None)
+            else:
+                obj = gitstore.git(repo, "hash-object", "-w", "--stdin", input_bytes=data.encode())
+                members[name] = "100644 blob " + obj
+        if members:
+            root[directory] = "040000 tree " + store_tree(members)
+        else:
+            root.pop(directory, None)
+    return store_tree(root)
+
+
+def _public(row):
+    return {k: row[k] for k in ("event_id", "canonical_event", "id", "status", "version") if k in row}
+
+
+def _event(repo, event, context):
+    row = _load(_record(repo, event))
+    _visible(context, row["entry"]["scope"])
+    if row.get("original"):
+        _visible(context, row["original"]["scope"])
+    return row
+
+
+def _preview(repo, row, context):
+    current = _version(repo)
+    item = row["entry"]
+    found = _match(repo, current, item, context)
+    current_item = _content(found[1]) if found else None
+    base_item = row["original"]
+    view = {
+        "event_id": row["event_id"], "base": row["base"], "current": current,
+        "original": base_item, "effective": current_item, "proposal": item,
+        "diff": _diff(current_item, item), "base_diff": _diff(base_item, current_item),
+        "scope": item["scope"], "source_ref": item["source_ref"],
+        "reviews": row.get("reviews", []), "status": row["status"], "review_reason": row.get("review_reason"),
+    }
+    view["digest"] = digest(view)
+    return view
+
+
+def _apply_prepared(repo, row, context):
+    version = row["prepared"]
+    _visible(context, row["entry"]["scope"])
+    current = _version(repo)
+    if current == row["base"]:
+        require(gitstore.clean(repo), "working tree changed; preserve and review local edits")
+        gitstore.git(repo, "merge", "--ff-only", version)
+    else:
+        require(gitstore.git(repo, "merge-base", current, version) == version,
+                "approval interrupted and HEAD changed; review the candidate again")
+    row["version"] = version
+    row["status"] = "approved"
+    _save(_record(repo, row["event_id"]), row)
+    return _public(row)
+
+
+def _approve(repo, row, context, review_digest):
+    if row["status"] == "prepared":
+        require(review_digest == row["review_digest"], "approval receipt mismatch")
+        return _apply_prepared(repo, row, context)
+    if row["status"] == "approved":
+        require(review_digest == row["review_digest"], "approval receipt mismatch")
+        return _public(row)
+    require(row["status"] == "pending", "candidate is not pending")
+    view = _preview(repo, row, context)
+    require(view["digest"] == review_digest, "preview changed; review the current diff")
+    require(view["base"] == view["current"], "base changed; review three-way diff and explicitly rebase")
+    require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
+    item = dict(row["entry"])
+    promotable(item)
+    original = row["original"]
+    if item.get("supersedes"):
+        prior = _find(repo, view["base"], item["supersedes"], "")
+        require(prior and prior[1]["scope"] == item["scope"] and prior[1]["status"] != "active",
+                "review retirement of the superseded entry first")
+    item["proposed_at"] = row["proposed_at"]
+    item["approved_at"] = now()
+    validate(item, stored=True)
+    path = _file(item)
+    _target(repo, path)
+    changes = {}
+    if original and _file(original) != path:
+        old_path = _file(original)
+        _target(repo, old_path)
+        remaining = [e for e in _entries(repo, view["base"], old_path) if e["id"] != item["id"]]
+        changes[old_path] = format_topic(remaining) if remaining else None
+    others = [e for e in _entries(repo, view["base"], path) if e["id"] != item["id"]]
+    changes[path] = format_topic(others + [item])
+    tree = _tree(repo, view["base"], changes)
+    commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", "Review memory " + row["id"])
+    row.update(status="prepared", prepared=commit, review_digest=review_digest)
+    _save(_record(repo, row["event_id"]), row)
+    return _apply_prepared(repo, row, context)
+
+
+def _reviews(items):
+    require(isinstance(items, list) and len(items) <= 5, "up to five reviewer reports")
+    normalized = []
+    for report in items:
+        keys = {"reviewer", "specialty", "vote", "why", "evidence", "counterevidence"}
+        require(isinstance(report, dict) and set(report) == keys, "invalid reviewer report")
+        normalized.append({k: string(v, k, empty=k in {"evidence", "counterevidence"}, maximum=2048)
+                           for k, v in report.items()})
+        require(report["vote"] in {"support", "oppose", "abstain"}, "invalid advisory vote")
+    require(len({r["reviewer"] for r in normalized}) == len(normalized), "reviewer identifiers must be distinct")
+    return normalized
+
+
+def _auto(repo, row, context):
+    item, original = row["entry"], row["original"]
+    if (not original or row["intent"] != "long-term" or item["source_kind"] == "external"
+            or item["type"] not in {"lesson", "acceptance", "preference", "method"}
+            or item["status"] != "active" or row.get("ambiguous")
+            or any(r["vote"] == "oppose" for r in row.get("reviews", []))):
+        return False
+    difference = {k for k in set(item) | set(original) if item.get(k) != original.get(k)}
+    if not difference or difference - {"body", "why", "evidence", "method"}:
+        return False
+    policy = _private(repo) / ("policy-" + item["id"] + ".json")
+    if not policy.exists():
+        return False
+    for candidate in _private(repo).glob("event-*.json"):
+        other = _load(candidate)
+        if (other["event_id"] != row["event_id"] and other["id"] == row["id"]
+                and other["status"] == "pending" and other["entry"]["scope"] == item["scope"]
+                and (other["entry"] != item or other.get("ambiguous")
+                     or any(r["vote"] == "oppose" for r in other.get("reviews", [])))):
+            return False
+    config = _load(policy)
+    if config["scope"] != item["scope"]:
+        return False
+    path = Path(config["receipt_file"])
+    if not path.is_file() or path != path.resolve() or path.stat().st_size > 16384:
+        return False
+    try:
+        proof = _load(path)
+    except (ValueError, OSError):
+        return False
+    expected = {"id": item["id"], "scope": item["scope"], "base": row["base"],
+                "entry_digest": digest(item), "passed": True}
+    if (not isinstance(proof, dict) or any(proof.get(k) != v for k, v in expected.items())
+            or proof.get("passed") is not True or not isinstance(proof.get("evidence"), str)
+            or not proof["evidence"].strip()):
+        return False
+    promotable(item)
+    row["verification"] = {"receipt_digest": digest(proof), "evidence": proof["evidence"]}
+    _approve(repo, row, context, _preview(repo, row, context)["digest"])
+    return True
+
+
+def _propose(repo, context, args):
+    require(isinstance(args, dict) and set(args) <= {"event_id", "entry", "intent", "reviews", "ambiguous", "base"}, "unknown proposal fields")
+    event = label(args.get("event_id"), "event_id")
+    item = validate(args.get("entry"))
+    _visible(context, item["scope"])
+    intent = args.get("intent", "candidate")
+    require(isinstance(intent, str) and intent in {"candidate", "once", "long-term"}, "invalid intent")
+    reviews = _reviews(args.get("reviews", []))
+    require(isinstance(args.get("ambiguous", False), bool), "ambiguous must be boolean")
+    fingerprint = digest([item, intent, reviews, args.get("ambiguous", False), args.get("base")])
+    path = _record(repo, event)
+    if path.exists():
+        row = _event(repo, event, context)
+        require(row["fingerprint"] == fingerprint, "event already exists with different contents; use a new event ID")
+        if row["status"] == "pending" and row["base"] == _version(repo) and _auto(repo, row, context):
+            return _public(row)
+        return _public(row)
+    version = _version(repo)
+    base = args.get("base", version)
+    require(isinstance(base, str) and REVISION.fullmatch(base)
+            and gitstore.git(repo, "merge-base", base, version) == base, "invalid proposal base")
+    found = _match(repo, base, item, context)
+    original = _content(found[1]) if found else None
+    if original and original.get("feedback"):
+        item["feedback"] = original["feedback"]
+    # A corrected classification or scope is high impact and needs a fresh human review.
+    status = "task-only" if intent == "once" else "pending"
+    if intent != "once" and original == item:
+        status = "duplicate" if base == version else "pending"
+    if not found and status == "pending":
+        for other in _entries(repo, base, _file(item)):
+            prior = _content(other)
+            if prior["scope"] == item["scope"] and prior | {"id": item["id"]} == item:
+                status = "duplicate"
+                break
+        # Identical, still-pending candidates share one review even if two
+        # equivalent events arrive from different hosts.
+        for previous in _private(repo).glob("event-*.json"):
+            prev = _load(previous)
+            if (prev["status"] == "pending" and prev["entry"] == item and prev["intent"] == intent
+                    and prev["reviews"] == reviews and prev["ambiguous"] == args.get("ambiguous", False)
+                    and prev["base"] == base):
+                # Store an event alias to preserve collision/replay checks.
+                _save(path, {"event_id": event, "id": item["id"], "status": "duplicate",
+                             "canonical_event": prev["event_id"], "entry": item,
+                             "fingerprint": fingerprint})
+                return _public(_load(path))
+    row = {"event_id": event, "id": item["id"], "entry": item, "original": original,
+           "status": status, "intent": intent, "reviews": reviews, "base": base,
+           "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now()}
+    if status == "duplicate":
+        row["version"] = base
+    _save(path, row)
+    if status == "pending" and version == base:
+        _auto(repo, row, context)
+    return _public(row)
+def _reviewed_write(repo, context, event, original, item, kind, fingerprint):
+    version = _version(repo)
+    row = {"event_id": event, "id": item["id"], "entry": item, "original": original,
+           "status": "pending", "intent": kind, "base": version, "reviews": [],
+           "fingerprint": fingerprint, "proposed_at": now(), "ambiguous": False}
+    _save(_record(repo, event), row)
+    return _approve(repo, row, context, _preview(repo, row, context)["digest"])
+
+
+def _feedback(repo, context, args):
+    event = label(args.get("event_id"), "event_id")
+    entry_id = label(args.get("id"), "id")
+    fingerprint = digest(args)
+    if _record(repo, event).exists():
+        row = _event(repo, event, context)
+        require(row.get("intent") == "feedback" and row["fingerprint"] == fingerprint, "event already used")
+        if row["status"] == "prepared":
+            return _apply_prepared(repo, row, context)
+        if row["status"] == "pending":
+            return _approve(repo, row, context, _preview(repo, row, context)["digest"])
+        return _public(row)
+    version = args.get("version")
+    require(isinstance(version, str) and REVISION.fullmatch(version), "full used commit required")
+    current = _version(repo)
+    require(gitstore.git(repo, "merge-base", current, version) == version, "unknown usage version")
+    old = _find(repo, version, entry_id, "")
+    found = _find(repo, current, entry_id, "")
+    require(old and found, "experience not available")
+    _visible(context, old[1]["scope"])
+    _visible(context, found[1]["scope"])
+    original = _content(found[1])
+    # Do not transfer old-version credit to a materially different method.
+    require(_without_feedback(_content(old[1])) == _without_feedback(original)
+            and original["status"] == "active", "experience changed; review applicability")
+    outcome = args.get("outcome")
+    require(isinstance(outcome, str) and outcome in {"pass", "error", "unknown", "inapplicable"}, "invalid feedback outcome")
+    why = string(args.get("why"), "why")
+    task = string(args.get("context"), "context", maximum=200)
+    evidence = string(args.get("evidence", ""), "evidence", empty=True, maximum=2048)
+    attributable = args.get("attributable", False)
+    require(isinstance(attributable, bool), "attributable must be boolean")
+    score = {"pass": "+", "error": "-"}.get(outcome, "=") if evidence and attributable else "="
+    feedback = {"event_id": event, "version": version, "context": task, "outcome": outcome,
+                "why": why, "evidence": evidence, "attributable": attributable, "effect": score}
+    for previous in original.get("feedback", []):
+        if previous["event_id"] == event:
+            require(previous == feedback, "feedback event already has different evidence")
+            return {"event_id": event, "id": entry_id, "status": "duplicate",
+                    "version": current, "effect": previous["effect"]}
+    item = dict(original, feedback=[*original.get("feedback", []), feedback])
+    require(len(canonical(item).encode()) <= 65536 and not SECRET.search(canonical(feedback)),
+            "feedback exceeds limits or contains sensitive content")
+    return _reviewed_write(repo, context, event, original, item, "feedback", fingerprint) | {"effect": score}
+
+
+def _without_feedback(item):
+    return {k: v for k, v in item.items() if k != "feedback"}
+
+
+def _undo_feedback(repo, context, args):
+    target = label(args.get("event_id"), "event_id")
+    why = string(args.get("why"), "why")
+    key = "undo-" + digest(target)[:40]
+    path = _record(repo, key)
+    if path.exists():
+        undo = _event(repo, key, context)
+        require(undo["intent"] == "feedback-revert", "event collision")
+        if undo["status"] == "prepared":
+            return _apply_prepared(repo, undo, context)
+        if undo["status"] == "pending":
+            return _approve(repo, undo, context, _preview(repo, undo, context)["digest"])
+        return _public(undo)
+    # Support undo on a fresh clone without a private event file.
+    found = None
+    for name in _files(repo, _version(repo)):
+        for entry in parse_topic(_blob(repo, _version(repo), name)):
+            if entry["scope"] in context.get("scopes", []) and any(f["event_id"] == target for f in entry.get("feedback", [])):
+                require(found is None, "ambiguous feedback event; review Git history")
+                found = _content(entry)
+    require(found is not None, "feedback not found in authorized scope")
+    item = dict(found)
+    remaining = [f for f in item["feedback"] if f["event_id"] != target]
+    if remaining:
+        item["feedback"] = remaining
+    else:
+        del item["feedback"]
+    result = _reviewed_write(repo, context, key, found, item, "feedback-revert", digest([target, why]))
+    undo = _load(path)
+    undo["revert_reason"] = why
+    _save(path, undo)
+    return result
+
+
+def dispatch(action, repo, context, args):
+    require(isinstance(args, dict) and isinstance(context, dict), "object required")
+    require(context.get("actor") == "owner" or (context.get("actor") == "host" and action == "propose"),
+            "owner review required")
+    repo = gitstore.require_memory(Path(repo))
+    with gitstore.lock(repo):
+        if action == "propose":
+            return _propose(repo, context, args)
+        if action == "import":
+            proposals = args.get("proposals")
+            require(isinstance(proposals, list) and 0 < len(proposals) <= 1000, "provide 1–1000 distilled proposals")
+            results = []
+            for n, proposal in enumerate(proposals):
+                try:
+                    results.append({"index": n, **_propose(repo, context, proposal)})
+                except (ValueError, OSError) as exc:
+                    results.append({"index": n, "error": str(exc)})
+            return {"ok": all("error" not in r for r in results), "results": results,
+                    "coverage": "only the selected, distilled input was available"}
+        if action == "pending":
+            rows = (_load(p) for p in sorted(_private(repo).glob("event-*.json")))
+            return {"candidates": [_public(r) for r in rows if r["entry"]["scope"] in context.get("scopes", [])
+                                    and (not r.get("original") or r["original"]["scope"] in context.get("scopes", []))
+                                    and r["status"] in {"pending", "returned", "prepared"}]}
+        if action == "authorize":
+            entry_id = label(args.get("id"), "id")
+            found = _find(repo, _version(repo), entry_id, "")
+            require(found, "existing reviewed ID required")
+            _visible(context, found[1]["scope"])
+            dest = _private(repo) / ("policy-" + entry_id + ".json")
+            if args.get("revoke") is True:
+                dest.unlink(missing_ok=True)
+                return {"id": entry_id, "status": "revoked"}
+            path = Path(string(args.get("receipt_file"), "receipt_file"))
+            require(path.is_absolute() and path == path.resolve() and path.is_file()
+                    and not path.is_relative_to(repo) and not path.is_relative_to(gitstore.PRODUCT),
+                    "select an independent local verifier receipt outside both repositories")
+            _save(dest, {"receipt_file": str(path), "scope": found[1]["scope"]})
+            return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
+        if action == "feedback":
+            return _feedback(repo, context, args)
+        if action == "feedback-revert":
+            return _undo_feedback(repo, context, args)
+        if action == "feedback-list":
+            records = []
+            version = _version(repo)
+            for name in _files(repo, version):
+                for entry in parse_topic(_blob(repo, version, name)):
+                    if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
+                        records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
+            return {"version": version, "feedback": records}
+        row = _event(repo, args.get("event_id"), context)
+        if action == "preview":
+            require("original" in row, "duplicate event; preview the canonical event")
+            return _preview(repo, row, context)
+        if action == "approve":
+            return _approve(repo, row, context, args.get("digest"))
+        if action in {"return", "reject"}:
+            require(row["status"] in {"pending", "returned"}, "candidate is closed")
+            row.update(status="returned" if action == "return" else "rejected",
+                       review_reason=string(args.get("why"), "why"), reviewed_at=now())
+        elif action == "rebase":
+            require(row["status"] in {"pending", "returned", "prepared"}, "candidate is closed")
+            preview = _preview(repo, row, context)
+            require(args.get("digest") == preview["digest"], "rebase requires a fresh three-way preview")
+            if row["status"] == "prepared" and gitstore.git(repo, "merge-base", preview["current"], row["prepared"]) == row["prepared"]:
+                return _apply_prepared(repo, row, context)
+            row.setdefault("rebases", []).append({"base": row["base"], "digest": args["digest"], "at": now()})
+            if "entry" in args:
+                revised = validate(args["entry"])
+                require(revised["id"] == row["id"], "retain the stable ID when revising")
+                _visible(context, revised["scope"])
+                if preview["effective"] and preview["effective"].get("feedback"):
+                    revised["feedback"] = preview["effective"]["feedback"]
+                row["entry"] = revised
+            row.update(base=preview["current"], original=preview["effective"], status="pending")
+        else:
+            raise ValueError("unknown pool action")
+        _save(_record(repo, row["event_id"]), row)
+        return _public(row)
