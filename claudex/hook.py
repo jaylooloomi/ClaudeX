@@ -393,10 +393,19 @@ def correction_event(scope, fp):
 def machine_key(root):
     """The 32-byte HMAC key of this machine, created once under the hooks state root."""
     path = os.path.join(root, "machine.key")
-    try:
-        _create(path, os.urandom(32), time.monotonic() + 1)
-    except FileExistsError:
-        pass
+    if not os.path.exists(path):
+        # Written in full under a temporary name, then linked into place: a racing hook sees no key or the whole key.
+        temp, deadline = f"{path}.{os.urandom(3).hex()}.tmp", time.monotonic() + 1
+        _create(temp, os.urandom(32), deadline)
+        try:
+            _retry(lambda: os.link(temp, path), deadline)
+        except FileExistsError:
+            pass
+        finally:
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
     with open(path, "rb") as stream:
         key = stream.read()
     if len(key) != 32:

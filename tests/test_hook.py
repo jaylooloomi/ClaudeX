@@ -481,6 +481,22 @@ class HookTest(unittest.TestCase):
         self.assertEqual(end["codes"], ["correction-ValueError", "worker-spawn"])
         self.assertEqual(self.prompt_state()["prompt"], PROMPT_ID)
 
+    def test_machine_key_is_never_visible_half_written(self):
+        real_write, nested = os.write, []
+
+        def racing(fd, data):
+            # Another hook creates the key while this one is still writing its own.
+            if len(data) == 32 and not nested:
+                nested.append(hook.machine_key(str(self.hooks)))
+            return real_write(fd, data)
+
+        self.hooks.mkdir(parents=True)
+        with patch.object(hook.os, "write", racing):
+            key = hook.machine_key(str(self.hooks))
+        self.assertEqual((len(key), key), (32, nested[0]))
+        self.assertEqual([p.name for p in self.hooks.iterdir()], ["machine.key"])
+        self.assertEqual(hook.machine_key(str(self.hooks)), key)
+
     def test_resends_follow_ledger_states(self):
         self.prompt("以後不要用 tabs")
         [fp] = self.ledger()
