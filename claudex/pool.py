@@ -594,7 +594,7 @@ def dispatch(action, repo, context, args):
     require(context.get("actor") == "owner" or (context.get("actor") == "host" and action == "propose"),
             "owner review required")
     repo = gitstore.require_memory(Path(repo))
-    with gitstore.lock(repo):
+    with gitstore.lock(repo, min(context.get("lock_wait", gitstore.LOCK_WAIT), gitstore.LOCK_WAIT_MAX)):
         if action == "propose":
             return _propose(repo, context, args)
         if action == "import":

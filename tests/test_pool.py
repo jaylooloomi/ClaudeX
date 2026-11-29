@@ -1,10 +1,28 @@
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from claudex import pool, repository
+
+
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+WORKER = """
+import sys
+from pathlib import Path
+from claudex import pool
+for n in range(5):
+    item = dict(id=f"w{sys.argv[2]}-{n}", topic="export", type="lesson", scope="global", title="t", body="b",
+                source_ref="s", why="w", applies="a", excludes="", evidence="e")
+    pool.dispatch("propose", Path(sys.argv[1]), {"actor": "host", "scopes": ["global"], "lock_wait": 30},
+                  {"event_id": item["id"], "entry": item})
+print("done")
+"""
 
 
 def entry(**changes):
@@ -251,3 +269,21 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(repository.head(self.repo), head)
         for name in ("auxiliary", "console", "com10"):
             self.assertEqual(self.host_propose("fine-" + name, entry(id=name, topic=name))["status"], "pending")
+
+    def test_concurrent_host_proposals_all_land(self):
+        workers = [subprocess.Popen([sys.executable, "-c", WORKER, str(self.repo), str(n)], cwd=repository.PRODUCT,
+                                    env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                   for n in range(3)]
+        # Collect every worker before asserting, so a failure never leaves one holding the pool open.
+        results = [(worker.communicate(timeout=120), worker.returncode) for worker in workers]
+        for (out, err), code in results:
+            self.assertEqual((code, out.strip()), (0, "done"), err)
+        self.assertEqual(len(self.run_action("pending")["candidates"]), 15)
+
+    def test_lock_wait_comes_from_context(self):
+        with repository.lock(self.repo), patch.object(repository, "LOCK_WAIT", 10):
+            start = time.monotonic()
+            with self.assertRaisesRegex(ValueError, "memory lock"):
+                pool.dispatch("propose", self.repo, dict(self.host, lock_wait=0.2), {"event_id": "busy", "entry": entry()})
+            self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(self.host_propose("busy", entry())["status"], "pending")

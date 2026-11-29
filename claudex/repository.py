@@ -5,9 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlsplit
 import uuid
 
@@ -18,6 +20,8 @@ ACTIONS = {"init", "connect", "health", "status", "sync", "remote-preview",
            "remote-set", "revert-preview", "revert"}
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,199}")
+LOCK_WAIT = 10.0
+LOCK_WAIT_MAX = 30.0
 
 
 def _run(repo, *args, check=True, input_bytes=None):
@@ -100,29 +104,40 @@ def private_dir(repo, *, create=True):
     return path
 
 
+def _try_lock(stream):
+    if os.name == "nt":
+        import msvcrt
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 @contextmanager
-def lock(repo):
-    """OS releases the advisory lock if a process is interrupted."""
+def lock(repo, wait=None):
+    """OS releases the advisory lock if a process is interrupted. Contention waits with bounded backoff."""
+    wait = LOCK_WAIT if wait is None else wait
+    if type(wait) not in (int, float) or not 0 <= wait <= LOCK_WAIT_MAX:
+        raise ValueError("lock wait must be between 0 and 30 seconds")
     path = private_dir(repo) / "writer.lock"
     if path.is_symlink():
         raise ValueError("invalid writer lock")
     with path.open("a+b") as stream:
-        if os.name == "nt":
-            import msvcrt
-            if stream.seek(0, os.SEEK_END) == 0:
-                stream.write(b"\0")
-                stream.flush()
-            stream.seek(0)
+        if os.name == "nt" and stream.seek(0, os.SEEK_END) == 0:
+            stream.write(b"\0")
+            stream.flush()
+        deadline, delay = time.monotonic() + wait, 0.02
+        while True:
             try:
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                _try_lock(stream)
+                break
             except OSError as exc:
-                raise ValueError("another operation holds the memory lock; retry") from exc
-        else:
-            import fcntl
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError("another operation holds the memory lock; retry") from exc
+                if time.monotonic() >= deadline:
+                    raise ValueError("another operation holds the memory lock; retry") from exc
+            # Jittered backoff from 20 ms up to 250 ms keeps waiting writers out of lockstep.
+            time.sleep(min(delay * random.uniform(0.5, 1.5), max(0.0, deadline - time.monotonic())))
+            delay = min(delay * 2, 0.25)
         yield
 
 

@@ -2,14 +2,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 from claudex import repository as r
 from claudex.pool import format_topic, parse_topic
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+HOLDER = ("import sys, time\nfrom pathlib import Path\nfrom claudex.repository import lock\n"
+          "with lock(Path(sys.argv[1])):\n    print('locked', flush=True)\n    time.sleep(float(sys.argv[2]))\n")
 
 
 class MemoryGitTests(unittest.TestCase):
@@ -194,7 +199,7 @@ class MemoryGitTests(unittest.TestCase):
 
     def test_lock_is_released_by_exiting_process(self):
         signature = r.head(self.one)
-        with r.lock(self.one):
+        with r.lock(self.one), patch.object(r, "LOCK_WAIT", 0.1):
             with self.assertRaisesRegex(ValueError, "lock"):
                 self.call("status")
         probe = "from claudex.repository import lock; from pathlib import Path; import os,sys; " \
@@ -245,3 +250,25 @@ class MemoryGitTests(unittest.TestCase):
             self.call("connect", self.two, remote=self.remote, private_confirmed=True)
         self.assertFalse(self.two.exists())
         self.assertFalse(list(self.base.glob(".claudex-setup-*")))
+
+    def hold_lock(self, seconds):
+        holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(self.one), str(seconds)],
+                                  cwd=r.PRODUCT, env=ENV, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.communicate)
+        self.assertEqual(holder.stdout.readline().strip(), "locked")
+
+    def test_lock_waits_for_brief_holder(self):
+        self.hold_lock(2.0)
+        start = time.monotonic()
+        self.assertEqual(self.call("status")["version"], r.head(self.one))
+        self.assertGreater(time.monotonic() - start, 0.5)
+
+    def test_lock_wait_is_bounded(self):
+        self.hold_lock(4)
+        start = time.monotonic()
+        with patch.object(r, "LOCK_WAIT", 0.2), self.assertRaisesRegex(ValueError, "memory lock"):
+            self.call("status")
+        self.assertLess(time.monotonic() - start, 3)
+        with self.assertRaisesRegex(ValueError, "lock wait"):
+            with r.lock(self.one, r.LOCK_WAIT_MAX + 1):
+                pass
