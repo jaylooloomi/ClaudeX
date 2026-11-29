@@ -1,4 +1,5 @@
 """The single background worker: claims spooled hook events, gates and distills windows, submits candidates."""
+import argparse
 from contextlib import contextmanager
 import hashlib
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -20,6 +22,7 @@ KEEP = ("SystemRoot", "windir", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP", "US
 DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 STUCK = 15 * 60
+LIFETIME, IDLE, POLL = 15 * 60, 30, 5
 RETRY_WAIT = 2.0
 BUSY = {5, 32}
 BACKOFF = (60, 300, 1800, 7200, 43200)
@@ -161,10 +164,16 @@ def running(state):
 def status(config, now=None):
     """Text-free worker state for hook-status: idle, running, or worker-stuck after 15 minutes holding the lock."""
     state, now = Path(config["state"]), time.time() if now is None else now
-    report = {"worker": "idle"}
+    report = {"blocked": None, "deferred": {}, **_read(state / "status.json", {}), "worker": "idle"}
     if running(state):
         started = (_read(state / "worker.json") or {}).get("started", now)
         report["worker"] = "worker-stuck" if now - started > STUCK else "running"
+    sessions = _sessions(state)
+    report["spool"] = sum(len(list((state / "spool" / key).glob("*.json"))) for key in sessions)
+    report["overdue"] = sum(d is not None and d < now for key in sessions for d in _dues(state, key, state / "spool" / key))
+    box, dead = _outbox(config), state / "dead"
+    report["outbox"] = len(list(box.glob("*.json"))) if box.is_dir() else 0
+    report["dead"] = len(list(dead.glob("*.json"))) if dead.is_dir() else 0
     return report
 
 
@@ -528,13 +537,8 @@ def _distill(config, key, job, now, call):
 
 def process(config, key, work, now, call=distill.call):
     """Process the due jobs of one claimed session folder; returns (event names to keep, blocked code or None)."""
-    events, keep, blocked = [], set(), None
-    for path in sorted(Path(work).glob("*.json")):
-        data = _read(path)
-        if isinstance(data, dict) and data.get("event") in EVENTS and isinstance(data.get("at"), (int, float)):
-            events.append(dict(data, _name=path.name))
-    events.sort(key=lambda e: e["at"])
-    for job in schedule(events):
+    keep, blocked = set(), None
+    for job in schedule(_events(work)):
         names = {e["_name"] for e in job["events"]}
         retry = (_read(_retry_path(config["state"], key, job)) or {}).get("next", 0)
         if blocked or job["due"] is None or max(job["due"], retry) > now:
@@ -549,3 +553,102 @@ def process(config, key, work, now, call=distill.call):
         if isinstance(outcome, tuple):
             blocked = outcome[1]
     return keep, blocked
+
+
+def _events(folder):
+    events = []
+    for path in sorted(Path(folder).glob("*.json")):
+        data = _read(path)
+        if isinstance(data, dict) and data.get("event") in EVENTS and isinstance(data.get("at"), (int, float)):
+            events.append(dict(data, _name=path.name))
+    return sorted(events, key=lambda e: e["at"])
+
+
+def _dues(state, key, folder):
+    """Due times of a session's jobs, later when a distill retry waits; None for a held Stop."""
+    return [None if job["due"] is None else max(job["due"], (_read(_retry_path(state, key, job)) or {}).get("next", 0))
+            for job in schedule(_events(folder))]
+
+
+def _sessions(state):
+    folder = Path(state) / "spool"
+    return sorted(p.name for p in folder.iterdir() if p.is_dir() and KEY.fullmatch(p.name)) if folder.is_dir() else []
+
+
+def _recover(state):
+    """Under the singleton lock every work/ folder belongs to a worker that died; return its events to the spool."""
+    folder = Path(state) / "work"
+    for work in folder.iterdir() if folder.is_dir() else []:
+        key = work.name.rpartition(".")[0]
+        if work.is_dir() and KEY.fullmatch(key):
+            release(state, key, work, keep={p.name for p in work.iterdir()})
+
+
+def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
+    """The worker's life: replay due outbox files, process due sessions, sleep until the earliest due time
+    (polling every 5 s) within 15 minutes, and exit 30 s after the spool holds no jobs.
+
+    Returns "probe", "busy", "blocked", "idle" or "lifetime".
+    """
+    config = load(config_path)
+    if config.get("mode") != "capture":
+        return "probe"
+    state = Path(config["state"])
+    with singleton(state, now) as mine:
+        if not mine:
+            return "busy"
+        _recover(state)
+        start, idle, deferred = now(), None, set()
+        while now() - start < LIFETIME:
+            t = now()
+            if any(result[0] == "blocked" for result in replay(config, t)):
+                return "blocked"
+            waits, busy = [], False
+            for key in _sessions(state):
+                dues = _dues(state, key, state / "spool" / key)
+                if not dues or key in deferred:
+                    continue
+                busy = True
+                due = min((d for d in dues if d is not None), default=None)
+                if due is None or due > t:
+                    waits += [due] if due is not None else []
+                    continue
+                work = claim(state, key)
+                if work is None:
+                    waits.append(t + 0.5)
+                    continue
+                keep, blocked = process(config, key, work, t, call)
+                release(state, key, work, keep)
+                if blocked:
+                    return "blocked"
+                after = [d for d in _dues(state, key, state / "spool" / key) if d is not None]
+                if after and min(after) <= t:
+                    deferred.add(key)
+            if busy:
+                idle = None
+            elif idle is None:
+                idle = t
+            elif t - idle >= IDLE:
+                return "idle"
+            outbox = next_outbox(config)
+            wake = min(waits + ([outbox] if outbox is not None else []), default=t + POLL)
+            sleep(max(0.05, min(wake - t, POLL, start + LIFETIME - t)))
+        return "lifetime"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="claudex.worker")
+    parser.add_argument("--config", required=True)
+    opts = parser.parse_args(argv)
+    try:
+        run(opts.config)
+    except Exception as exc:  # pythonw has no console; leave a text-free trace for hook-status
+        try:
+            _note(load(opts.config)["state"], "errors", type(exc).__name__, time.time())
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

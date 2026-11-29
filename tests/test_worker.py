@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -244,7 +245,7 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(worker.schedule([dict(event="correction", at=10, _name="c")])[0]["due"], 130)
 
 
-class ProcessTest(PoolBase):
+class SessionBase(PoolBase):
     def setUp(self):
         super().setUp()
         self.demo = self.root / "demo"
@@ -286,6 +287,8 @@ class ProcessTest(PoolBase):
     def cursor(self):
         return json.loads((self.state / "cursors" / "s1.json").read_text("utf-8"))
 
+
+class ProcessTest(SessionBase):
     def test_stop_window_becomes_a_pending_hook_candidate(self):
         size = self.add(*self.verified("p1"))
         self.event("stop", 100.0, size, prompt_id="p1")
@@ -386,6 +389,91 @@ class ProcessTest(PoolBase):
         status = json.loads((self.state / "status.json").read_text("utf-8"))
         self.assertEqual((status["dropped"], status["gates"]),
                          ({"outside-allowlist": 1}, {"outside-allowlist": 1, "compact-rewrote": 1}))
+
+
+class Clock:
+    def __init__(self, start):
+        self.t, self.sleeps = start, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+
+class RunTest(SessionBase):
+    def spool_event(self, kind, at, size, **extra):
+        folder = self.event(kind, at, size, **extra)
+        target = self.state / "spool" / "s1"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            for path in folder.iterdir():
+                path.replace(target / path.name)
+            folder.rmdir()
+        else:
+            folder.rename(target)
+
+    def run_worker(self, clock, distiller):
+        return worker.run(self.config_path, now=clock.now, sleep=clock.sleep, call=distiller)
+
+    def test_run_sleeps_until_due_then_exits_after_idle(self):
+        size = self.add(*self.verified("p1"))
+        self.spool_event("stop", 100.0, size, prompt_id="p1")
+        clock, fake = Clock(100.0), Distiller(output(test_distill.candidate()))
+        self.assertEqual(self.run_worker(clock, fake), "idle")
+        self.assertEqual(len(fake.prompts), 1)
+        self.assertTrue(all(0 < s <= worker.POLL for s in clock.sleeps))
+        self.assertGreaterEqual(clock.t, 145.0 + worker.IDLE)
+        self.assertLess(clock.t, 145.0 + worker.IDLE + 2 * worker.POLL)
+        self.assertFalse((self.state / "spool" / "s1").exists())
+        self.assertEqual(list((self.state / "work").iterdir()), [])
+        report = worker.status(self.config, now=clock.t)
+        self.assertEqual({k: report[k] for k in ("worker", "spool", "outbox", "dead", "overdue")},
+                         {"worker": "idle", "spool": 0, "outbox": 0, "dead": 0, "overdue": 0})
+
+    def test_run_respects_mode_lock_lifetime_and_blocked_states(self):
+        self.write_config(mode="probe")
+        self.assertEqual(self.run_worker(Clock(0.0), Distiller()), "probe")
+        self.write_config(mode="capture")
+        with worker.singleton(self.state):
+            self.assertEqual(self.run_worker(Clock(0.0), Distiller()), "busy")
+        size = self.add(*self.verified("p1"))
+        self.spool_event("stop", 0.0, size, prompt_id="p1", hold=True)
+        clock = Clock(0.0)
+        self.assertEqual(self.run_worker(clock, Distiller()), "lifetime")
+        self.assertGreaterEqual(clock.t, worker.LIFETIME)
+        self.assertEqual(worker.status(self.config, now=clock.t)["spool"], 1)
+        stale = self.state / "work" / "s1.99999"
+        stale.mkdir(parents=True)
+        (self.state / "spool" / "s1" / "001-stop.json").replace(stale / "001-stop.json")
+        (stale / "001-stop.json").write_text(json.dumps(dict(event="stop", at=0.0, size=size, prompt_id="p1",
+                                                             session_id=test_distill.SESSION,
+                                                             transcript=str(self.transcript), root=str(self.demo))),
+                                             encoding="utf-8")
+        blocked = Distiller({"state": "blocked", "error": "distiller-changed"})
+        self.assertEqual(self.run_worker(Clock(100.0), blocked), "blocked")
+        self.assertEqual([p.name for p in (self.state / "spool" / "s1").iterdir()], ["001-stop.json"])
+        self.assertFalse(stale.exists())
+        report = worker.status(self.config, now=200.0)
+        self.assertEqual((report["blocked"], report["overdue"]), ("distiller-changed", 1))
+
+    def test_deferred_sessions_do_not_keep_the_worker_alive(self):
+        self.write_config(budgets={"pending_pause": 0})
+        size = self.add(*self.verified("p1"))
+        self.spool_event("stop", 0.0, size, prompt_id="p1")
+        clock = Clock(100.0)
+        self.assertEqual(self.run_worker(clock, Distiller()), "idle")
+        self.assertLess(clock.t, 100.0 + worker.IDLE + 2 * worker.POLL)
+        self.assertEqual(worker.status(self.config, now=clock.t)["deferred"], {"backlog": 1})
+
+    def test_module_entry_point_runs(self):
+        self.write_config(mode="probe")
+        top = Path(worker.__file__).resolve().parents[1]
+        proc = subprocess.run([sys.executable, "-m", "claudex.worker", "--config", str(self.config_path)],
+                              cwd=top, env=ENV, capture_output=True, text=True, timeout=60)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
 
 
 if __name__ == "__main__":
