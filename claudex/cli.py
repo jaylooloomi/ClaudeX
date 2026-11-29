@@ -19,7 +19,8 @@ COMMANDS = {
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
              "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review"),
     "search": ("search", "get", "index", "export", "reindex"),
-    "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply"),
+    "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
+                "distiller-check"),
     "migrate": ("layout-migrate",),
     "runtime": ("runtime-plan", "runtime-apply"),
     "worker": ("hook-status",),
@@ -40,8 +41,8 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
 CONFIGURED = {"mcp", "hook-status"}
-# These need no --repo: runtime actions have none, and hook-status reads it from hooks.json.
-REPOLESS = RUNTIME | {"hook-status"}
+# These need no --repo: runtime and distiller actions have none, and hook-status reads it from hooks.json.
+REPOLESS = RUNTIME | {"hook-status", "hosts", "distiller-login", "distiller-check"}
 
 
 def dispatch(action, repo, context, args):
@@ -136,7 +137,7 @@ def main(argv=None):
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
-                        help="memory repo root (optional for runtime-plan, runtime-apply and hook-status)")
+                        help="memory repo root (optional for hosts, runtime-*, distiller-* and hook-status)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",

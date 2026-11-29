@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import json
+import math
 import os
 import platform
 import plistlib
@@ -12,13 +13,18 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .layout import reserved_name
 from .pool import SCOPE
+from . import repository
+from .hook import WATCHDOG
 from .repository import MARKER, _parse_identity, git_bytes, require_memory
+from .runtime import RECEIPT as RUNTIME_RECEIPT, default_root, product_roots
 
-HOSTS = ("codex", "claude-desktop", "antigravity")
+HOSTS = ("codex", "claude-desktop", "antigravity", "claude-code")
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 SHA = re.compile(r"[0-9a-f]{64}")
@@ -157,9 +163,14 @@ def _state_for(args):
         base = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME")
         state = _absolute((Path(base) if base else Path.home() / ".local/state") / "claudex/restore")
     _outside_git(state)
-    if state == state.parent or PRODUCT.is_relative_to(state):
+    if state == state.parent or any(p.is_relative_to(state) or state.is_relative_to(p) for p in product_roots()):
         raise ValueError("use a dedicated private state directory")
     return state
+
+
+def _in_product(path):
+    """The running product, or a runtime snapshot together with the checkout its _origin.json records (design 4.1)."""
+    return any(Path(path).is_relative_to(p) for p in product_roots())
 
 
 def _version(value):
@@ -206,7 +217,7 @@ def _plan_restore(repo, args, state):
     dest = _absolute(args["destination"])
     _outside_git(dest)
     if dest == dest.parent or any(dest.is_relative_to(p) or p.is_relative_to(dest)
-                                  for p in (state, repo, PRODUCT)):
+                                  for p in (state, repo, *product_roots())):
         raise ValueError("use an independent destination directory")
     host = args["host"]
     if host not in HOSTS:
@@ -400,7 +411,8 @@ def _plan_adapter(repo, args, state):
         if guide.name not in ("AGENTS.md", "CLAUDE.md"):
             raise ValueError("expected AGENTS.md or CLAUDE.md")
         targets.append((guide, "guide"))
-    if any(target.is_relative_to(root) for target, _ in targets for root in (repo, PRODUCT, state)):
+    if any(target.is_relative_to(root) for target, _ in targets for root in (repo, state)) or any(
+            _in_product(target) for target, _ in targets):
         raise ValueError("host settings must be separate from the memory, product, and state")
     config_data = _read(path)
     config_text = (config_data or b"").decode("utf-8")
@@ -470,16 +482,686 @@ def _plan_adapter(repo, args, state):
             "items": rows}, ops
 
 
+# ---- claude-code adapter host (design 4.2) -------------------------------------------------------------------
+
+CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd")
+HOOK_MODULE = "-m claudex.hook"
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+MCP_SCOPES = ("local", "user")
+GUIDE_BLOCK = re.compile(r"(?s)<!-- ClaudeX begin -->.*?<!-- ClaudeX end -->")
+READY = ("ready", "upgrade", "satisfied")
+CREATE_NO_WINDOW = 0x08000000
+
+
+def _which(name, env=None):
+    """PATH lookup that skips the current directory and relative PATH entries (Windows' own search tries the
+    current directory first)."""
+    env = os.environ if env is None else env
+    upper = {k.upper(): v for k, v in env.items()}
+    if os.name == "nt" and not os.path.splitext(name)[1]:
+        extensions = [e for e in upper.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    else:
+        extensions = [""]
+    try:
+        here = os.path.normcase(os.path.abspath(os.getcwd()))
+    except OSError:
+        here = None
+    for folder in upper.get("PATH", "").split(os.pathsep):
+        folder = folder.strip().strip('"')
+        if not folder or not os.path.isabs(folder) or os.path.normcase(os.path.abspath(folder)) == here:
+            continue
+        for extension in extensions:
+            candidate = os.path.join(folder, name + extension)
+            if os.path.isfile(candidate) and (os.name == "nt" or os.access(candidate, os.X_OK)):
+                return candidate
+    return None
+
+
+def _claude_code(env=None):
+    """Claude Code on this machine: claude on PATH, the Desktop's MSIX package and the claude.exe builds bundled
+    in Claude-Data. Only names and folders are read; nothing is run."""
+    env = os.environ if env is None else env
+    row = {"path": _which("claude", env), "detected": False, "version": None, "bundled": [], "desktop": None,
+           "stdio": "unverified", "hooks": "unverified"}
+    local = next((v for k, v in env.items() if k.upper() == "LOCALAPPDATA"), None)
+    if local and os.path.isabs(local):
+        base = Path(local)
+        packages = sorted(p.name for p in (base / "Packages").glob("Claude_*") if p.is_dir())
+        alias = base / "Microsoft" / "WindowsApps" / "claude-desktop.exe"
+        if packages or os.path.lexists(alias):
+            row["desktop"] = {"msix": packages, "alias": str(alias) if os.path.lexists(alias) else None}
+        builds = []
+        for exe in (base / "Claude-Data").glob("claude_*/claude-code/*/*/claude.exe"):
+            version = exe.parent.parent.name
+            if re.fullmatch(r"\d+(?:\.\d+){1,3}", version) and exe.is_file():
+                builds.append({"path": str(exe), "version": version})
+        row["bundled"] = sorted(builds, key=lambda b: (_version(b["version"]), b["path"]))
+        if row["bundled"] and not row["path"]:
+            row.update(path=row["bundled"][-1]["path"], version=row["bundled"][-1]["version"])
+    row["detected"] = bool(row["path"])
+    return row
+
+
+def _shell_path(path):
+    """A path for a bash command line: forward slashes inside single quotes, refusing what quoting cannot hold."""
+    text = str(path).replace("\\", "/")
+    if "'" in text or CONTROL.search(text):
+        raise ValueError("paths in hook commands may not hold single quotes or control characters: " + repr(text))
+    return "'" + text + "'"
+
+
+def _child_env():
+    return {k: v for k, v in os.environ.items() if k.upper() not in ("CLAUDECODE", "__PYVENV_LAUNCHER__")}
+
+
+def _bash(args):
+    """The bash Claude Code runs hooks with: given, beside Git for Windows, or on PATH (never the WSL launcher)."""
+    if "bash" in args:
+        bash = _absolute(args["bash"])
+        if not bash.is_file():
+            raise ValueError("bash is missing")
+        return bash
+    if os.name == "nt":
+        git = _which("git")
+        for parent in (Path(git).parents if git else ()):
+            if (parent / "bin" / "bash.exe").is_file():
+                return parent / "bin" / "bash.exe"
+        found = _which("bash")
+        system = os.environ.get("SystemRoot", "C:/Windows")
+        if found and not Path(found).resolve().is_relative_to(Path(system).resolve()):
+            return Path(found)
+        return None
+    found = _which("bash")
+    return Path(found) if found else None
+
+
+def _bash_ok(bash, command):
+    """`bash -n -c` parses the generated command without running it."""
+    with tempfile.TemporaryDirectory(prefix="claudex-bash-") as neutral:
+        try:
+            run = subprocess.run([str(bash), "-n", "-c", command], cwd=neutral, env=_child_env(),
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return run.returncode == 0
+
+
+def _managed(group):
+    return isinstance(group, dict) and isinstance(group.get("hooks"), list) and any(
+        isinstance(h, dict) and HOOK_MODULE in str(h.get("command", "")) for h in group["hooks"])
+
+
+def _hook_groups(obj):
+    """{event: [ClaudeX groups]} of a settings object; a ClaudeX hook sharing a group is a user change."""
+    hooks = obj.get("hooks", {})
+    if not isinstance(hooks, dict) or not all(isinstance(v, list) for v in hooks.values()):
+        raise ValueError("Claude Code settings hooks must map events to lists")
+    found = {}
+    for event, groups in hooks.items():
+        mine = [g for g in groups if _managed(g)]
+        if any(len(g["hooks"]) != 1 for g in mine):
+            raise LookupError("a ClaudeX hook shares a group with other hooks")
+        if mine:
+            found[event] = mine
+    return found
+
+
+def _stripped(obj):
+    """The settings without ClaudeX groups; events and hooks left empty are dropped on both sides."""
+    obj = json.loads(json.dumps(obj))
+    hooks = obj.get("hooks")
+    if isinstance(hooks, dict):
+        for event in list(hooks):
+            hooks[event] = [g for g in hooks[event] if not _managed(g)]
+            if not hooks[event]:
+                del hooks[event]
+        if not hooks:
+            del obj["hooks"]
+    return obj
+
+
+def _skip(text, pos):
+    while text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _items(text, start):
+    """[(key, begin, value_begin, end)] of the object or array opening at text[start], and its closing index."""
+    decoder, close, pos, items = json.JSONDecoder(), "}" if text[start] == "{" else "]", start + 1, []
+    while True:
+        pos = _skip(text, pos)
+        if text[pos] == ",":
+            pos += 1
+            continue
+        if text[pos] == close:
+            return items, pos
+        begin, key = pos, None
+        if close == "}":
+            key, pos = decoder.raw_decode(text, pos)
+            pos = _skip(text, pos) + 1
+            pos = _skip(text, pos)
+        value = pos
+        _, pos = decoder.raw_decode(text, pos)
+        items.append((key, begin, value, pos))
+
+
+def _indent(text, pos):
+    line = text.rfind("\n", 0, pos) + 1
+    lead = text[line:pos]
+    return lead if not lead.strip() else None
+
+
+def _encode(value, indent, nl):
+    return json.dumps(value, ensure_ascii=False, indent=2).replace("\n", nl + indent)
+
+
+def _append(text, start, items, close, render, nl):
+    """An edit adding one member or element at the end of a container, in the container's own layout."""
+    if items:
+        indent = _indent(text, items[-1][1])
+        if indent is None:
+            return (items[-1][3], items[-1][3], ", " + render(""))
+        return (items[-1][3], items[-1][3], "," + nl + indent + render(indent))
+    outer = _indent(text, start)
+    outer = outer if outer is not None else ""
+    return (start + 1, close, nl + outer + "  " + render(outer + "  ") + nl + outer)
+
+
+def _remove(text, start, items, close, drop):
+    """Edits removing the items at the indexes in drop; the bytes of the other items stay as they are."""
+    kept = [i for i in range(len(items)) if i not in drop]
+    if not kept:
+        return [(start + 1, close, "")]
+    last = kept[-1]
+    edits = [(items[i][1], items[i + 1][1], "") for i in sorted(drop) if i < last]
+    if any(i > last for i in drop):
+        edits.append((items[last][3], items[-1][3], ""))
+    return edits
+
+
+def _splice_hooks(text, expected):
+    """Settings text with exactly the expected ClaudeX group per event ({} removes them all), other bytes kept."""
+    obj = _json(text)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    root = _skip(text, 0)
+    members, close = _items(text, root)
+    hooks = next((m for m in members if m[0] == "hooks"), None)
+    edits = []
+    if hooks is None:
+        if expected:
+            value = {event: [group] for event, group in expected.items()}
+            edits.append(_append(text, root, members, close,
+                                 lambda indent: '"hooks": ' + _encode(value, indent, nl), nl))
+    else:
+        events, hclose = _items(text, hooks[2])
+        emptied = []
+        for index, (event, _, begin, _) in enumerate(events):
+            groups, gclose = _items(text, begin)
+            values = obj["hooks"][event]
+            mine = [i for i, g in enumerate(values) if _managed(g)]
+            want = expected.get(event)
+            if want is not None and len(mine) == 1 and values[mine[0]] == want:
+                continue
+            if want is not None and mine:
+                first = groups[mine[0]]
+                edits.append((first[2], first[3], _encode(want, _indent(text, first[1]) or "", nl)))
+                if mine[1:]:
+                    edits.extend(_remove(text, begin, groups, gclose, set(mine[1:])))
+            elif want is not None:
+                edits.append(_append(text, begin, groups, gclose,
+                                     lambda indent, w=want: _encode(w, indent, nl), nl))
+            elif mine and len(mine) == len(values):
+                emptied.append(index)
+            elif mine:
+                edits.extend(_remove(text, begin, groups, gclose, set(mine)))
+        for event, want in expected.items():
+            if event not in obj["hooks"]:
+                edits.append(_append(text, hooks[2], events, hclose,
+                                     lambda indent, e=event, w=want: json.dumps(e) + ": " + _encode([w], indent, nl), nl))
+        if emptied and len(emptied) == len(events) and not expected:
+            edits.extend(_remove(text, root, members, close, {members.index(hooks)}))
+        elif emptied:
+            edits.extend(_remove(text, hooks[2], events, hclose, set(emptied)))
+    for begin, end, value in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
+        text = text[:begin] + value + text[end:]
+    return text
+
+
+def _hooks_row(settings, expected, state, bash):
+    """The hooks item: splice, then check the user's part, the ClaudeX part and every command before writing."""
+    data = _read(settings)
+    text = (data or b"").decode("utf-8")
+    row = {"id": "hooks", "destination": str(settings), "before": None if data is None else _digest(data),
+           "managed": _digest(_packed({e: [g] for e, g in expected.items()})), "commands": {e: g["hooks"][0]["command"] for e, g in expected.items()}}
+    try:
+        old = _json(text) if text.strip() else {}
+        if not isinstance(old, dict):
+            raise ValueError("Claude Code settings must be a JSON object")
+        live = _hook_groups(old)
+        new = _splice_hooks(text if text.strip() else "{}\n", expected)
+        parsed = _json(new)
+        if _stripped(parsed) != _stripped(old) or _hook_groups(parsed) != {e: [g] for e, g in expected.items()}:
+            raise ValueError("the merged settings differ outside the ClaudeX groups")
+    except LookupError as exc:
+        return dict(row, status="local-changes", reason=str(exc)), None
+    except (ValueError, IndexError, TypeError) as exc:
+        raise ValueError("invalid or conflicting Claude Code settings; inspect the file") from exc
+    if new == text or not text.strip() and not expected:
+        return dict(row, status="satisfied", sha256=row["before"]), None
+    status = "ready"
+    if live:
+        receipt = _json(_read(_receipt(state, settings)) or b"{}")
+        status = "upgrade" if _digest(_packed(live)) in (receipt.get("managed"), receipt.get("pending_managed")) \
+            else "local-changes"
+    if status != "local-changes" and expected:
+        if bash is None:
+            return dict(row, status="unavailable", reason="bash was not found; give its path as bash"), None
+        if not all(_bash_ok(bash, command) for command in row["commands"].values()):
+            return dict(row, status="unavailable", reason="bash -n rejected a hook command"), None
+    payload = new.encode("utf-8")
+    return dict(row, status=status, sha256=_digest(payload)), payload
+
+
+def _project_guide(repo, scope, nl):
+    pool = Path(repo).as_posix()
+    return nl.join(("<!-- ClaudeX begin -->",
+                    f"ClaudeX memory pool: {pool}",
+                    f"Read {pool}/RULES.md before using or proposing memory.",
+                    f"This project's ClaudeX scope: {scope} (read together with global).",
+                    "<!-- ClaudeX end -->"))
+
+
+def _guide_row(target, block_for, scope, state, remove):
+    data = _read(target)
+    text = (data or b"").decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = block_for(nl)
+    hits = list(GUIDE_BLOCK.finditer(text))
+    row = {"id": "guide:" + scope, "destination": str(target), "before": None if data is None else _digest(data),
+           "managed": None if remove else _digest(block.encode())}
+    live, status = None, "ready"
+    if len(hits) > 1 or text.count("<!-- ClaudeX ") != 2 * len(hits):
+        return dict(row, status="local-changes"), None
+    if remove:
+        if not hits:
+            return dict(row, status="satisfied"), None
+        start, end = hits[0].span()
+        before, after = text[:start], text[end:]
+        after = after[len(nl):] if after.startswith(nl) else after
+        if not after and before.endswith(nl * 2):
+            before = before[:-2 * len(nl)]
+        new, live = before + after, _digest(hits[0].group().encode())
+    elif block in text:
+        return dict(row, status="satisfied"), None
+    elif hits:
+        start, end = hits[0].span()
+        new, live = text[:start] + block + text[end:], _digest(hits[0].group().encode())
+    else:
+        new = text + (nl * 2 if text else "") + block + nl
+    if live:
+        receipt = _json(_read(_receipt(state, target)) or b"{}")
+        if live not in (receipt.get("managed"), receipt.get("pending_managed")):
+            return dict(row, status="local-changes"), None
+        status = "upgrade"
+    payload = new.encode("utf-8")
+    return dict(row, status=status, sha256=_digest(payload)), payload
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _claude_run(exe, cwd, *args, timeout=120):
+    try:
+        return subprocess.run([str(exe), *args], cwd=cwd, env=_child_env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=timeout,
+                              creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("could not run the claude executable") from exc
+
+
+def _claude_version(exe):
+    with tempfile.TemporaryDirectory(prefix="claudex-probe-") as neutral:
+        try:
+            run = _claude_run(exe, neutral, "--version", timeout=30)
+        except ValueError:
+            return None
+    found = re.match(r"\s*(\d+(?:\.\d+){1,3})", run.stdout.decode("utf-8", "replace")) if run.returncode == 0 else None
+    return found.group(1) if found else None
+
+
+def _mcp_entry(claude_json, scope, cwd):
+    """The claudex entry only, read from the claude configuration (never copied)."""
+    data = _read(claude_json)
+    obj = json.loads(data) if data and data.strip() else {}
+    if not isinstance(obj, dict):
+        raise ValueError("the claude configuration must be a JSON object")
+    if scope == "user":
+        holder = obj
+    else:
+        projects = obj.get("projects", {}) if isinstance(obj.get("projects", {}), dict) else {}
+        want = os.path.normcase(os.path.normpath(str(cwd)))
+        holder = next((v for k, v in projects.items() if os.path.normcase(os.path.normpath(k)) == want), {})
+    servers = holder.get("mcpServers", {}) if isinstance(holder, dict) else {}
+    entry = servers.get("claudex") if isinstance(servers, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _same_entry(entry, launch):
+    return (isinstance(entry, dict) and entry.get("type", "stdio") == "stdio" and entry.get("command") == launch["command"]
+            and entry.get("args") == launch["args"] and not entry.get("env"))
+
+
+def _mcp_row(key, claude_json, scope, cwd, launch, exe, version, sha, state):
+    """launch None removes the entry."""
+    current = _mcp_entry(claude_json, scope, cwd)
+    where = f"{claude_json}#{scope}:{Path(cwd).as_posix()}"
+    digest = None if launch is None else _digest(_packed(launch))
+    row = {"id": key, "destination": where, "before": None if current is None else _digest(_packed(current)),
+           "sha256": digest, "managed": digest, "exe": str(exe), "exe_sha256": sha, "version": version,
+           "scope": scope, "cwd": str(cwd)}
+    if current is None and launch is None or launch is not None and _same_entry(current, launch):
+        return dict(row, status="satisfied")
+    if current is None:
+        return dict(row, status="ready")
+    receipt = _json(_read(_receipt(state, where)) or b"{}")
+    known = row["before"] in (receipt.get("managed"), receipt.get("pending_managed"))
+    return dict(row, status=("ready" if launch is None else "upgrade") if known else "local-changes")
+
+
+def _apply_mcp(row, spec, state, plan_id):
+    """Recheck the executable and the entry, run mcp add-json in the planned folder, read back only the claudex
+    entry; a mismatch puts the previous entry back. The receipt keeps only digests and the previous entry."""
+    exe, scope, cwd, claude_json, launch = spec["exe"], row["scope"], row["cwd"], spec["claude_json"], spec["launch"]
+    if _sha256(exe) != row["exe_sha256"]:
+        raise ValueError("the claude executable changed; preview again")
+    current = _mcp_entry(claude_json, scope, cwd)
+    if (None if current is None else _digest(_packed(current))) != row["before"]:
+        raise ValueError("the claudex MCP entry changed; preview again")
+    rec_path = _receipt(state, row["destination"])
+    previous = _json(_read(rec_path) or b"{}")
+    _atomic(rec_path, _packed({"id": row["id"], "installed": row["before"], "pending": row["sha256"],
+                               "managed": previous.get("managed"), "pending_managed": row["managed"],
+                               "previous": current, "scope": scope, "cwd": cwd}))
+
+    def claude(*args):
+        if _claude_run(exe, cwd, "mcp", *args).returncode:
+            raise ValueError(f"claude mcp {args[0]} failed")
+
+    try:
+        if current is not None:
+            claude("remove", "--scope", scope, "claudex")
+        if launch is not None:
+            claude("add-json", "--scope", scope, "claudex", json.dumps(launch, ensure_ascii=False))
+        after = _mcp_entry(claude_json, scope, cwd)
+        if (after is not None) if launch is None else not _same_entry(after, launch):
+            raise ValueError("the claudex MCP entry did not read back as planned; the previous entry was restored")
+    except ValueError:
+        with contextlib.suppress(ValueError):
+            if _mcp_entry(claude_json, scope, cwd) is not None:
+                claude("remove", "--scope", scope, "claudex")
+            if current is not None:
+                claude("add-json", "--scope", scope, "claudex", json.dumps(current, ensure_ascii=False))
+        raise
+    _atomic(rec_path, _packed({"id": row["id"], "installed": row["sha256"], "managed": row["managed"],
+                               "previous": current, "scope": scope, "cwd": cwd, "plan": plan_id}))
+
+
+def _allowlist(value, guarded):
+    if not isinstance(value, list) or not value:
+        raise ValueError("give the allowlist as [{root, scope}] with at least one project")
+    entries, scopes = [], set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"root", "scope"}:
+            raise ValueError("each allowlist item is {root, scope}")
+        root = _absolute(item["root"])
+        scope = item["scope"]
+        if not root.is_dir() or root != root.resolve():
+            raise ValueError("allowlist roots must be existing folders without links")
+        if not isinstance(scope, str) or not SCOPE.fullmatch(scope) or not scope.startswith("project:") or scope in scopes:
+            raise ValueError("each allowlist root needs its own project:NAME scope")
+        if _in_product(root) or any(root.is_relative_to(g) or g.is_relative_to(root) for g in guarded):
+            raise ValueError("allowlist roots must be separate from the memory, product and state")
+        if root.is_relative_to(Path.home() / ".claude"):
+            raise ValueError("allowlist roots may not be under ~/.claude")
+        scopes.add(scope)
+        entries.append({"root": str(root), "scope": scope})
+    return entries
+
+
+def _flag(args, name):
+    value = args.get(name, False)
+    if not isinstance(value, bool):
+        raise ValueError(name + " must be a boolean")
+    return value
+
+
+def _plan_claude_code(repo, args, state):
+    """Design 4.2: hooks.json, the pool's inbox scopes, project guide blocks, MCP registration and the hooks."""
+    settings = _absolute(args["config"])
+    if settings.name != "settings.json":
+        raise ValueError("expected the Claude Code settings.json")
+    root = _absolute(args["root"]) if "root" in args else _absolute(default_root())
+    _outside_git(root)
+    hooks_json = root / "claude-code" / "hooks.json"
+    read_only, remove = _flag(args, "read_only"), _flag(args, "remove")
+    mcp_scope = args.get("mcp_scope", "local")
+    if mcp_scope not in MCP_SCOPES:
+        raise ValueError("mcp_scope is local or user")
+    allowlist = _allowlist(args.get("allowlist"), (repo, state, root))
+    command = Path(args.get("command", sys.executable))
+    if not command.is_absolute() or not command.is_file() or not os.path.samefile(command, sys.executable):
+        raise ValueError("use the current ClaudeX Python executable")
+    receipt = _read(root / "runtime" / RUNTIME_RECEIPT)
+    if receipt is not None:
+        python = _json(receipt).get("python")
+        if not isinstance(python, str) or not Path(python).is_file() or not os.path.samefile(python, command):
+            raise ValueError("run adapter-plan with the runtime's interpreter from its receipt")
+    module = _isolated_module(command)
+    guides = [Path(item["root"]) / "CLAUDE.md" for item in allowlist]
+    for target in (settings, hooks_json, *guides):
+        if _in_product(target) or any(target.is_relative_to(p) for p in (repo, state)):
+            raise ValueError("host settings must be separate from the memory, product, and state")
+    commands = {event: f"{_shell_path(command)} -I -X utf8 {HOOK_MODULE} --config {_shell_path(hooks_json)} --event {event}"
+                for event in CLAUDE_EVENTS}
+    expected = {} if remove or read_only else {
+        event: {"hooks": [{"type": "command", "command": commands[event], "timeout": math.ceil(WATCHDOG[event]) + 3}]}
+        for event in CLAUDE_EVENTS}
+    rows, ops = [], {}
+
+    def add(row, op):
+        rows.append(row)
+        if op is not None and row["status"] in ("ready", "upgrade"):
+            ops[row["id"]] = op
+
+    launch, distiller = None, None
+    if "claude" in args:
+        exe = _absolute(args["claude"])
+        if not exe.is_file():
+            raise ValueError("the claude executable is missing")
+        launch = {"type": "stdio", "command": str(command),
+                  "args": ["-I", "-m", "claudex", "--repo", str(repo), "--scope", "global"]
+                  + (["--read-only"] if read_only else []) + ["--config", str(hooks_json), "mcp"], "env": {}}
+        folder = root / "distiller"
+        distiller = {"exe": str(exe), "sha256": _sha256(exe), "version": _claude_version(exe),
+                     "config_dir": str(folder / "config"), "workdir": str(folder / "work"), "tmp": str(folder / "tmp")}
+    if not remove:
+        data = _read(hooks_json)
+        current = _json(data) if data else {}
+        if not isinstance(current, dict):
+            raise ValueError("hooks.json must be a JSON object")
+        desired = dict(current, repo=str(repo), allowlist=allowlist, mcp_scope=mcp_scope, state_dir=str(root / "hooks"))
+        desired["mode"] = current.get("mode") if current.get("mode") in ("probe", "capture") else "probe"
+        if (command.parent.parent / "pyvenv.cfg").is_file():
+            desired["runtime"] = str(command.parent.parent)
+        if distiller:
+            desired["distiller"] = {**(current.get("distiller") if isinstance(current.get("distiller"), dict) else {}),
+                                    **distiller}
+        payload = (json.dumps(desired, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        status = "satisfied" if data == payload else "ready" if data is None else "upgrade"
+        add({"id": "hooks-json", "destination": str(hooks_json), "status": status, "mode": desired["mode"],
+             "before": None if data is None else _digest(data), "sha256": _digest(payload)}, (hooks_json, payload))
+        config_path = repository.private_dir(repo, create=False) / "config.json"
+        private = repository.read_config(repo)
+        scopes = private["inbox_scopes"] + [i["scope"] for i in allowlist if i["scope"] not in private["inbox_scopes"]]
+        old = _read(config_path)
+        payload = (json.dumps(repository._config(dict(private, inbox_scopes=scopes)), ensure_ascii=False, indent=2,
+                              sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        add({"id": "inbox-scopes", "destination": str(config_path), "scopes": scopes,
+             "status": "satisfied" if scopes == private["inbox_scopes"] and old is not None else "ready",
+             "before": None if old is None else _digest(old), "sha256": _digest(payload)}, (config_path, payload))
+    for item, target in zip(allowlist, guides):
+        row, payload = _guide_row(target, lambda nl, s=item["scope"]: _project_guide(repo, s, nl), item["scope"],
+                                  state, remove)
+        add(row, None if payload is None else (target, payload))
+    if launch is not None:
+        claude_json = _absolute(args.get("claude_json", Path.home() / ".claude.json"))
+        places = [("mcp", root, "user")] if mcp_scope == "user" else \
+            [("mcp:" + item["scope"], Path(item["root"]), "local") for item in allowlist]
+        for key, cwd, scope in places:
+            row = _mcp_row(key, claude_json, scope, cwd, None if remove else launch, distiller["exe"],
+                           distiller["version"], distiller["sha256"], state)
+            if not remove:
+                row["requires"] = ["hooks-json"]
+            add(row, {"mcp": True, "exe": distiller["exe"], "claude_json": claude_json,
+                      "launch": None if remove else launch})
+    row, payload = _hooks_row(settings, expected, state, _bash(args) if expected else None)
+    if not remove:
+        row["requires"] = ["hooks-json"]
+    add(row, None if payload is None else (settings, payload))
+    statuses = {r["id"]: r["status"] for r in rows}
+    for row in rows:
+        if row["status"] in ("ready", "upgrade") and any(statuses.get(r) not in READY for r in row.get("requires", [])):
+            row["status"] = statuses[row["id"]] = "dependency-blocked"
+            ops.pop(row["id"], None)
+    mcp = None if launch is None else {"scope": mcp_scope, "launch": launch, **distiller}
+    return {"host": "claude-code", "settings": str(settings), "hooks_config": str(hooks_json), "root": str(root),
+            "commands": commands, "mcp": mcp, "module": module, "read_only": read_only, "remove": remove,
+            "items": rows}, ops
+
+
+# ---- distiller login and check (design 4.3) ------------------------------------------------------------------
+
+SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"claudex distiller-check\"}\n"
+             "<untrusted_transcript_excerpt>\nuser: This is a synthetic distiller check. Nothing here is worth "
+             "keeping.\nassistant: Understood.\n</untrusted_transcript_excerpt>\n")
+
+
+def _distiller(args):
+    """hooks.json, its distiller section and the distiller folders under the ClaudeX root."""
+    if set(args) - {"claude", "root"}:
+        raise ValueError("distiller actions take claude and root only")
+    root = _absolute(args["root"]) if "root" in args else _absolute(default_root())
+    _outside_git(root)
+    data = _read(root / "claude-code" / "hooks.json")
+    config = _json(data) if data else {}
+    config = config if isinstance(config, dict) else {}
+    stored = config.get("distiller") if isinstance(config.get("distiller"), dict) else {}
+    exe = args.get("claude") or stored.get("exe")
+    if not exe:
+        raise ValueError("give the claude executable as claude, or run adapter-apply with it first")
+    exe = _absolute(exe)
+    if not exe.is_file():
+        raise ValueError("the claude executable is missing")
+    folder = root / "distiller"
+    item = {**stored, "exe": str(exe)}
+    if not stored.get("sha256") or Path(stored.get("exe") or "") != exe:
+        item["sha256"] = _sha256(exe)
+    for key, name in (("config_dir", "config"), ("workdir", "work"), ("tmp", "tmp")):
+        item.setdefault(key, str(folder / name))
+    if Path(item["config_dir"]).absolute().is_relative_to((Path.home() / ".claude").absolute()):
+        raise ValueError("the distiller config folder must be outside ~/.claude")
+    return root, config, item
+
+
+def _prepare(item):
+    """The distiller's config folder (hooks off, no auto-update) and its empty working and temporary folders."""
+    config = Path(item["config_dir"])
+    for folder in (config, Path(item["workdir"]), Path(item["tmp"])):
+        _outside_git(_absolute(folder))
+        folder.mkdir(parents=True, exist_ok=True)
+    for name, key, value in (("settings.json", "disableAllHooks", True), (".claude.json", "autoUpdates", False)):
+        path = config / name
+        data = _read(path)
+        current = json.loads(data) if data and data.strip() else {}
+        if not isinstance(current, dict):
+            raise ValueError(f"the distiller's {name} must be a JSON object")
+        if data is None or current.get(key) is not value:
+            _atomic(path, (json.dumps(dict(current, **{key: value}), indent=2) + "\n").encode("utf-8"))
+
+
+def distiller_login(args):
+    """Run claude in the distiller's own config folder once so the owner can /login there; ClaudeX never sees a
+    password or token. Auto-update stays off."""
+    from .distill import encoded
+    _, _, item = _distiller(args)
+    _prepare(item)
+    env = dict(_child_env(), CLAUDE_CONFIG_DIR=item["config_dir"], DISABLE_AUTOUPDATER="1", CLAUDEX_DISTILLER="1")
+    print("claudex: in the claude session, run /login, then /exit", file=sys.stderr)
+    try:
+        run = subprocess.run([item["exe"]], cwd=item["workdir"], env=env)
+    except OSError as exc:
+        raise ValueError("could not start the claude executable") from exc
+    # The login session's own transcript is not distiller output; distiller-check needs an empty project folder.
+    shutil.rmtree(Path(item["config_dir"]) / "projects" / encoded(Path(item["workdir"])), ignore_errors=True)
+    work_empty = not any(Path(item["workdir"]).iterdir())
+    return {"ok": run.returncode == 0 and work_empty, "exe": item["exe"], "config_dir": item["config_dir"],
+            "returncode": run.returncode, "workdir_empty": work_empty, "next": "claudex distiller-check"}
+
+
+def distiller_check(args):
+    """One call with synthetic data through the worker's environment: logged in, valid output, no hook ran, no
+    log, history or temporary file left, and the same executable afterwards. Writes distiller/check.json."""
+    from . import distill, worker
+    root, config, item = _distiller(args)
+    _prepare(item)
+    exe, history = Path(item["exe"]), Path(item["config_dir"]) / "history.jsonl"
+    logs = worker._log_dir(dict(config, state_dir=config.get("state_dir") or str(root / "hooks")))
+
+    def snapshot():
+        return {p.name: p.stat().st_size for p in logs.glob("*")} if logs.is_dir() else {}
+
+    def size():
+        return history.stat().st_size if history.exists() else None
+
+    before, seen, sha = snapshot(), size(), _sha256(exe)
+    checks = {"sha256_pinned": sha == str(item.get("sha256", "")).lower()}
+    result = distill.call(item, SYNTHETIC, worker.environment(), "check-" + uuid.uuid4().hex) \
+        if checks["sha256_pinned"] else {"state": "blocked", "error": "distiller-changed"}
+    output = result.get("output") if isinstance(result.get("output"), dict) else None
+    checks.update(
+        login=result.get("error") != "not-logged-in",
+        call=result.get("state") == "ok",
+        output=bool(output) and output.get("decision") in ("none", "propose")
+        and isinstance(output.get("candidates"), list),
+        no_hooks=snapshot() == before,
+        no_leftovers=result.get("state") == "ok" and not result.get("leak")
+        and not any(Path(item["workdir"]).iterdir()) and not any(Path(item["tmp"]).iterdir()),
+        no_history=size() == seen,
+        sha256_after=_sha256(exe) == sha)
+    receipt = {"exe": str(exe), "sha256": sha, "version": item.get("version"), "config_dir": item["config_dir"],
+               "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "checks": checks,
+               "error": result.get("error"), "ok": all(checks.values())}
+    _atomic(root / "distiller" / "check.json", _packed(receipt))
+    return dict(receipt, receipt=str(root / "distiller" / "check.json"))
+
+
 def _host_report():
     result = {}
     for name, bins in {"codex": ("codex",), "antigravity": ("antigravity", "agy"),
                        "claude-desktop": ("claude-desktop",)}.items():
-        binary = next((p for b in bins if (p := shutil.which(b))), None)
+        binary = next((p for b in bins if (p := _which(b))), None)
         row = {"path": binary, "detected": bool(binary), "version": None,
                "stdio": "unverified", "hooks": "unverified"}
         if binary and name == "codex":
             try:
-                run = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
+                run = subprocess.run([binary, "--version"], cwd=Path(binary).parent, stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=5)
                 if run.returncode == 0 and re.fullmatch(r"codex-cli [\w.+-]+", run.stdout.strip()):
                     row["version"] = run.stdout.strip().split()[1]
             except (subprocess.TimeoutExpired, OSError):
@@ -509,8 +1191,14 @@ def _host_report():
                 if found:
                     row.update(path=str(found), detected=True)
                     break
+            if name == "claude-desktop" and not row["detected"]:
+                desktop = _claude_code()["desktop"]
+                if desktop and desktop["msix"]:  # the MSIX install; its alias needs no PATH entry
+                    row.update(path=desktop["alias"], detected=True, install="msix", packages=desktop["msix"])
         result[name] = row
-    return {"os": platform.system(), "arch": platform.machine(), "probe": "PATH and known GUI application paths", "hosts": result}
+    result["claude-code"] = _claude_code()
+    return {"os": platform.system(), "arch": platform.machine(),
+            "probe": "PATH without the current directory, and known application paths", "hosts": result}
 
 
 def dispatch(action, repo: Path, context: dict, args: dict):
@@ -519,6 +1207,8 @@ def dispatch(action, repo: Path, context: dict, args: dict):
         raise ValueError("environment management requires the owner CLI")
     if action == "hosts":
         return _host_report()
+    if action in ("distiller-login", "distiller-check"):
+        return (distiller_login if action == "distiller-login" else distiller_check)(args)
     if action not in {"restore-plan", "adapter-plan", "restore-apply", "adapter-apply"}:
         raise ValueError("unknown restore/adapter action")
     repo = _absolute(Path(repo).absolute())
@@ -527,7 +1217,7 @@ def dispatch(action, repo: Path, context: dict, args: dict):
     if not required.issubset(args):
         raise ValueError("missing fields: " + ", ".join(sorted(required - args.keys())))
     state = _state_for(args)
-    builder = _plan_adapter if action.startswith("adapter") else _plan_restore
+    builder = _plan_restore if not action.startswith("adapter") else         _plan_claude_code if args["host"] == "claude-code" else _plan_adapter
     apply = action.endswith("-apply")
     with _locked(state) if apply else contextlib.nullcontext():
         plan, ops = builder(repo, args, state)
@@ -549,8 +1239,14 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                 row["status"] = "dependency-blocked"
                 plan["ok"] = False
                 continue
-            target, payload = ops[key]
+            op = ops[key]
             try:
+                if isinstance(op, dict):  # a command-type item: claude mcp add-json, never a file copy
+                    _apply_mcp(row, op, state, plan["plan_id"])
+                    row["status"] = "installed"
+                    completed.append(key)
+                    continue
+                target, payload = op
                 current = _read(target)
                 if (None if current is None else _digest(current)) != row["before"]:
                     raise ValueError("destination changed; preview again")
