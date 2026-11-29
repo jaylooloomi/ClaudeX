@@ -323,3 +323,32 @@ class PoolTest(unittest.TestCase):
         self.assertTrue(repository.clean(self.repo))
         self.assertEqual(self.run_action("approve", event_id="second", digest=review["digest"]), result)
         self.assertEqual(self.run_action("pending")["candidates"], [])
+
+    def feedback(self, event, version):
+        return self.run_action("feedback", event_id=event, id="delivery", version=version, outcome="pass",
+                               attributable=True, evidence="fixture proof", why="passed", context=event)
+
+    def test_rebase_carries_current_feedback(self):
+        v1 = self.approved("a", entry())["version"]
+        self.host_propose("fix", entry(body="Revised check"))
+        self.feedback("obs", v1)
+        review = self.run_action("preview", event_id="fix")
+        self.run_action("rebase", event_id="fix", digest=review["digest"])
+        pinned = self.run_action("preview", event_id="fix")
+        self.run_action("approve", event_id="fix", digest=pinned["digest"])
+        self.assertEqual([r["event_id"] for r in self.run_action("feedback-list", id="delivery")["feedback"]], ["obs"])
+        saved = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))[0]
+        self.assertEqual(saved["body"], "Revised check")
+
+    def test_rebased_feedback_row_keeps_its_own_record(self):
+        v1 = self.approved("a", entry())["version"]
+        (self.repo / "local.txt").write_text("owner edit")
+        with self.assertRaisesRegex(ValueError, "working tree"):
+            self.feedback("first", v1)
+        (self.repo / "local.txt").unlink()
+        self.feedback("second", v1)
+        review = self.run_action("preview", event_id="first")
+        self.run_action("rebase", event_id="first", digest=review["digest"])
+        self.feedback("first", v1)
+        log = self.run_action("feedback-list", id="delivery")["feedback"]
+        self.assertEqual(sorted(r["event_id"] for r in log), ["first", "second"])

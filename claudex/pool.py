@@ -564,6 +564,36 @@ def _without_feedback(item):
     return {k: v for k, v in item.items() if k != "feedback"}
 
 
+def _carry_feedback(row, entry, effective):
+    """CORE-3: keep the current feedback log plus the feedback this candidate itself adds or removes."""
+    old = (row["original"] or {}).get("feedback", [])
+    mine = row["entry"].get("feedback", [])
+    log = [f for f in (effective or {}).get("feedback", []) if f in mine or f not in old]
+    log += [f for f in mine if f not in old and f not in log]
+    item = _without_feedback(entry)
+    if log:
+        item["feedback"] = log
+    return item
+
+
+def _rebase(repo, row, context, args):
+    require(row["status"] in {"pending", "returned", "prepared"}, "candidate is closed")
+    preview = _preview(repo, row, context)
+    require(args.get("digest") == preview["digest"], "rebase requires a fresh three-way preview")
+    if row["status"] == "prepared" and gitstore.git(repo, "merge-base", preview["current"], row["prepared"]) == row["prepared"]:
+        return _apply_prepared(repo, row, context)
+    row.setdefault("rebases", []).append({"base": row["base"], "digest": args["digest"], "at": now()})
+    revised = row["entry"]
+    if "entry" in args:
+        revised = validate(args["entry"])
+        require(revised["id"] == row["id"], "retain the stable ID when revising")
+        _visible(context, revised["scope"])
+    row.update(entry=_carry_feedback(row, revised, preview["effective"]),
+               base=preview["current"], original=preview["effective"], status="pending")
+    _save(_record(repo, row["event_id"]), row)
+    return _public(row)
+
+
 def _undo_feedback(repo, context, args):
     target = label(args.get("event_id"), "event_id")
     why = string(args.get("why"), "why")
@@ -663,20 +693,7 @@ def dispatch(action, repo, context, args):
             row.update(status="returned" if action == "return" else "rejected",
                        review_reason=string(args.get("why"), "why"), reviewed_at=now())
         elif action == "rebase":
-            require(row["status"] in {"pending", "returned", "prepared"}, "candidate is closed")
-            preview = _preview(repo, row, context)
-            require(args.get("digest") == preview["digest"], "rebase requires a fresh three-way preview")
-            if row["status"] == "prepared" and gitstore.git(repo, "merge-base", preview["current"], row["prepared"]) == row["prepared"]:
-                return _apply_prepared(repo, row, context)
-            row.setdefault("rebases", []).append({"base": row["base"], "digest": args["digest"], "at": now()})
-            if "entry" in args:
-                revised = validate(args["entry"])
-                require(revised["id"] == row["id"], "retain the stable ID when revising")
-                _visible(context, revised["scope"])
-                if preview["effective"] and preview["effective"].get("feedback"):
-                    revised["feedback"] = preview["effective"]["feedback"]
-                row["entry"] = revised
-            row.update(base=preview["current"], original=preview["effective"], status="pending")
+            return _rebase(repo, row, context, args)
         else:
             raise ValueError("unknown pool action")
         _save(_record(repo, row["event_id"]), row)
