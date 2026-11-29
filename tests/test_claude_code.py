@@ -317,6 +317,26 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertFalse(worker.hook_status(self.hooks)["version"]["mismatch"])
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
+    def test_reapply_after_a_claude_upgrade_moves_verified_version_unless_the_owner_set_it(self):
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        body = test_distill.textwrap.dedent(MCP)
+        exe = self.fake(body, STORE=store, LOG=log)
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        self.assertTrue(self.plan_apply(args)[1]["ok"])
+        # Design 3.7, 5.1: a new claude version is re-pinned by a new plan, and the value ClaudeX wrote follows it.
+        self.fake(body.replace("2.1.309", "2.1.400"), STORE=store, LOG=log)
+        self.assertTrue(self.plan_apply(args)[1]["ok"])
+        config = json.loads(self.hooks.read_bytes())
+        self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.400", "2.1.400"))
+        # A value the owner set (different from the old pin) is kept across the next upgrade.
+        self.hooks.write_bytes((json.dumps(dict(config, verified_version="2.1.350"), ensure_ascii=False, indent=2,
+                                           sort_keys=True) + "\n").encode("utf-8"))
+        self.fake(body.replace("2.1.309", "2.1.500"), STORE=store, LOG=log)
+        self.assertTrue(self.plan_apply(args)[1]["ok"])
+        config = json.loads(self.hooks.read_bytes())
+        self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.500", "2.1.350"))
+
+    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_user_scope_and_an_unrecorded_entry(self):
         store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
         exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
