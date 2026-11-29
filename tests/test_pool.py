@@ -52,6 +52,21 @@ class PoolTest(unittest.TestCase):
         review = self.run_action("preview", event_id=event)
         return self.run_action("approve", event_id=event, digest=review["digest"])
 
+    def commit_topic(self, path, *items):
+        # A topic file committed outside approval, as an older ClaudeX or a manual edit leaves it.
+        stored = [dict(pool.validate(item), proposed_at=pool.now(), approved_at=pool.now()) for item in items]
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(pool.format_topic(stored), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--", path)
+        repository.git(self.repo, "commit", "-qm", "Synthetic topic file " + path)
+
+    def locate(self, ident):
+        return pool._find(self.repo, repository.head(self.repo), ident, None)[0]
+
+    def tracked(self):
+        return [p for p in repository.git(self.repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines() if "/" in p]
+
     def test_topic_private_queue_replay_and_correction(self):
         old = repository.head(self.repo)
         row = self.host_propose("a", entry())
@@ -225,9 +240,10 @@ class PoolTest(unittest.TestCase):
         review = self.run_action("preview", event_id="incomplete")
         with self.assertRaises(ValueError):
             self.run_action("approve", event_id="incomplete", digest=review["digest"])
-        for folder, count in (("memory", 9), ("rules", 3)):
+        for folder, count in (("preferences", 2), ("rules", 3), ("workflows", 2), ("experiences/general", 5)):
             saved = (self.repo / folder / "export.md").read_text(encoding="utf-8")
             self.assertEqual(len(pool.parse_topic(saved)), count)
+        self.assertFalse((self.repo / "memory").exists())
 
     def test_line_separators_round_trip_and_pool_stays_usable(self):
         texts = {}
@@ -531,3 +547,39 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
         stored = dict(entry(topic="cc-notes"), proposed_at=pool.now(), approved_at=pool.now())
         self.assertEqual(pool.parse_topic(pool.format_topic([stored]))[0]["topic"], "cc-notes")
+
+    def test_approval_moves_entries_to_their_layout_destination(self):
+        # Design 2.6: the source is the file where the ID sits, legacy memory/ included; the destination follows the layout.
+        lesson = entry(id="paths", topic="notes", type="lesson")
+        self.commit_topic("memory/notes.md", lesson, entry(id="keep", topic="notes", type="lesson", body="Keep this."))
+        self.assertEqual(self.host_propose("copy", dict(lesson, id="copy"))["status"], "duplicate")
+        moved = dict(lesson, body="Quote Windows paths.", domains=["engineering"])
+        self.approved("move", moved)
+        self.assertEqual(self.host_propose("copy-moved", dict(moved, id="copy-moved"))["status"], "duplicate")
+        self.approved("keep", entry(id="keep", topic="notes", type="lesson", body="Keep this, revised."))
+        self.approved("rule", entry())
+        self.approved("retype", entry(type="decision", body="Decided after review."))
+        self.assertEqual({ident: self.locate(ident) for ident in ("paths", "keep", "delivery")},
+                         {"paths": "experiences/engineering/notes.md", "keep": "experiences/general/notes.md",
+                          "delivery": "experiences/general/export.md"})
+        self.assertEqual(self.tracked(), ["experiences/engineering/notes.md", "experiences/general/export.md",
+                                          "experiences/general/notes.md"])
+
+    def test_unclassified_candidate_has_no_destination_until_rebased(self):
+        draft = entry(id="draft", topic="notes", type="unclassified")
+        self.assertEqual(self.host_propose("draft", draft)["status"], "pending")
+        review = self.run_action("preview", event_id="draft")
+        with self.assertRaisesRegex(ValueError, "classification"):
+            self.run_action("approve", event_id="draft", digest=review["digest"])
+        self.run_action("rebase", event_id="draft", digest=review["digest"],
+                        entry=dict(draft, type="lesson", domains=["research"]))
+        self.run_action("approve", event_id="draft", digest=self.run_action("preview", event_id="draft")["digest"])
+        self.assertEqual(self.locate("draft"), "experiences/research/notes.md")
+
+    def test_one_id_in_two_topic_files_is_refused(self):
+        stored = entry(id="twice", topic="notes", type="lesson")
+        self.commit_topic("memory/notes.md", stored)
+        self.commit_topic("experiences/general/notes.md", dict(stored, body="A second copy."))
+        with self.assertRaisesRegex(ValueError, "duplicate stable ID"):
+            self.host_propose("again", dict(stored, body="A third copy."))
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
