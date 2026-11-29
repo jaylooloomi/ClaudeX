@@ -114,6 +114,21 @@ class _Run:
         if config["mode"] == "capture":
             self.state = os.path.join(root, _key(os.path.normcase(os.path.realpath(config["repo"]))))
 
+    def invalid(self):
+        """Design 5.3: an unreadable configuration still leaves one text-free end record, in the state_dir
+        it names when that much parses, otherwise in the default folder."""
+        self.error = "config-invalid"
+        try:
+            with open(self.config_path, encoding="utf-8") as stream:
+                named = json.load(stream)
+        except (OSError, ValueError):
+            named = None
+        named = named if isinstance(named, dict) else {}
+        root = named.get("state_dir") if isinstance(named.get("state_dir"), str) and named["state_dir"] else (
+            os.path.join(self.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "claudex", "hooks"))
+        log_dir = named.get("log_dir")
+        self.log_dir = log_dir if isinstance(log_dir, str) and log_dir else os.path.join(root, "log")
+
     def log(self, **fields):
         if not self.log_dir:
             return
@@ -638,7 +653,13 @@ def _fresh(run, entry, saved):
     except subprocess.CalledProcessError:
         run.codes.append("fresh-reset")
         return [], {"seen_head": head}
-    tainted = _unlisted(run, seen, head, (*layout.MEMORY_DIRS, *layout.LEGACY_DIRS))
+    try:
+        tainted = _unlisted(run, seen, head, (*layout.MEMORY_DIRS, *layout.LEGACY_DIRS))
+    except Exception as exc:
+        # Fail closed and move on, as with too many unlisted commits: a root commit after a history
+        # rewrite or a git timeout must not repeat this check on every later prompt.
+        run.codes.append("unlisted-" + type(exc).__name__)
+        tainted = None
     if tainted is None:
         return [], {"seen_head": head}
     paths = sorted(p for p in names if layout.is_topic_path(p))
@@ -813,14 +834,20 @@ def _worker(config_path):
 
 def _handle(run, stdin):
     """(text, after_output) for one event. Outside the allowlist nothing more is read or recorded."""
-    config = _config(run.config_path)
+    try:
+        config = _config(run.config_path)
+    except Exception:
+        return run.invalid()
     raw = stdin.read(LIMIT + 1)
     try:
         data = json.loads(raw.decode("utf-8")) if len(raw) <= LIMIT else None
     except ValueError:
         data = None
     payload = data if isinstance(data, dict) else {}
-    entry = _allowed(config, _project(payload, run.environ))
+    try:
+        entry = _allowed(config, _project(payload, run.environ))
+    except Exception:
+        return run.invalid()  # an allowlist root the folder rule cannot read
     if entry is None:
         return None
     run.open(config, payload)

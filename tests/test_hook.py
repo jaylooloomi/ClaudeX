@@ -60,7 +60,9 @@ class HookTest(unittest.TestCase):
         self.transcript.write_text(
             transcript_line("user", "u-1", None, "請把輸出檔名改成小寫", cwd)
             + transcript_line("assistant", "a-1", "u-1", "已改成小寫。", cwd), encoding="utf-8")
-        self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home))
+        # A configuration without a usable state_dir logs under LOCALAPPDATA: keep it in this folder.
+        self.local = self.base / "local"
+        self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), LOCALAPPDATA=str(self.local))
         patcher = patch.object(hook, "WATCHDOG", dict.fromkeys(hook.WATCHDOG, 60.0))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -143,11 +145,33 @@ class HookTest(unittest.TestCase):
             for cwd in (sibling, self.base / "claudex-m1-demo", self.home / ".claude" / "spares"):
                 payload = self.payload(event, cwd=str(cwd), prompt="以後不要用 tabs", source="resume")
                 self.assertEqual(self.call(event, payload), (0, b""))
+        self.assertFalse(self.hooks.exists())
+
+    def test_missing_or_corrupt_config_leaves_one_text_free_record(self):
+        def ends(folder):
+            rows = [json.loads(line) for path in sorted(folder.glob("hook-*.jsonl"))
+                    for line in path.read_text(encoding="ascii").splitlines()]
+            for row in rows:
+                self.assertEqual(set(row), {"t", "event", "run", "phase", "status", "error", "codes", "events", "ms"})
+            return [(r["event"], r["phase"], r["status"], r["error"]) for r in rows]
+
+        default = self.local / "claudex" / "hooks" / "log"
         self.config.unlink()
-        self.assertEqual(self.call("UserPromptSubmit", self.payload("UserPromptSubmit", prompt="hi")), (0, b""))
+        self.assertEqual(self.call("UserPromptSubmit", self.payload("UserPromptSubmit", prompt="以後不要用 tabs")),
+                         (0, b""))
         self.config.write_text("{not json", encoding="utf-8")
         self.assertEqual(self.call("Stop", self.payload("Stop")), (0, b""))
-        self.assertFalse(self.hooks.exists())
+        self.assertEqual(ends(default), [("UserPromptSubmit", "end", "error", "config-invalid"),
+                                         ("Stop", "end", "error", "config-invalid")])
+        self.assertNotIn("tabs", "".join(p.read_text(encoding="ascii") for p in default.glob("*.jsonl")))
+        # A configuration that still names its state_dir logs there, where hook-status reads.
+        self.write_config(mode="record")
+        self.assertEqual(self.call("SessionEnd", self.payload("SessionEnd")), (0, b""))
+        self.write_config(allowlist=[{"root": 3, "scope": "global"}])
+        self.assertEqual(self.call("PreCompact", self.payload("PreCompact")), (0, b""))
+        self.assertEqual(ends(self.log_dir), [("SessionEnd", "end", "error", "config-invalid"),
+                                              ("PreCompact", "end", "error", "config-invalid")])
+        self.assertEqual(len(ends(default)), 2)
 
     def test_recursion_guard_and_bad_arguments_end_quietly(self):
         class Untouchable:
@@ -722,6 +746,19 @@ class HookTest(unittest.TestCase):
         head = self.commit({"rules/export.md": [self.entry("tone", body="第三版。")]}, listed=False)
         self.assertIsNone(self.prompt("hi"))
         self.assertEqual(self.prompt_state()["seen_head"], head)
+
+    def test_a_failing_unlisted_check_fails_closed_and_moves_seen_head(self):
+        self.commit({"rules/export.md": [self.entry("tone")]})
+        self.prompt("hi")
+        # A history rewrite: HEAD now starts from a root commit outside the commit log, which has no parent.
+        self.git("checkout", "-q", "--orphan", "rewritten")
+        head = self.commit({"rules/export.md": [self.entry("tone", body="改寫的歷史。")]}, listed=False)
+        self.assertIsNone(self.prompt("hi"))
+        self.assertEqual(self.prompt_state()["seen_head"], head)
+        self.assertIn("unlisted-CalledProcessError", self.records()[-1]["codes"])
+        # The next prompt has nothing to check again.
+        self.assertIsNone(self.prompt("hi"))
+        self.assertFalse([c for c in self.records()[-1]["codes"] if c.startswith(("unlisted", "fresh"))])
 
     def start(self, source):
         code, out = self.call("SessionStart", self.payload("SessionStart", source=source))
