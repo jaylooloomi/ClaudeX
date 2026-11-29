@@ -246,10 +246,18 @@ class InterfaceTests(unittest.TestCase):
     def test_claudecode_guard_refuses_changes_but_not_reads(self):
         guarded = dict(ENV, CLAUDECODE="1")
         repo = ["--repo", str(self.repo)]
-        for action in ("approve", "propose", "sync", "review", "layout-migrate", "authorize", "runtime-apply"):
+        # Design 5.3: every guarded command is refused, propose included (design 4.5: hosts propose through MCP).
+        guarded_actions = sorted(set(cli.ACTIONS) - cli.UNGUARDED)
+        self.assertIn("propose", guarded_actions)
+        for action in guarded_actions:
             refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
             self.assertEqual(refused.returncode, 2, action)
-            self.assertIn("CLAUDECODE", refused.stderr)
+            self.assertIn("CLAUDECODE", refused.stderr, action)
+        # Design 4.5's read-only list, plus mcp, the host channel itself.
+        self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
+                                         "pending", "feedback-list", "remote-preview", "revert-preview",
+                                         "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
+                                         "hook-status", "mcp"})
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)

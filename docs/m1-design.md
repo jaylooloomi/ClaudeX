@@ -421,7 +421,7 @@ M1 分三段，依序施工：
 - 逐筆或批次核准、退回（附理由）、拒絕（附理由）、略過；需要修改時顯示以修訂內容 rebase 的指令。每次核准各自成為一個 commit；無變更的核准不建 commit。
 
 **誤操作防護與偵測**
-- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態（`propose` 與收件除外）或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`hook-status`。
+- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
 
