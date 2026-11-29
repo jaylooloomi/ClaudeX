@@ -1,5 +1,6 @@
 """The single background worker: claims spooled hook events, gates and distills windows, submits candidates."""
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,8 +8,9 @@ import re
 import subprocess
 import tempfile
 import time
+import uuid
 
-from . import cli, pool, repository
+from . import cli, distill, layout, pool, repository
 
 
 # Design 3.6: everything else (CLAUDECODE, CLAUDE_CODE_*, ANTHROPIC_BASE_URL, unrelated tokens) stays behind.
@@ -25,6 +27,11 @@ SUBMIT_ATTEMPTS = 6
 SUBMIT_SPAN = 48 * 3600
 RETRYABLE = ("another operation holds the memory lock", "Git unavailable or timed out")
 UNAVAILABLE = "a standalone ClaudeX memory repository is required"
+HANDOFFS = frozenset({"precompact", "session-end"})
+EVENTS = HANDOFFS | {"stop", "correction"}
+STOP_DELAY, STOP_LIMIT, CORRECTION_DELAY = 45, 600, 120
+READY_WAIT = 3600
+DISTILL_ATTEMPTS = 3
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
@@ -288,3 +295,257 @@ def next_outbox(config):
     folder = _outbox(config)
     times = [(_read(p) or {}).get("next") for p in folder.glob("*.json")] if folder.is_dir() else []
     return min((t for t in times if isinstance(t, (int, float))), default=None)
+
+
+def schedule(events):
+    """Jobs of one session in processing order: Stop (45 s after the last Stop, at most 10 min after the first),
+    handoff (due at once, merged into one window), then each correction (the next Stop or 120 s)."""
+    stops = [e for e in events if e["event"] == "stop"]
+    handoffs = [e for e in events if e["event"] in HANDOFFS]
+    jobs = []
+    if stops:
+        live = [e for e in stops if not e.get("hold")]
+        due = min(max(e.get("not_before", e["at"] + STOP_DELAY) for e in live),
+                  min(e["at"] for e in stops) + STOP_LIMIT) if live else None
+        jobs.append({"kind": "stop", "events": stops, "due": due})
+    if handoffs:
+        jobs.append({"kind": "handoff", "events": handoffs, "due": min(e.get("not_before", e["at"]) for e in handoffs)})
+    for event in (e for e in events if e["event"] == "correction"):
+        later = [s["at"] for s in stops if s["at"] >= event["at"]]
+        jobs.append({"kind": "correction", "events": [event],
+                     "due": min([event.get("not_before", event["at"] + CORRECTION_DELAY)] + later)})
+    return jobs
+
+
+def _note(state, field, code, now):
+    """Text-free counters for hook-status: blocked reason, deferred jobs, gate codes, leaks, dropped windows."""
+    path = Path(state) / "status.json"
+    data = _read(path, {})
+    if field == "blocked":
+        data["blocked"] = code
+    else:
+        data.setdefault(field, {})[code] = data.get(field, {}).get(code, 0) + 1
+    _write(path, dict(data, updated=now))
+
+
+def _budget(state, now, change=None):
+    path = Path(state) / "budget" / f"{time.strftime('%Y-%m-%d', time.localtime(now))}.json"
+    data = _read(path, {"calls": 0, "candidates": {}})
+    if change:
+        data["calls"] += change.get("calls", 0)
+        for scope, count in change.get("candidates", {}).items():
+            data["candidates"][scope] = data["candidates"].get(scope, 0) + count
+        _write(path, data)
+    return data
+
+
+def _backlog(config):
+    """Pending candidates from the claude-code-hook channel only: their event IDs start with cc-."""
+    scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
+    reply = cli.dispatch("pending", Path(config["repo"]), {"actor": "owner", "scopes": scopes, "lock_wait": 30}, {})
+    return sum(row["event_id"].startswith("cc-") for row in reply["candidates"])
+
+
+def _entries(config, scope):
+    """HEAD and the active entries readable from global plus the capture scope."""
+    repo = Path(config["repo"])
+    version = repository.head(repo)
+    names = repository.git(repo, "ls-tree", "-r", "--name-only", version, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    entries = []
+    for name in filter(layout.is_topic_path, names.splitlines()):
+        entries += [e for e in pool.parse_topic(repository.git(repo, "show", f"{version}:{name}"))
+                    if e["status"] == "active" and e["scope"] in {"global", scope}]
+    return version, entries
+
+
+def _related(entries, excerpt):
+    words = set(distill.WORDS.findall(excerpt.lower()))
+    scored = [(len(set(distill.WORDS.findall((e["title"] + " " + e["body"]).lower())) & words), e["id"], e)
+              for e in entries]
+    return [e for score, _, e in sorted(scored, key=lambda s: (-s[0], s[1])) if score][:5]
+
+
+def _allowed(config, root):
+    return next((item for item in config.get("allowlist", [])
+                 if isinstance(root, str) and distill.inside(root, item["root"])), None)
+
+
+def _prefix(path, size):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        while size > 0:
+            chunk = stream.read(min(size, 1 << 20))
+            if not chunk:
+                break
+            digest.update(chunk)
+            size -= len(chunk)
+    return digest.hexdigest()
+
+
+def _window(config, job, cursor, item):
+    """The records a job distills, or a terminal gate code; corrections never move the window cursors."""
+    events, kind = job["events"], job["kind"]
+    transcript = events[-1]["transcript"]
+    if kind == "correction":
+        event = events[0]
+        window = distill.read_window(transcript, 0)
+        prompt = distill.correction_prompt(window["records"], event["prompt_id"])
+        passed, code = distill.gate("correction", prompt=prompt)
+        turn = next((t for t in distill.turns(window["records"]) if t["prompt_id"] == event["prompt_id"]), None)
+        records = turn["records"] if passed and turn else []
+        return {"records": records, "window": window, "code": code, "passed": passed, "next": None,
+                "found": distill.features(records)}
+    end = max(e["size"] for e in events)
+    for event in events:
+        if event.get("prefix_sha256") and _prefix(transcript, event["size"]) != event["prefix_sha256"]:
+            return {"passed": False, "code": "compact-rewrote", "next": end}
+    window = distill.read_window(transcript, cursor[kind], end)
+    pairs = list(zip(window["records"], window["starts"]))
+    if kind == "stop":
+        cut = distill.window_end(window, {e.get("prompt_id") for e in events}, end)
+        records, after = [r for r, start in pairs if start < cut], cut
+    else:
+        done = set(cursor["distilled"])
+        records = [r for t in distill.turns(window["records"]) if t["prompt_id"] not in done for r in t["records"]]
+        after = window["next"]
+    if not all(distill.inside(cwd, item["root"]) for cwd in window["cwds"]):
+        return {"passed": False, "code": "outside-allowlist", "next": after}
+    if window["unparsable"] and not records:
+        return {"passed": False, "code": "source-unparsable", "next": after}
+    patterns = {**distill.VERIFY, **config.get("verify", {}).get(item["root"], {})}
+    found = distill.features(records, patterns)
+    passed, code = distill.gate(kind, found)
+    return {"records": records, "window": window, "code": code, "passed": passed, "next": after, "found": found}
+
+
+def _retry_path(state, key, job):
+    suffix = job["events"][0]["fingerprint"][:16] if job["kind"] == "correction" else job["kind"]
+    return Path(state) / "retry" / f"{key}-{suffix}.json"
+
+
+def _advance(state, key, cursor, job, picked, distilled=()):
+    if job["kind"] != "correction" and picked["next"] is not None:
+        cursor[job["kind"]] = max(cursor[job["kind"]], picked["next"])
+        cursor["distilled"] = list(dict.fromkeys(cursor["distilled"] + list(distilled)))
+        _write(Path(state) / "cursors" / f"{key}.json", cursor)
+
+
+def _distill(config, key, job, now, call):
+    """Run one due job: gates, budgets, the distiller call, checks, outbox and submission.
+
+    Returns "done" (its events can go), "keep" (they return to the spool) or ("blocked", code).
+    """
+    state, event = Path(config["state"]), job["events"][-1]
+    fingerprint = event.get("fingerprint") if job["kind"] == "correction" else None
+    item = _allowed(config, event.get("root"))
+    if not item:
+        _note(state, "dropped", "outside-allowlist", now)
+        return "done"
+    cursor = _read(state / "cursors" / f"{key}.json", {"stop": 0, "handoff": 0, "distilled": [], "submitted": []})
+    picked = _window(config, job, cursor, item)
+    if picked["code"] == "not-ready":
+        if now - event["at"] < READY_WAIT:
+            event["not_before"] = now + 60
+            return "keep"
+    if not picked["passed"]:
+        _note(state, "gates", picked["code"], now)
+        if fingerprint:
+            ledger(state, fingerprint, "gate-rejected", now)
+        _advance(state, key, cursor, job, picked)
+        return "done"
+    if fingerprint:
+        ledger(state, fingerprint, "queued", now)
+    budgets = {"daily_candidates": 8, "daily_calls": 40, "pending_pause": 10, **config.get("budgets", {})}
+    if job["kind"] != "correction" and _backlog(config) >= budgets["pending_pause"]:
+        _note(state, "deferred", "backlog", now)
+        return "keep"
+    spent = _budget(state, now)
+    if spent["calls"] >= budgets["daily_calls"]:
+        _note(state, "deferred", "daily-calls", now)
+        return "blocked", "daily-calls"
+    room = budgets["daily_candidates"] - spent["candidates"].get(item["scope"], 0)
+    if room <= 0:
+        _note(state, "deferred", "daily-candidates", now)
+        return "keep"
+    records, trigger = picked["records"], ",".join(sorted({str(e[k]) for e in job["events"]
+                                                            for k in ("trigger", "reason") if e.get(k)})) or None
+    excerpt = distill.excerpt(records)
+    facts = distill.facts(job["kind"], picked["found"], picked["window"], trigger)
+    version, entries = _entries(config, item["scope"])
+    related = _related(entries, excerpt)
+    text = distill.prompt(facts, excerpt, related, sorted({e["topic"] for e in entries}), cursor["submitted"])
+    _budget(state, now, {"calls": 1})
+    result = call(config["distiller"], text, environment(), uuid.uuid4().hex)
+    if result["state"] == "blocked":
+        _note(state, "blocked", result["error"], now)
+        return "blocked", result["error"]
+    if result["state"] == "retry":
+        path = _retry_path(state, key, job)
+        attempts = (_read(path) or {}).get("attempts", 0) + 1
+        if attempts < DISTILL_ATTEMPTS:
+            _write(path, {"attempts": attempts, "next": now + BACKOFF[attempts - 1]})
+            return "keep"
+        path.unlink(missing_ok=True)
+        _write(state / "dead" / f"{key}-{job['kind']}-{int(now)}.json",
+               {"stage": "distill", "kind": job["kind"], "error": result["error"], "attempts": attempts, "at": now})
+        if fingerprint:
+            ledger(state, fingerprint, "failed", now)
+        _advance(state, key, cursor, job, picked)
+        return "done"
+    _retry_path(state, key, job).unlink(missing_ok=True)
+    if result.get("leak"):
+        _note(state, "leaks", "persistence-leak", now)
+    known = {e["id"] for e in entries if e["scope"] == item["scope"] or e["scope"] == "global"}
+    kept, rejected = distill.check(result["output"], job["kind"], picked["code"], excerpt, facts, known,
+                                   {e["id"] for e in related})
+    for report in rejected:
+        for field in report["fields"]:
+            _note(state, "rejected", field, now)
+    info = {"kind": job["kind"], "session_id": event.get("session_id", ""), "fingerprint": fingerprint,
+            "first": records[0]["uuid"] if records else "", "last": records[-1]["uuid"] if records else ""}
+    paths = []
+    for n, candidate in enumerate(kept[:room]):
+        try:
+            args = distill.proposal(candidate, info, n, item["scope"], facts, version if candidate["target_id"] else None)
+        except ValueError:
+            _note(state, "rejected", "entry", now)
+            continue
+        paths.append(enqueue(config, args, item["scope"], now, fingerprint))
+        cursor["submitted"].append([args["entry"]["id"], args["entry"]["title"]])
+    if fingerprint and not paths:
+        ledger(state, fingerprint, "none" if not kept and not rejected else "failed", now)
+    _budget(state, now, {"candidates": {item["scope"]: len(paths)}})
+    distilled = {r.get("promptId") for r in records if r.get("promptId")} if job["kind"] == "stop" else ()
+    _advance(state, key, cursor, job, picked, distilled)
+    if job["kind"] == "correction" and paths:
+        _write(state / "cursors" / f"{key}.json", cursor)
+    for path in paths:
+        outcome = submit(config, path, now)
+        if outcome[0] == "blocked":
+            return outcome
+    return "done"
+
+
+def process(config, key, work, now, call=distill.call):
+    """Process the due jobs of one claimed session folder; returns (event names to keep, blocked code or None)."""
+    events, keep, blocked = [], set(), None
+    for path in sorted(Path(work).glob("*.json")):
+        data = _read(path)
+        if isinstance(data, dict) and data.get("event") in EVENTS and isinstance(data.get("at"), (int, float)):
+            events.append(dict(data, _name=path.name))
+    events.sort(key=lambda e: e["at"])
+    for job in schedule(events):
+        names = {e["_name"] for e in job["events"]}
+        retry = (_read(_retry_path(config["state"], key, job)) or {}).get("next", 0)
+        if blocked or job["due"] is None or max(job["due"], retry) > now:
+            keep |= names
+            continue
+        outcome = _distill(config, key, job, now, call)
+        if outcome != "done":
+            keep |= names
+            for event in job["events"]:
+                if "not_before" in event:
+                    _write(Path(work) / event["_name"], {k: v for k, v in event.items() if k != "_name"})
+        if isinstance(outcome, tuple):
+            blocked = outcome[1]
+    return keep, blocked

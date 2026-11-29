@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from claudex import repository, worker
+import test_distill
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -210,6 +211,181 @@ class OutboxTest(PoolBase):
         self.assertFalse(due.exists())
         self.assertTrue(later.exists())
         self.assertEqual(worker.next_outbox(self.config), 500.0)
+
+
+def output(*candidates):
+    return {"state": "ok", "output": {"decision": "propose" if candidates else "none", "reason": "r",
+                                      "candidates": list(candidates)}, "cost": 0.01, "usage": {}, "leak": False}
+
+
+class Distiller:
+    """Stands in for distill.call: records each stdin and answers from a queue."""
+    def __init__(self, *answers):
+        self.answers, self.prompts = list(answers), []
+
+    def __call__(self, config, text, env, run_id):
+        self.prompts.append(text)
+        self.env = env
+        return self.answers.pop(0)
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_due_times(self):
+        stop = lambda at, **kw: dict(event="stop", at=at, _name=f"s{at}", **kw)
+        jobs = worker.schedule([stop(100), stop(130)])
+        self.assertEqual(jobs[0]["due"], 175)
+        jobs = worker.schedule([stop(100), stop(130, not_before=900)])
+        self.assertEqual(jobs[0]["due"], 700)
+        self.assertIsNone(worker.schedule([stop(100, hold=True)])[0]["due"])
+        jobs = worker.schedule([dict(event="session-end", at=50, _name="e"), dict(event="precompact", at=40, _name="p"),
+                                dict(event="correction", at=10, _name="c", fingerprint="f"), stop(60)])
+        self.assertEqual([(j["kind"], j["due"]) for j in jobs], [("stop", 105), ("handoff", 40), ("correction", 60)])
+        self.assertEqual(len(jobs[1]["events"]), 2)
+        self.assertEqual(worker.schedule([dict(event="correction", at=10, _name="c")])[0]["due"], 130)
+
+
+class ProcessTest(PoolBase):
+    def setUp(self):
+        super().setUp()
+        self.demo = self.root / "demo"
+        self.demo.mkdir()
+        self.transcript = self.root / "session.jsonl"
+        self.write_config(distiller={"exe": "unused"}, budgets={})
+        self.records = []
+        self.count = 0
+
+    def add(self, *records):
+        for r in records:
+            r["cwd"] = str(self.demo)
+        self.records += records
+        self.transcript.write_bytes(test_distill.lines(self.records))
+        return self.transcript.stat().st_size
+
+    def verified(self, pid, text="Fix the export"):
+        edit = test_distill.tool("Edit", {"file_path": str(self.demo / "export.py")}, pid)
+        check = test_distill.tool("Bash", {"command": "python -m unittest"}, pid)
+        return [test_distill.ask(text, pid), *edit, *check, test_distill.say("Fixed and tested.")]
+
+    def event(self, kind, at, size, **extra):
+        self.count += 1
+        folder = self.state / "work" / "s1"
+        folder.mkdir(parents=True, exist_ok=True)
+        data = dict(dict(event=kind, at=at, size=size, session_id=test_distill.SESSION, transcript=str(self.transcript),
+                         root=str(self.demo)), **extra)
+        (folder / f"{self.count:03d}-{kind}.json").write_text(json.dumps(data), encoding="utf-8")
+        return folder
+
+    def run_jobs(self, now, distiller):
+        folder = self.state / "work" / "s1"
+        keep, blocked = worker.process(self.config, "s1", folder, now, call=distiller)
+        for path in folder.glob("*.json"):
+            if path.name not in keep:
+                path.unlink()
+        return keep, blocked
+
+    def cursor(self):
+        return json.loads((self.state / "cursors" / "s1.json").read_text("utf-8"))
+
+    def test_stop_window_becomes_a_pending_hook_candidate(self):
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 100.0, size, prompt_id="p1")
+        self.assertEqual(self.run_jobs(120.0, Distiller()), ({"001-stop.json"}, None))
+        fake = Distiller(output(test_distill.candidate()))
+        self.assertEqual(self.run_jobs(150.0, fake), (set(), None))
+        self.assertIn("Job kind: stop", fake.prompts[0])
+        self.assertIn("[owner] Fix the export", fake.prompts[0])
+        self.assertEqual(fake.env["CLAUDEX_WORKER"], "1")
+        rows = worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["project:m1-demo"]}, {})
+        self.assertEqual(len(rows["candidates"]), 1)
+        stored = self.record(rows["candidates"][0]["event_id"])
+        self.assertTrue(stored["entry"]["source_ref"].startswith("claude-code:3f2a1b2c1d2e:done:"))
+        self.assertEqual((stored["channel"], stored["entry"]["scope"]), ("claude-code-hook", "project:m1-demo"))
+        self.assertEqual((self.cursor()["stop"], self.cursor()["distilled"]), (size, ["p1"]))
+        self.assertEqual(list(self.box.glob("*.json")), [])
+        budget = json.loads(next((self.state / "budget").glob("*.json")).read_text("utf-8"))
+        self.assertEqual(budget, {"calls": 1, "candidates": {"project:m1-demo": 1}})
+
+    def test_failed_gates_skip_the_model_and_handoff_skips_distilled_turns(self):
+        size = self.add(test_distill.ask("Just look", "p1"), *test_distill.tool("Read", {"file_path": "a"}, "p1"),
+                        test_distill.say("Looked."))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        self.assertEqual(self.run_jobs(100.0, Distiller()), (set(), None))
+        self.assertEqual(self.cursor()["stop"], size)
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual(status["gates"], {"few-tools": 1})
+        size = self.add(*self.verified("p2", "Fix the export twice"))
+        self.event("stop", 200.0, size, prompt_id="p2")
+        self.run_jobs(300.0, Distiller(output()))
+        size = self.add(test_distill.ask("We decided to keep CSV instead of XLSX", "p3"),
+                        *test_distill.tool("Read", {"file_path": "a"}, "p3"),
+                        *test_distill.tool("Grep", {"pattern": "csv"}, "p3"), test_distill.say("Decision: CSV stays."))
+        self.event("session-end", 400.0, size, reason="clear")
+        fake = Distiller(output(test_distill.candidate(type="decision", slug="csv")))
+        self.run_jobs(400.0, fake)
+        self.assertIn("decided to keep CSV", fake.prompts[0])
+        self.assertIn("Just look", fake.prompts[0])
+        self.assertNotIn("Fix the export twice", fake.prompts[0])
+        self.assertIn('"trigger":"clear"', fake.prompts[0])
+        self.assertEqual(self.cursor()["handoff"], size)
+
+    def test_corrections_wait_for_their_prompt_and_need_a_person(self):
+        size = self.add(test_distill.ask("Earlier", "p1"))
+        self.event("correction", 0.0, size, prompt_id="p2", fingerprint="a" * 64)
+        self.assertEqual(self.run_jobs(130.0, Distiller()), ({"001-correction.json"}, None))
+        kept = json.loads((self.state / "work" / "s1" / "001-correction.json").read_text("utf-8"))
+        self.assertEqual(kept["not_before"], 190.0)
+        size = self.add(test_distill.ask("以後 commit 訊息一律用英文", "p2"))
+        fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
+        self.assertEqual(self.run_jobs(200.0, fake), (set(), None))
+        ledger = json.loads((self.state / "ledger" / ("a" * 64 + ".json")).read_text("utf-8"))
+        self.assertTrue(ledger["status"].startswith("candidate:cc-"))
+        self.add(test_distill.ask("<task-notification>x</task-notification>", "p3", human=False))
+        self.event("correction", 300.0, self.transcript.stat().st_size, prompt_id="p3", fingerprint="b" * 64)
+        self.run_jobs(500.0, Distiller())
+        ledger = json.loads((self.state / "ledger" / ("b" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual(ledger["status"], "gate-rejected")
+
+    def test_budgets_backlog_and_distill_retries(self):
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        fake = Distiller({"state": "retry", "error": "distiller-error"}, {"state": "retry", "error": "timeout"},
+                         {"state": "retry", "error": "distiller-error"})
+        self.assertEqual(self.run_jobs(100.0, fake), ({"001-stop.json"}, None))
+        self.assertEqual(self.run_jobs(130.0, fake), ({"001-stop.json"}, None))
+        self.assertEqual(len(fake.prompts), 1)
+        self.run_jobs(200.0, fake)
+        self.run_jobs(600.0, fake)
+        self.assertEqual(len(fake.prompts), 3)
+        letters = [json.loads(p.read_text("utf-8")) for p in (self.state / "dead").glob("*.json")]
+        self.assertEqual([(l["stage"], l["attempts"]) for l in letters], [("distill", 3)])
+        self.assertEqual(self.cursor()["stop"], size)
+        size = self.add(*self.verified("p2"))
+        self.event("stop", 700.0, size, prompt_id="p2")
+        blocked = Distiller({"state": "blocked", "error": "not-logged-in"})
+        self.assertEqual(self.run_jobs(800.0, blocked), ({"002-stop.json"}, "not-logged-in"))
+        self.assertFalse(list((self.state / "retry").glob("*.json")))
+        self.write_config(budgets={"daily_calls": 4})
+        self.assertEqual(self.run_jobs(900.0, Distiller()), ({"002-stop.json"}, "daily-calls"))
+        self.write_config(budgets={"pending_pause": 0})
+        self.assertEqual(self.run_jobs(900.0, Distiller()), ({"002-stop.json"}, None))
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual((status["blocked"], status["deferred"]), ("not-logged-in", {"daily-calls": 1, "backlog": 1}))
+        self.write_config(budgets={"daily_candidates": 0})
+        self.assertEqual(self.run_jobs(900.0, Distiller()), ({"002-stop.json"}, None))
+
+    def test_windows_outside_the_allowlist_or_rewritten_by_compaction_are_dropped(self):
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 0.0, size, prompt_id="p1", root=str(self.root / "demo2"))
+        self.assertEqual(self.run_jobs(100.0, Distiller()), (set(), None))
+        self.records[1]["cwd"] = str(self.root / "elsewhere")
+        self.transcript.write_bytes(test_distill.lines(self.records))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        self.assertEqual(self.run_jobs(100.0, Distiller()), (set(), None))
+        self.event("precompact", 200.0, size, trigger="manual", prefix_sha256="0" * 64)
+        self.assertEqual(self.run_jobs(200.0, Distiller()), (set(), None))
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual((status["dropped"], status["gates"]),
+                         ({"outside-allowlist": 1}, {"outside-allowlist": 1, "compact-rewrote": 1}))
 
 
 if __name__ == "__main__":
