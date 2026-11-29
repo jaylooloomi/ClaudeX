@@ -246,7 +246,9 @@ class HookTest(unittest.TestCase):
         self.assertAlmostEqual(events[1]["due"], first["at"] + 600, places=3)
         self.call("Stop", self.payload("Stop", prompt_id=PROMPT_ID))
         self.assertEqual(self.spool_files()[2][1]["prompt"], PROMPT_ID)
-        self.assertEqual([r["codes"] for r in self.records() if r["phase"] == "end"], [["worker-spawn"]] * 3)
+        ends = [r for r in self.records() if r["phase"] == "end"]
+        self.assertEqual([r["codes"] for r in ends], [["worker-spawn"]] * 3)
+        self.assertEqual([r["events"] for r in ends], [[name] for name, _ in self.spool_files()])
 
     def test_spool_files_are_created_only_and_retry_sharing_violations(self):
         real_open, pending = os.open, [32, 5]
@@ -458,6 +460,8 @@ class HookTest(unittest.TestCase):
             self.assertNotIn(text, stored)
         end = self.records()[-1]
         self.assertEqual((end["status"], end["codes"]), ("ok", ["correction-long-term", "correction-once"]))
+        [(name, _)] = self.spool_files()
+        self.assertEqual(end["events"], [name, hook.correction_event("project:m1-demo", long_fp)])
         self.worker.spawn.assert_not_called()
 
     def test_resends_follow_ledger_states(self):

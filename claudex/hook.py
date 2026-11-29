@@ -274,6 +274,7 @@ def _spool(run, session, kind, record):
         path = os.path.join(folder, f"{time.time_ns():020d}-{kind}-{os.urandom(3).hex()}.json")
         try:
             _create(path, data.encode("ascii") + b"\n", run.deadline)
+            run.events.append(os.path.basename(path))  # The hook log names every event it wrote (design 3.2).
             return path
         except (FileExistsError, FileNotFoundError):
             # A taken name, or the worker claimed the session folder meanwhile: try a fresh name.
@@ -456,6 +457,7 @@ def _corrections(run, entry, session, data, prompt):
             continue
         _spool(run, session, "correction", dict(_pointer(run, entry, data), at=now, due=now + 120, fingerprint=fp,
                                                 prompt=_text(data.get("prompt_id")), reference=ref))
+        run.events.append(correction_event(scope, fp))
         _save(path, dict(row if state else {}, v=1, kind=kind, scope=scope, state="tentative", queued_at=now,
                          **({"previous": state} if state else {"at": now})), run.deadline)
         notes.append(f"ClaudeX：這項長期指示上次的結果是 {state}，已重新排入背景提煉；目前尚未保存；不要自己送出。"
