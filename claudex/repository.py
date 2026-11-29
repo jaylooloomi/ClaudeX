@@ -281,7 +281,10 @@ def commit_log(repo):
 
 
 def record_commits(repo, commits, kind, **detail):
-    """Append commits to the commit log; callers hold the writer lock, and a listed commit is not added again."""
+    """Append commits to the commit log before HEAD moves to them (design 4.5).
+
+    Callers hold the writer lock. A listed commit is not added again, and a logged
+    commit that never reaches HEAD is harmless: readers only look at HEAD's history."""
     if kind not in COMMIT_KINDS:
         raise ValueError("unknown commit kind")
     path = _log_path(repo, create=True)
@@ -381,16 +384,17 @@ def _create(repo, args, connect):
             _check_route(staged, remote)
             git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
             _check_tree(staged, "FETCH_HEAD")
+            record_commits(staged, git(staged, "rev-list", "--reverse", "FETCH_HEAD").split(), "fetched")
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
             _save_remote(staged, remote, branch)
-            record_commits(staged, git(staged, "rev-list", "--reverse", "HEAD").split(), "fetched")
         else:
             # Blobs hold the generated LF text exactly, whatever the local line ending settings.
             files = {MARKER: f"claudex-memory-v1 {uuid.uuid4().hex}\n", "MEMORY.md": layout.memory_index([]),
                      **scaffold.files()}
             tree = layout.build_tree(staged, None, files)
-            git(staged, "merge", "--ff-only", git(staged, "commit-tree", tree, "-m", "Initialize local experience pool"))
-            record_commits(staged, [head(staged)], "init")
+            commit = git(staged, "commit-tree", tree, "-m", "Initialize local experience pool")
+            record_commits(staged, [commit], "init")
+            git(staged, "merge", "--ff-only", commit)
         # Git records no empty folders; the layout exists on disk until entries land in it.
         for folder in (*layout.MEMORY_DIRS, "inbox"):
             (staged / folder).mkdir(exist_ok=True)
@@ -508,14 +512,14 @@ def _sync(repo, args):
         base = git(repo, "merge-base", current, fetched)
         incoming = git(repo, "rev-list", "--reverse", fetched, "^" + current).split()
         if current == base:
-            git(repo, "merge", "--ff-only", fetched)
             record_commits(repo, incoming, "fetched")
+            git(repo, "merge", "--ff-only", fetched)
         elif fetched != base:
             # Plumbing only: a refused merge leaves HEAD, the index and the working tree as they were.
             merged = _merge(repo, base, current, fetched)
-            git(repo, "merge", "--ff-only", merged)
             record_commits(repo, incoming, "fetched")
             record_commits(repo, [merged], "sync-merge")
+            git(repo, "merge", "--ff-only", merged)
     local = head(repo)
     if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
         raise ValueError("remote contains other refs but no approved branch; inspect the destination")
@@ -614,6 +618,6 @@ def dispatch(action, repo, context, args):
         # The subsequent fast-forward uses Git's working tree/index safety checks.
         commit = git(repo, "commit-tree", reviewed["version"] + "^{tree}",
                      "-p", reviewed["expected_head"], "-m", "Restore memory snapshot " + reviewed["version"])
-        git(repo, "merge", "--ff-only", commit)
         record_commits(repo, [commit], "revert")
+        git(repo, "merge", "--ff-only", commit)
         return {"version": head(repo), "changed": True}

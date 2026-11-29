@@ -383,19 +383,22 @@ def _apply_prepared(repo, row, context):
     version = row["prepared"]
     _visible(context, row["entry"]["scope"])
     current = _version(repo)
+    # Design 4.5: ClaudeX's own commits are logged, so commits made around it can be shown.
+    # The log row lands before HEAD moves: a hook reading HEAD in between still finds it,
+    # and a logged commit HEAD never reaches is never shown.
+    kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
+        "auto-promotion" if row.get("verification") else "approval")
     if current == row["base"]:
         require(gitstore.clean(repo), "working tree changed; preserve and review local edits")
+        gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
         gitstore.git(repo, "merge", "--ff-only", version)
     else:
         require(gitstore.git(repo, "merge-base", current, version) == version,
                 "approval interrupted and HEAD changed; review the candidate again")
+        gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
     row["version"] = version
     row["status"] = "approved"
     _save(_record(repo, row["event_id"]), row)
-    # Design 4.5: ClaudeX's own commits are logged, so commits made around it can be shown.
-    kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
-        "auto-promotion" if row.get("verification") else "approval")
-    gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
     return _public(row)
 
 

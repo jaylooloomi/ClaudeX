@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from claudex import migrate, pool, repository
 
@@ -110,6 +111,70 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual([(r["commit"], r["kind"]) for r in repository.commit_log(other)][-2:],
                          [(mine, "fetched"), (merged, "fetched")])
         self.assertEqual((repository.unlisted_commits(self.repo), repository.unlisted_commits(other)), ([], []))
+
+    def watch_merges(self):
+        """Note, at every fast-forward ClaudeX makes, whether the commit it moves HEAD to is already logged."""
+        seen, real = [], repository.git
+
+        def spy(repo, *args, **kwargs):
+            if args[:2] == ("merge", "--ff-only"):
+                target = real(repo, "rev-parse", "--verify", args[-1] + "^{commit}")
+                listed = {row["commit"] for row in repository.commit_log(repo)} if repository.private_dir(
+                    repo, create=False).is_dir() else set()
+                # A UserPromptSubmit hook running in this gap sees HEAD's commits through the log.
+                seen.append((target, target in listed))
+            return real(repo, *args, **kwargs)
+        self.addCleanup(patch.stopall)
+        patch.object(repository, "git", spy).start()
+        return seen
+
+    def test_every_commit_is_logged_before_head_moves(self):
+        seen = self.watch_merges()
+        approval = self.approved("alpha", entry("alpha", "alpha"))["version"]
+        feedback = self.run_action("feedback", event_id="trial-1", id="alpha", version=approval, outcome="pass",
+                                   attributable=True, evidence="fixture passed", why="synthetic trial",
+                                   context="task-1")["version"]
+        review = repository.dispatch("revert-preview", self.repo, OWNER, {"version": approval})
+        reverted = repository.dispatch("revert", self.repo, OWNER, review)["version"]
+        self.commit_file("memory/legacy.md", pool.format_topic([dict(
+            pool.validate(entry("old", "legacy")), proposed_at=pool.now(), approved_at=pool.now())]), "Manual topic")
+        moved = migrate.dispatch("layout-migrate", self.repo, OWNER,
+                                 {"digest": migrate.dispatch("layout-migrate", self.repo, OWNER, {})["digest"]})["version"]
+        fresh = Path(self.temp.name).resolve() / "fresh"
+        repository.dispatch("init", fresh, OWNER, {})
+        self.assertEqual([t for t, _ in seen][:4], [approval, feedback, reverted, moved])
+        self.assertEqual(len(seen), 5)
+        self.assertTrue(all(listed for _, listed in seen), seen)
+
+    def test_sync_logs_fetched_and_merge_commits_before_head_moves(self):
+        base = Path(self.temp.name).resolve()
+        other, remote = base / "machine-b", str(base / "synthetic.git")
+        repository.git(base, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, OWNER, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, OWNER, dict(preview, private_confirmed=True))
+        repository.dispatch("sync", self.repo, OWNER, {"push": True, "expected_remote": remote})
+        seen = self.watch_merges()
+        repository.dispatch("connect", other, OWNER, {"remote": remote, "private_confirmed": True})
+        self.approved("alpha", entry("alpha", "alpha"))
+        pool.dispatch("propose", other, HOST, {"event_id": "beta", "entry": entry("beta", "beta")})
+        review = pool.dispatch("preview", other, OWNER, {"event_id": "beta"})
+        pool.dispatch("approve", other, OWNER, {"event_id": "beta", "digest": review["digest"]})
+        repository.dispatch("sync", other, OWNER, {"push": True, "expected_remote": remote})
+        repository.dispatch("sync", self.repo, OWNER, {"push": True, "expected_remote": remote})
+        repository.dispatch("sync", other, OWNER, {})
+        self.assertEqual(len(seen), 5)
+        self.assertTrue(all(listed for _, listed in seen), seen)
+
+    def test_a_failed_log_write_leaves_head_unmoved(self):
+        self.propose("alpha", entry("alpha", "alpha"))
+        review = self.run_action("preview", event_id="alpha")
+        before = repository.head(self.repo)
+        with patch.object(repository, "record_commits", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.run_action("approve", event_id="alpha", digest=review["digest"])
+        self.assertEqual(repository.head(self.repo), before)
+        self.assertEqual(self.run_action("approve", event_id="alpha", digest=review["digest"])["status"], "approved")
+        self.assertEqual(repository.unlisted_commits(self.repo), [])
 
     def test_review_plan_groups_candidates_and_escapes_invisible_text(self):
         hidden = "Committed" + chr(0x200B) + " body"
