@@ -487,7 +487,8 @@ class HookTest(unittest.TestCase):
         def racing(fd, data):
             # Another hook creates the key while this one is still writing its own.
             if len(data) == 32 and not nested:
-                nested.append(hook.machine_key(str(self.hooks)))
+                nested.append(None)
+                nested[0] = hook.machine_key(str(self.hooks))
             return real_write(fd, data)
 
         self.hooks.mkdir(parents=True)
