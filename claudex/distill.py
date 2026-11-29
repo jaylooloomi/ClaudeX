@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 from . import layout, mcp, pool
+from .session import within as inside  # design 3.2 allowlist test, shared with hooks and MCP
 
 
 MAX_LINE = 1 << 20
@@ -376,20 +377,11 @@ def command(config):
             "--max-budget-usd", str(config.get("max_budget_usd", 0.25))]
 
 
-def inside(path, root):
-    """Design 3.2 allowlist test: the real path equals the root or lies under it; a string prefix is not enough."""
-    path, root = (os.path.normcase(os.path.realpath(p)) for p in (path, root))
-    try:
-        return os.path.commonpath([path, root]) == root
-    except ValueError:
-        return False
-
-
 def environment(base, config, run_id):
     """The distiller's environment: the worker's allowlisted one plus its own config folder and temporary folder."""
     pool.require(isinstance(run_id, str) and RUN_ID.fullmatch(run_id), "invalid run ID")
     home = base.get("USERPROFILE") or os.path.expanduser("~")
-    pool.require(not inside(config["config_dir"], os.path.join(home, ".claude")),
+    pool.require(not inside(os.path.abspath(config["config_dir"]), os.path.abspath(os.path.join(home, ".claude"))),
                  "the distiller config folder must be outside ~/.claude")
     tmp = str(Path(config["tmp"]) / run_id)
     return dict(base, CLAUDE_CONFIG_DIR=str(config["config_dir"]), CLAUDE_CODE_SKIP_PROMPT_HISTORY="1",

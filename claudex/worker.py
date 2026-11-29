@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from . import cli, distill, layout, pool, repository
+from . import cli, distill, layout, pool, repository, session
 
 
 # Design 3.6: everything else (CLAUDECODE, CLAUDE_CODE_*, ANTHROPIC_BASE_URL, unrelated tokens) stays behind.
@@ -399,8 +399,8 @@ def _related(entries, excerpt):
 
 
 def _allowed(config, root):
-    return next((item for item in config.get("allowlist", [])
-                 if isinstance(root, str) and distill.inside(root, item["root"])), None)
+    """The deepest allowlist entry holding root (session.allowed), or None."""
+    return session.allowed(root, config.get("allowlist", [])) if root else None
 
 
 def _prefix(path, size):

@@ -69,6 +69,20 @@ class AllowlistTests(unittest.TestCase):
         self.assertIsNone(session.allowed(str(self.demo), []))
         self.assertEqual(session.scopes(allowlist[0]), ["global", "project:m1-demo"])
 
+    def test_hooks_worker_and_distiller_share_this_rule(self):
+        from claudex import distill, hook, worker
+        self.assertIs(hook._within, session.within)
+        self.assertIs(distill.inside, session.within)
+        inner = self.demo / "src"
+        config = {"allowlist": [{"root": str(self.demo), "scope": "project:m1-demo"},
+                                {"root": str(inner), "scope": "project:m1-inner"}]}
+        for path, scope in ((inner / "a.py", "project:m1-inner"), (self.demo / "b.py", "project:m1-demo")):
+            self.assertEqual(hook._allowed(config, str(path))["scope"], scope)
+            self.assertEqual(worker._allowed(config, str(path))["scope"], scope)
+        for path in (None, "", "demo", str(self.base / "claudex-m1" / "demo2")):
+            self.assertIsNone(hook._allowed(config, path))
+            self.assertIsNone(worker._allowed(config, path))
+
 
 class ProjectTests(unittest.TestCase):
     def setUp(self):

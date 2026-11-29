@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+from .session import allowed as _member, within as _within
+
 LIMIT = 1024 * 1024
 GUARDS = ("CLAUDEX_WORKER", "CLAUDEX_DISTILLER")
 SPEAKERS = frozenset({"UserPromptSubmit", "SessionStart"})
@@ -44,17 +46,6 @@ def _key(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _within(path, root):
-    """Design 3.2: the real path is the root or lies below it; a shared string prefix is not enough."""
-    try:
-        if not (os.path.isabs(path) and os.path.isabs(root)):
-            return False
-        path, root = (os.path.normcase(os.path.realpath(p)) for p in (path, root))
-        return path == root or os.path.commonpath([path, root]) == root
-    except (OSError, TypeError, ValueError):
-        return False
-
-
 def _spares(environ):
     home = environ.get("USERPROFILE") or environ.get("HOME") or os.path.expanduser("~")
     return os.path.join(home, ".claude", "spares")
@@ -69,9 +60,8 @@ def _project(data, environ):
 
 
 def _allowed(config, folder):
-    """The most specific allowlist entry whose root holds the folder, or None."""
-    entries = [e for e in config["allowlist"] if folder and _within(folder, e["root"])]
-    return max(entries, key=lambda e: len(os.path.realpath(e["root"])), default=None)
+    """The most specific allowlist entry whose root holds the folder, or None (session.allowed)."""
+    return _member(folder, config["allowlist"]) if folder else None
 
 
 def _config(path):
