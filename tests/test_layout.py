@@ -1,6 +1,8 @@
+from pathlib import Path
+import tempfile
 import unittest
 
-from claudex import layout, pool, restore
+from claudex import layout, pool, repository, restore
 
 
 class LayoutTest(unittest.TestCase):
@@ -73,3 +75,53 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(match.group("folder", "domain", "topic"), (None, "engineering", "windows-paths"))
         self.assertEqual(layout.TOPIC_PATH.fullmatch("memory/old.md").group("folder", "domain", "topic"),
                          ("memory", None, "old"))
+
+
+class TreeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name) / "trees"
+        self.repo.mkdir()
+        repository.git(self.repo, "init", "-q", "-b", "main")
+        for path, text in {"MEMORY.md": "old index\n", "rules/export.md": "rule\n",
+                           "memory/old.md": "legacy\n", "tool.sh": "echo\n"}.items():
+            (self.repo / path).parent.mkdir(exist_ok=True)
+            (self.repo / path).write_text(text, encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--", ".")
+        repository.git(self.repo, "update-index", "--chmod=+x", "tool.sh")
+        repository.git(self.repo, "commit", "-qm", "Synthetic base")
+        self.base = repository.head(self.repo)
+
+    def files(self, tree):
+        records = repository.git(self.repo, "ls-tree", "-r", "-z", tree).split("\0")
+        return {name: (spec.split()[0], repository.git_bytes(self.repo, "cat-file", "blob", spec.split()[2]))
+                for record in records if record for spec, name in [record.split("\t", 1)]}
+
+    def test_build_tree_writes_root_and_nested_files_and_prunes_empty_trees(self):
+        index = self.repo / ".git" / "index"
+        before = (index.read_bytes(), index.stat().st_mtime_ns, (self.repo / "memory" / "old.md").read_bytes())
+        changes = {"MEMORY.md": "# MEMORY\n", "experiences/engineering/windows.md": "lesson\n",
+                   "preferences/tone.md": "tone\n", "rules/export.md": "rule 2\n", "memory/old.md": None}
+        tree = layout.build_tree(self.repo, self.base, changes)
+        self.assertEqual(self.files(tree), {
+            "MEMORY.md": ("100644", b"# MEMORY\n"), "experiences/engineering/windows.md": ("100644", b"lesson\n"),
+            "preferences/tone.md": ("100644", b"tone\n"), "rules/export.md": ("100644", b"rule 2\n"),
+            "tool.sh": ("100755", b"echo\n")})
+        self.assertEqual(layout.build_tree(self.repo, self.base, dict(reversed(list(changes.items())))), tree)
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns, (self.repo / "memory" / "old.md").read_bytes()), before)
+        self.assertEqual(repository.head(self.repo), self.base)
+        self.assertTrue(repository.clean(self.repo))
+        pruned = layout.build_tree(self.repo, tree, {"experiences/engineering/windows.md": None})
+        self.assertEqual(repository.git(self.repo, "ls-tree", "--name-only", pruned).split("\n"),
+                         ["MEMORY.md", "preferences", "rules", "tool.sh"])
+        alone = layout.build_tree(self.repo, None, {"notes.md": "x\n"})
+        self.assertEqual(self.files(alone), {"notes.md": ("100644", b"x\n")})
+        self.assertEqual(layout.build_tree(self.repo, alone, {"notes.md": None}), "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+
+    def test_build_tree_refuses_unsafe_paths_and_special_files(self):
+        for changes in ({"rules/export.md/inner.md": "x\n"}, {"tool.sh": "echo 2\n"}, {"tool.sh": None},
+                        {"../escape.md": "x\n"}, {"rules//x.md": "x\n"}, {"/rules/x.md": "x\n"},
+                        {"rules/./x.md": "x\n"}, {".git/config": "x\n"}, {"rules/x.md\n": "x\n"}):
+            with self.assertRaises(ValueError, msg=repr(changes)):
+                layout.build_tree(self.repo, self.base, changes)

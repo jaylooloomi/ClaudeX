@@ -54,3 +54,47 @@ def legacy_destination(item):
 def source_allowed(path, item):
     """During the migration an entry may still live at its legacy location instead of its destination."""
     return path in (destination(item), legacy_destination(item))
+
+
+def build_tree(repo, base, changes):
+    """Tree ID of base (commit, tree or None) with {path: text or None} applied as 100644 blobs.
+
+    Directories appear as needed and disappear when empty. Only the object store is written;
+    the index and the working tree stay untouched.
+    """
+    from .repository import git  # Imported here so repository may import this module.
+    for path, data in changes.items():
+        parts = path.split("/") if isinstance(path, str) else [""]
+        if (any(p in ("", ".", "..") or p.casefold() == ".git" or "\\" in p or any(ord(c) < 32 for c in p) for p in parts)
+                or not (data is None or isinstance(data, str))):
+            raise ValueError("tree changes need relative POSIX paths and text or None")
+
+    def write(tree, edits, keep):
+        raw = git(repo, "ls-tree", "-z", tree) if tree else ""
+        members = {name: spec for record in raw.split("\0") if record for spec, name in [record.split("\t", 1)]}
+        nested = {}
+        for path, data in edits.items():
+            name, below, rest = path.partition("/")
+            if below:
+                nested.setdefault(name, {})[rest] = data
+            elif not members.get(name, "100644 blob ").startswith("100644 blob "):
+                raise ValueError("only regular files can change: " + name)
+            elif data is None:
+                members.pop(name, None)
+            else:
+                members[name] = "100644 blob " + git(repo, "hash-object", "-w", "--stdin", input_bytes=data.encode())
+        for name, edits_below in nested.items():
+            spec = members.get(name)
+            if spec is not None and not spec.startswith("040000 tree "):
+                raise ValueError("not a directory in the tree: " + name)
+            child = write(spec and spec.split()[2], edits_below, False)
+            if child:
+                members[name] = "040000 tree " + child
+            else:
+                members.pop(name, None)
+        if not members and not keep:
+            return None
+        records = "".join(f"{spec}\t{name}\0" for name, spec in sorted(members.items()))
+        return git(repo, "mktree", "-z", input_bytes=records.encode())
+
+    return write(base, changes, True)
