@@ -242,3 +242,9 @@ class SearchTest(unittest.TestCase):
         repository.git(self.repo, "commit", "-qm", "Legacy raw separator")
         self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"})["results"]], ["legacy"])
         self.assertEqual(self.call("get", {"id": "legacy"})["entry"]["title"], "Delivery\u2028file check")
+
+    def test_extreme_timestamps_are_value_errors(self):
+        self.save("checks", [record("approved")])
+        for key, value in (("since", "0001-01-01T00:00:00+14:00"), ("until", "9999-12-31T23:59:59-14:00")):
+            with self.assertRaisesRegex(ValueError, "range"):
+                self.call("search", {"query": "delivery", key: value})

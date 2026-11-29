@@ -9,6 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from claudex import mcp
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -138,6 +141,24 @@ class InterfaceTests(unittest.TestCase):
             replies.append(run.stdout.splitlines()[1])
         self.assertEqual(replies[0], replies[1])
         self.assertEqual(json.loads(json.loads(replies[0])["result"]["content"][0]["text"])["data"]["status"], "pending")
+
+    def test_server_survives_out_of_range_timestamp(self):
+        frames = self.wire([initialize(), READY, request(2, "tools/call", {"name": "search", "arguments": {
+            "query": "x", "since": "0001-01-01T00:00:00+14:00"}}), request(3, "ping", {})])
+        self.assertTrue(frames[1]["result"]["isError"])
+        self.assertEqual(frames[2], {"jsonrpc": "2.0", "id": 3, "result": {}})
+
+    def test_unexpected_failures_keep_the_session(self):
+        session = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}}, False)
+        session.receive(initialize())
+        session.receive(READY)
+        with patch.object(mcp, "dispatch", side_effect=ZeroDivisionError("synthetic defect")):
+            reply = session.receive(request(2, "tools/call", {"name": "search", "arguments": {"query": "x"}}))
+        self.assertTrue(reply["result"]["isError"])
+        self.assertNotIn("synthetic", json.dumps(reply))
+        with patch.object(session, "request", side_effect=ZeroDivisionError("synthetic defect")):
+            self.assertEqual(session.receive(request(3, "tools/list", {}))["error"]["code"], -32603)
+        self.assertEqual(session.receive(request(4, "ping", {}))["result"], {})
 
     def test_subprocess_launches_pin_directory_and_environment(self):
         # TEST-1: results must not depend on the caller's working directory or an inherited CLAUDECODE.

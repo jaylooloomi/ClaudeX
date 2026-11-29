@@ -43,7 +43,10 @@ def _timestamp(value):
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("timestamp requires a timezone")
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(timezone.utc).isoformat()
+    except OverflowError as exc:
+        raise ValueError("timestamp is out of range") from exc
 
 
 def _topic_blobs(repo, version):

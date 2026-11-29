@@ -1,6 +1,5 @@
 """Local JSON-RPC 2.0 MCP stdio server. stdout is reserved for protocol frames."""
 import json
-import subprocess
 import sys
 
 from . import __version__
@@ -128,6 +127,9 @@ class Session:
             result = self.request(method, params)
         except RpcError as exc:
             return error_reply(req_id, exc.code, str(exc))
+        except Exception:
+            # SRCH-1: a defect in one request must not end the host's session.
+            return error_reply(req_id, -32603, "internal error")
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
     def request(self, method, params):
@@ -165,8 +167,9 @@ class Session:
             value = dispatch(name, self.repo, self.context, arguments)
             content = json.dumps({"schema_version": 1, "data": value}, ensure_ascii=False, allow_nan=False)
             return {"content": [{"type": "text", "text": content}], "isError": False}
-        except (ValueError, OSError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
-            # Git diagnostics can include local paths or content outside a host scope.
+        except Exception as exc:
+            # No tool input may end the server. Git diagnostics can include local
+            # paths or content outside a host scope, so details stay masked.
             if isinstance(exc, ValueError) and type(exc).__module__ == "builtins":
                 message = "Invalid or unavailable request. Check the input, scope and current version."
             else:
