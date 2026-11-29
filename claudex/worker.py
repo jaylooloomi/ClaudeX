@@ -442,6 +442,40 @@ def _advance(state, key, cursor, job, picked, distilled=()):
         _write(Path(state) / "cursors" / f"{key}.json", cursor)
 
 
+def _cursor(state, key):
+    data = _read(Path(state) / "cursors" / f"{key}.json")
+    ok = isinstance(data, dict) and all(isinstance(data.get(k), t) for k, t in (("stop", int), ("handoff", int),
+                                                                                 ("distilled", list), ("submitted", list)))
+    return data if ok else {"stop": 0, "handoff": 0, "distilled": [], "submitted": []}
+
+
+def _failed(config, key, job, now, code):
+    """A job whose source cannot be read ends as a text-free failure; its events go and the cursor moves past them."""
+    state = Path(config["state"])
+    _note(state, "gates", code, now)
+    if job["kind"] == "correction":
+        ledger(state, job["events"][0]["fingerprint"], "failed", now)
+    else:
+        _advance(state, key, _cursor(state, key), job, {"next": max(e["size"] for e in job["events"])})
+    return "done"
+
+
+def _attempt(config, key, job, now, call):
+    """_distill, except that one unreadable job never stops the worker or the sessions after it."""
+    try:
+        return _distill(config, key, job, now, call)
+    except ValueError as exc:
+        if str(exc).startswith(UNAVAILABLE):
+            return "blocked", "pool-unavailable"
+        if str(exc).startswith(RETRYABLE):
+            return "keep"
+        return _failed(config, key, job, now, "source-unreadable")
+    except OSError:
+        return _failed(config, key, job, now, "source-unreadable")
+    except (KeyError, TypeError):
+        return _failed(config, key, job, now, "job-error")
+
+
 def _distill(config, key, job, now, call):
     """Run one due job: gates, budgets, the distiller call, checks, outbox and submission.
 
@@ -453,7 +487,7 @@ def _distill(config, key, job, now, call):
     if not item:
         _note(state, "dropped", "outside-allowlist", now)
         return "done"
-    cursor = _read(state / "cursors" / f"{key}.json", {"stop": 0, "handoff": 0, "distilled": [], "submitted": []})
+    cursor = _cursor(state, key)
     picked = _window(config, job, cursor, item)
     if picked["code"] == "not-ready":
         if now - event["at"] < READY_WAIT:
@@ -540,14 +574,17 @@ def _distill(config, key, job, now, call):
 
 def process(config, key, work, now, call=distill.call):
     """Process the due jobs of one claimed session folder; returns (event names to keep, blocked code or None)."""
-    keep, blocked = set(), None
-    for job in schedule(_events(work)):
+    keep, blocked, dropped = set(), None, []
+    jobs = schedule(_events(work, dropped))
+    for _ in dropped:
+        _note(config["state"], "dropped", "malformed-event", now)
+    for job in jobs:
         names = {e["_name"] for e in job["events"]}
         retry = (_read(_retry_path(config["state"], key, job)) or {}).get("next", 0)
         if blocked or job["due"] is None or max(job["due"], retry) > now:
             keep |= names
             continue
-        outcome = _distill(config, key, job, now, call)
+        outcome = _attempt(config, key, job, now, call)
         if outcome != "done":
             keep |= names
             for event in job["events"]:
@@ -558,19 +595,41 @@ def process(config, key, work, now, call=distill.call):
     return keep, blocked
 
 
-def _events(folder):
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid(e):
+    """A usable spool event: an absolute transcript path, a byte size, and a fingerprint and prompt for corrections."""
+    size, kind = e.get("size"), e.get("event")
+    return (kind in EVENTS and _number(e.get("at")) and isinstance(e.get("transcript"), str)
+            and os.path.isabs(e["transcript"])
+            and ((isinstance(size, int) and not isinstance(size, bool) and size >= 0) or (kind == "correction" and size is None))
+            and (kind != "correction" or (isinstance(e.get("fingerprint"), str) and bool(KEY.fullmatch(e["fingerprint"]))
+                                          and isinstance(e.get("prompt_id"), str)))
+            and isinstance(e.get("prompt_id", ""), (str, type(None))) and isinstance(e.get("hold", False), bool)
+            and ("not_before" not in e or _number(e["not_before"]))
+            and isinstance(e.get("prefix_sha256", ""), (str, type(None))))
+
+
+def _events(folder, dropped=None):
+    """A session's valid events by time; the names of malformed files go to dropped (release then deletes them)."""
     events = []
     for path in sorted(Path(folder).glob("*.json")):
         data = _read(path)
-        if isinstance(data, dict) and data.get("event") in EVENTS and isinstance(data.get("at"), (int, float)):
+        if isinstance(data, dict) and _valid(data):
             events.append(dict(data, _name=path.name))
+        elif dropped is not None:
+            dropped.append(path.name)
     return sorted(events, key=lambda e: e["at"])
 
 
 def _dues(state, key, folder):
-    """Due times of a session's jobs, later when a distill retry waits; None for a held Stop."""
+    """Due times of a session's jobs, later when a distill retry waits; None for a held Stop; 0 to clear malformed files."""
+    dropped = []
+    jobs = schedule(_events(folder, dropped))
     return [None if job["due"] is None else max(job["due"], (_read(_retry_path(state, key, job)) or {}).get("next", 0))
-            for job in schedule(_events(folder))]
+            for job in jobs] + ([0] if dropped else [])
 
 
 def _sessions(state):

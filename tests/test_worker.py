@@ -378,6 +378,27 @@ class ProcessTest(SessionBase):
         self.write_config(budgets={"daily_candidates": 0})
         self.assertEqual(self.run_jobs(900.0, Distiller()), ({"002-stop.json"}, None))
 
+    def test_unreadable_sources_and_malformed_events_are_cleared(self):
+        size = self.add(*self.verified("p1"))
+        gone = str(self.root / "gone.jsonl")
+        self.event("stop", 0.0, size, prompt_id="p1", transcript=gone)
+        self.event("correction", 0.0, size, prompt_id="p1", fingerprint="d" * 64, transcript=gone)
+        self.assertEqual(self.run_jobs(200.0, Distiller()), (set(), None))
+        self.assertEqual(self.cursor()["stop"], size)
+        ledger = json.loads((self.state / "ledger" / ("d" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual(ledger["status"], "failed")
+        worker._write(self.state / "cursors" / "s1.json", dict(self.cursor(), stop=size + 999))
+        self.event("stop", 300.0, size, prompt_id="p1")
+        self.assertEqual(self.run_jobs(400.0, Distiller()), (set(), None))
+        self.event("stop", 500.0, None, prompt_id="p1")
+        self.event("stop", 500.0, size, transcript="relative.jsonl")
+        self.event("correction", 500.0, size, prompt_id="p1")
+        self.event("stop", 500.0, "12")
+        self.assertEqual(self.run_jobs(800.0, Distiller()), (set(), None))
+        self.assertEqual(list((self.state / "work" / "s1").iterdir()), [])
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual((status["gates"], status["dropped"]), ({"source-unreadable": 3}, {"malformed-event": 4}))
+
     def test_global_entries_are_not_revision_targets(self):
         shared = {"id": "shared-rule-000001", "scope": "global", "status": "active", "topic": "export",
                   "title": "Shared rule", "body": "Keep it short."}
@@ -491,6 +512,21 @@ class RunTest(SessionBase):
         self.assertEqual(self.run_worker(clock, Distiller()), "idle")
         self.assertLess(clock.t, 100.0 + worker.IDLE + 2 * worker.POLL)
         self.assertEqual(worker.status(self.config, now=clock.t)["deferred"], {"backlog": 1})
+
+    def test_a_broken_session_does_not_stop_the_others(self):
+        size = self.add(*self.verified("p1"))
+        broken = self.state / "spool" / "s0"
+        broken.mkdir(parents=True)
+        event = dict(event="stop", at=100.0, size=size, prompt_id="p1", session_id="other",
+                     transcript=str(self.root / "gone.jsonl"), root=str(self.demo))
+        (broken / "001-stop.json").write_text(json.dumps(event), encoding="utf-8")
+        (broken / "002-stop.json").write_text(json.dumps(dict(event, at=90.0, size=None)), encoding="utf-8")
+        self.spool_event("stop", 100.0, size, prompt_id="p1")
+        clock, fake = Clock(100.0), Distiller(output(test_distill.candidate()))
+        self.assertEqual(self.run_worker(clock, fake), "idle")
+        self.assertEqual(len(fake.prompts), 1)
+        self.assertEqual(list((self.state / "spool").iterdir()), [])
+        self.assertEqual(list((self.state / "work").iterdir()), [])
 
     def test_module_entry_point_runs(self):
         self.write_config(mode="probe")
