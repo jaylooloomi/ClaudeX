@@ -378,6 +378,18 @@ class ProcessTest(SessionBase):
         self.write_config(budgets={"daily_candidates": 0})
         self.assertEqual(self.run_jobs(900.0, Distiller()), ({"002-stop.json"}, None))
 
+    def test_global_entries_are_not_revision_targets(self):
+        shared = {"id": "shared-rule-000001", "scope": "global", "status": "active", "topic": "export",
+                  "title": "Shared rule", "body": "Keep it short."}
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        fake = Distiller(output(test_distill.candidate(target_id="shared-rule-000001")))
+        with patch.object(worker, "_entries", return_value=(repository.head(self.repo), [shared])):
+            self.assertEqual(self.run_jobs(100.0, fake), (set(), None))
+        self.assertEqual(list(self.box.glob("*.json")), [])
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual(status["rejected"], {"target_id": 1})
+
     def test_windows_outside_the_allowlist_or_rewritten_by_compaction_are_dropped(self):
         size = self.add(*self.verified("p1"))
         self.event("stop", 0.0, size, prompt_id="p1", root=str(self.root / "demo2"))

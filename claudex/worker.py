@@ -505,7 +505,7 @@ def _distill(config, key, job, now, call):
     _retry_path(state, key, job).unlink(missing_ok=True)
     if result.get("leak"):
         _note(state, "leaks", "persistence-leak", now)
-    known = {e["id"] for e in entries if e["scope"] == item["scope"] or e["scope"] == "global"}
+    known = {e["id"] for e in entries if e["scope"] == item["scope"]}  # design 3.7: a target stays in the capture scope
     kept, rejected = distill.check(result["output"], job["kind"], picked["code"], excerpt, facts, known,
                                    {e["id"] for e in related})
     for report in rejected:
