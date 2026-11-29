@@ -76,6 +76,35 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.TOPIC_PATH.fullmatch("memory/old.md").group("folder", "domain", "topic"),
                          ("memory", None, "old"))
 
+    def test_memory_index_lists_active_entries_by_directory(self):
+        def item(ident, kind, topic, **extra):
+            return dict(dict(id=ident, topic=topic, type=kind, scope="global", title="Title " + ident, status="active"), **extra)
+
+        entries = [
+            ("experiences/engineering/windows.md", item("win", "lesson", "windows", domains=["engineering", "research"])),
+            ("preferences/tone.md", item("tone", "preference", "tone")),
+            ("rules/export.md", item("check", "acceptance", "export", scope="project:demo", title="Check\n  output\u2028twice")),
+            ("experiences/general/misc.md", item("misc", "decision", "misc")),
+            ("experiences/custom-area/tools.md", item("tools", "resource", "tools", domains=["custom-area"])),
+            ("workflows/flow.md", item("flow", "method", "flow", status="superseded")),
+            ("memory/old.md", item("old", "lesson", "old", domains=["operations"])),
+            ("memory/old.md", item("retired", "lesson", "old", status="disabled")),
+        ]
+        expected = (layout.INDEX_HEADER
+                    + "\n## preferences/\n\n- `tone` Title tone (global, General)\n"
+                    + "\n## rules/\n\n- `check` Check output twice (project:demo, General)\n"
+                    + "\n## workflows/\n\nNo active entries.\n"
+                    + "\n## experiences/\n\n- `tools` Title tools (global, custom-area)\n"
+                    + "- `win` Title win (global, Engineering)\n- `misc` Title misc (global, General)\n"
+                    + "\n## memory/ (legacy)\n\n- `old` Title old (global, Operations)\n")
+        self.assertEqual(layout.memory_index(entries), expected)
+        self.assertEqual(layout.memory_index(reversed(entries)), expected)
+        self.assertTrue(layout.INDEX_HEADER.startswith("# MEMORY\n\n") and "RULES.md" in layout.INDEX_HEADER)
+        self.assertNotIn("legacy", layout.memory_index(e for e in entries if not e[0].startswith("memory/")))
+        self.assertEqual(layout.memory_index([]).count("No active entries."), 4)
+        with self.assertRaises(ValueError):
+            layout.memory_index([("MEMORY.md", item("index", "lesson", "index"))])
+
 
 class TreeTest(unittest.TestCase):
     def setUp(self):

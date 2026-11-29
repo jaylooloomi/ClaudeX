@@ -21,6 +21,9 @@ DOMAIN_NAMES = {name: name.title() for name in (*START_DOMAINS, DEFAULT_DOMAIN)}
 _NAME = r"[a-z0-9][a-z0-9_-]{0,79}"
 # Topic files: preferences|rules|workflows/<topic>.md, experiences/<domain>/<topic>.md, legacy memory/<topic>.md.
 TOPIC_PATH = re.compile(rf"(?:(?P<folder>preferences|rules|workflows|memory)|experiences/(?P<domain>{_NAME}))/(?P<topic>{_NAME})\.md\Z")
+INDEX_HEADER = ("# MEMORY\n\nClaudeX regenerates this index from the committed topic files at every approval, "
+                "migration and sync merge; manual edits are overwritten. Each line lists an active entry's ID, "
+                "title, scope and primary domain. Read RULES.md before using or proposing memory.\n")
 
 
 def reserved_name(name):
@@ -98,3 +101,21 @@ def build_tree(repo, base, changes):
         return git(repo, "mktree", "-z", input_bytes=records.encode())
 
     return write(base, changes, True)
+
+
+def memory_index(entries):
+    """MEMORY.md text for (path, entry) pairs: active entries by directory in a stable order, legacy last."""
+    sections = {folder: [] for folder in (*MEMORY_DIRS, *LEGACY_DIRS)}
+    for path, item in entries:
+        if not is_topic_path(path):
+            raise ValueError("the memory index lists topic files only: " + path)
+        if item["status"] == "active":
+            domain = primary_domain(item)
+            line = f"- `{item['id']}` {' '.join(item['title'].split())} ({item['scope']}, {DOMAIN_NAMES.get(domain, domain)})"
+            sections[path.split("/")[0]].append((path, item["id"], line))
+    text = INDEX_HEADER
+    for folder, rows in sections.items():
+        if rows or folder in MEMORY_DIRS:
+            heading = folder + ("/ (legacy)" if folder in LEGACY_DIRS else "/")
+            text += f"\n## {heading}\n\n" + ("".join(row[2] + "\n" for row in sorted(rows)) or "No active entries.\n")
+    return text
