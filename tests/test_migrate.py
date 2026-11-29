@@ -82,7 +82,6 @@ class MigrateTest(unittest.TestCase):
         new = applied["version"]
         self.assertEqual(applied, {"version": new, "changed": True})
         self.assertEqual(r.git(self.repo, "show", "-s", "--format=%P", new), version)
-        self.assertEqual(r.git(self.repo, "rev-parse", new + "^{tree}"), preview["tree"])
         # Every ID keeps its exact content; only the file it lives in changes.
         after = {item["id"]: (path, item) for path, text in r._topics(self.repo, new) for item in pool.parse_topic(text)}
         self.assertEqual({ident: item for ident, (_, item) in after.items()}, before)
@@ -100,6 +99,17 @@ class MigrateTest(unittest.TestCase):
         self.assertEqual([(row["id"], row["from"], row["to"]) for row in again["entries"]], [(i, to, to) for i, _, to in MOVES])
         self.assertEqual(self.migrate(digest=again["digest"]), {"version": new, "changed": False})
         self.assertEqual(r.head(self.repo), new)
+
+    def test_preview_writes_nothing_and_is_allowed_read_only(self):
+        version = self.legacy(LEGACY)
+        objects = self.repo / ".git" / "objects"
+        before = sorted(objects.rglob("*"))
+        preview = migrate.dispatch("layout-migrate", self.repo, dict(self.owner, read_only=True), {})
+        self.assertEqual((preview["version"], preview["changed"]), (version, True))
+        self.assertNotIn("tree", preview)
+        self.assertEqual(sorted(objects.rglob("*")), before)
+        self.assertEqual((r.head(self.repo), r.clean(self.repo)), (version, True))
+        self.assertEqual(self.migrate()["digest"], preview["digest"])
 
     def test_new_pool_needs_no_migration(self):
         version = r.head(self.repo)
