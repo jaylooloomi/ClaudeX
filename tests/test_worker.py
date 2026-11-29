@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -63,6 +64,26 @@ class SpawnTest(Base):
             self.assertFalse(worker.spawn(self.config_path))
         self.config_path.write_text("{broken", encoding="utf-8")
         self.assertFalse(worker.spawn(self.config_path))
+
+
+class ConfigTest(Base):
+    def test_line_6a_config_keys_locate_the_state_folder(self):
+        shared = {"mode": "capture", "repo": str(self.root / "pool"), "git": "git", "state_dir": str(self.root / "hooks"),
+                  "log_dir": str(self.root / "hooks" / "log"), "verified_version": "2.1.309"}
+        self.config_path.write_text(json.dumps(shared), encoding="utf-8")
+        key = hashlib.sha256(os.path.normcase(os.path.realpath(shared["repo"])).encode("utf-8")).hexdigest()[:16]
+        config = worker.load(self.config_path)
+        self.assertEqual(Path(config["state"]), self.root / "hooks" / key)
+        with patch.object(worker.subprocess, "Popen") as popen:
+            self.assertTrue(worker.spawn(self.config_path))
+        self.assertEqual(popen.call_args[0][0][0], str(Path(sys.executable).with_name("pythonw.exe")))
+        local = dict(shared, state_dir=None)
+        self.config_path.write_text(json.dumps(local), encoding="utf-8")
+        with patch.dict(worker.os.environ, {"LOCALAPPDATA": str(self.root / "local")}):
+            self.assertEqual(Path(worker.load(self.config_path)["state"]), self.root / "local" / "claudex" / "hooks" / key)
+        self.config_path.write_text(json.dumps({"mode": "capture"}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "invalid hooks config"):
+            worker.load(self.config_path)
 
 
 class LockTest(Base):
@@ -146,13 +167,18 @@ class PoolBase(Base):
 class OutboxTest(PoolBase):
     def test_submit_proposes_once_and_replays_from_the_record(self):
         args = hook_args()
+        row = self.state / "ledger" / ("f" * 64 + ".json")
+        worker._write(row, {"v": 1, "kind": "long-term", "scope": "project:m1-demo", "state": "tentative", "queued_at": 1.0})
         path = worker.enqueue(self.config, args, "project:m1-demo", now=100.0, ledger="f" * 64)
         self.assertEqual(path, self.box / f"{args['event_id']}.json")
         self.assertEqual(worker.submit(self.config, path, now=100.0)[0], "done")
         self.assertFalse(path.exists())
         self.assertEqual(self.record(args["event_id"])["channel"], "claude-code-hook")
-        self.assertEqual(json.loads((self.state / "ledger" / ("f" * 64 + ".json")).read_text("utf-8"))["status"],
+        self.assertEqual(json.loads((self.state / "ledger" / ("f" * 64 + ".json")).read_text("utf-8"))["state"],
                          "candidate:" + args["event_id"])
+        self.assertEqual({k: v for k, v in json.loads(row.read_text("utf-8")).items() if k != "updated"},
+                         {"v": 1, "kind": "long-term", "scope": "project:m1-demo", "state": "candidate:" + args["event_id"],
+                          "queued_at": 1.0})
         again = worker.enqueue(self.config, args, "project:m1-demo", now=200.0)
         with patch.object(worker.cli, "dispatch") as dispatch:
             result = worker.submit(self.config, again, now=200.0)
@@ -171,7 +197,7 @@ class OutboxTest(PoolBase):
         self.assertEqual(json.loads(letter), {"event_id": args["event_id"], "stage": "propose", "error": "event-conflict",
                                               "attempts": 0, "at": 2.0})
         self.assertNotIn("secret", letter)
-        self.assertEqual(json.loads((self.state / "ledger" / ("e" * 64 + ".json")).read_text("utf-8"))["status"], "failed")
+        self.assertEqual(json.loads((self.state / "ledger" / ("e" * 64 + ".json")).read_text("utf-8"))["state"], "failed")
         path = worker.enqueue(self.config, args, "global", now=3.0)
         self.assertEqual(worker.submit(self.config, path, now=3.0), ("dead", "event-conflict"))
 
@@ -343,12 +369,12 @@ class ProcessTest(SessionBase):
         fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
         self.assertEqual(self.run_jobs(200.0, fake), (set(), None))
         ledger = json.loads((self.state / "ledger" / ("a" * 64 + ".json")).read_text("utf-8"))
-        self.assertTrue(ledger["status"].startswith("candidate:cc-"))
+        self.assertTrue(ledger["state"].startswith("candidate:cc-"))
         self.add(test_distill.ask("<task-notification>x</task-notification>", "p3", human=False))
         self.event("correction", 300.0, self.transcript.stat().st_size, prompt_id="p3", fingerprint="b" * 64)
         self.run_jobs(500.0, Distiller())
         ledger = json.loads((self.state / "ledger" / ("b" * 64 + ".json")).read_text("utf-8"))
-        self.assertEqual(ledger["status"], "gate-rejected")
+        self.assertEqual(ledger["state"], "gate-rejected")
 
     def test_budgets_backlog_and_distill_retries(self):
         size = self.add(*self.verified("p1"))
@@ -386,7 +412,7 @@ class ProcessTest(SessionBase):
         self.assertEqual(self.run_jobs(200.0, Distiller()), (set(), None))
         self.assertEqual(self.cursor()["stop"], size)
         ledger = json.loads((self.state / "ledger" / ("d" * 64 + ".json")).read_text("utf-8"))
-        self.assertEqual(ledger["status"], "failed")
+        self.assertEqual(ledger["state"], "failed")
         worker._write(self.state / "cursors" / "s1.json", dict(self.cursor(), stop=size + 999))
         self.event("stop", 300.0, size, prompt_id="p1")
         self.assertEqual(self.run_jobs(400.0, Distiller()), (set(), None))
@@ -420,6 +446,48 @@ class ProcessTest(SessionBase):
         self.assertEqual(self.run_jobs(400.0, Distiller()), ({"003-stop.json"}, "pool-unavailable"))
         self.assertEqual(status()["blocked"], "pool-unavailable")
 
+    def hook_event(self, kind, at, **record):
+        """A spool file in the form Line 6a's hook._spool writes (part-L6a-hooks.md)."""
+        self.count += 1
+        folder = self.state / "work" / "s1"
+        folder.mkdir(parents=True, exist_ok=True)
+        pointer = {"transcript": str(self.transcript), "size": self.transcript.stat().st_size, "root": str(self.demo),
+                   "scope": "project:m1-demo", "cc": "2.1.309"}
+        data = {"v": 1, "kind": kind, "session": test_distill.SESSION, **pointer, "at": at, **record}
+        name = f"{self.count:020d}-{kind}-abcdef.json"
+        (folder / name).write_bytes(json.dumps(data, ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n")
+        return name
+
+    def test_line_6a_spool_files_run_end_to_end(self):
+        self.add(*self.verified("p1"))
+        held = self.hook_event("stop", 100.0, due=None, prompt="p1", background=True, continued=False)
+        self.assertEqual(self.run_jobs(1000.0, Distiller()), ({held}, None))
+        stop = self.hook_event("stop", 110.0, due=155.0, prompt="p1", background=False, continued=False)
+        self.assertEqual(self.run_jobs(150.0, Distiller()), ({held, stop}, None))
+        fake = Distiller(output(test_distill.candidate()))
+        self.assertEqual(self.run_jobs(160.0, fake), (set(), None))
+        self.assertEqual(self.cursor()["distilled"], ["p1"])
+        self.add(test_distill.ask("以後 commit 訊息一律用英文", "p2"))
+        fix = self.hook_event("correction", 200.0, due=320.0, fingerprint="a" * 64, prompt="p2", reference=False)
+        size = self.add(*self.verified("p3", "Fix the import"))
+        self.hook_event("precompact", 210.0, due=210.0, trigger="auto", custom=False,
+                                  prefix=hashlib.sha256(self.transcript.read_bytes()).hexdigest())
+        self.hook_event("due", 210.0, due=210.0)
+        fake = Distiller(output(test_distill.candidate(type="lesson", slug="import-check")))
+        self.assertEqual(self.run_jobs(250.0, fake), ({fix}, None))
+        self.assertIn('"trigger":"auto"', fake.prompts[0])
+        self.assertEqual(self.cursor()["handoff"], size)
+        fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
+        self.assertEqual(self.run_jobs(400.0, fake), (set(), None))
+        row = json.loads((self.state / "ledger" / ("a" * 64 + ".json")).read_text("utf-8"))
+        self.assertTrue(row["state"].startswith("candidate:cc-"))
+        self.hook_event("sessionend", 500.0, due=500.0, reason="clear", size=None)
+        self.assertEqual(self.run_jobs(600.0, Distiller()), (set(), None))
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual(status["dropped"], {"malformed-event": 1})
+        self.assertEqual(len(worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["project:m1-demo"]},
+                                                 {})["candidates"]), 3)
+
     def test_global_entries_are_not_revision_targets(self):
         shared = {"id": "shared-rule-000001", "scope": "global", "status": "active", "topic": "export",
                   "title": "Shared rule", "body": "Keep it short."}
@@ -452,7 +520,7 @@ class ProcessTest(SessionBase):
         self.event("correction", 300.0, size, prompt_id="p2", fingerprint="c" * 64)
         self.assertEqual(self.run_jobs(500.0, Distiller()), (set(), None))
         ledger = json.loads((self.state / "ledger" / ("c" * 64 + ".json")).read_text("utf-8"))
-        self.assertEqual(ledger["status"], "gate-rejected")
+        self.assertEqual(ledger["state"], "gate-rejected")
         status = json.loads((self.state / "status.json").read_text("utf-8"))
         self.assertEqual(status["gates"]["outside-allowlist"], 2)
 

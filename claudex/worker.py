@@ -36,6 +36,10 @@ STOP_DELAY, STOP_LIMIT, CORRECTION_DELAY = 45, 600, 120
 READY_WAIT = 3600
 DISTILL_ATTEMPTS = 3
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
+# Line 6a's hook writes spool files as {v, kind, session, prompt, background, prefix, due, ...} (part-L6a-hooks.md).
+SPOOL = {"session": "session_id", "prompt": "prompt_id", "background": "hold", "prefix": "prefix_sha256",
+         "due": "not_before"}
+KINDS = {"stop": "stop", "precompact": "precompact", "sessionend": "session-end", "correction": "correction"}
 
 
 def environment(source=None):
@@ -47,9 +51,15 @@ def environment(source=None):
 
 
 def load(config_path):
+    """hooks.json; without "state" the folder is Line 6a's <state_dir or %LOCALAPPDATA%/claudex/hooks>/<repo key>."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    pool.require(isinstance(config, dict) and all(isinstance(config.get(k), str) for k in ("repo", "state", "runtime")),
-                 "invalid hooks config")
+    pool.require(isinstance(config, dict) and isinstance(config.get("repo"), str), "invalid hooks config")
+    if not config.get("state"):
+        root = config.get("state_dir") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                                                       "claudex", "hooks")
+        repo = os.path.normcase(os.path.realpath(config["repo"]))
+        config["state"] = os.path.join(root, hashlib.sha256(repo.encode("utf-8")).hexdigest()[:16])
+    pool.require(isinstance(config["state"], str) and isinstance(config.get("runtime", ""), str), "invalid hooks config")
     return config
 
 
@@ -61,7 +71,8 @@ def spawn(config_path):
         state.mkdir(parents=True, exist_ok=True)
         if running(state):
             return False
-        exe = Path(config["runtime"]) / "Scripts" / "pythonw.exe"
+        exe = (Path(config["runtime"]) / "Scripts" / "pythonw.exe" if config.get("runtime")
+               else Path(sys.executable).with_name("pythonw.exe"))  # the hook runs as <runtime>/Scripts/python.exe
         subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.worker", "--config", str(config_path)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=state,
                          env=environment(), creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, close_fds=True)
@@ -210,9 +221,11 @@ def release(state, key, work, keep=()):
 
 
 def ledger(state, fingerprint, value, now):
-    """Advance a correction's ledger row (queued, candidate:<event_id>, none, gate-rejected, failed); no text."""
+    """Advance a correction's ledger row "state" (queued, candidate:<event_id>, none, gate-rejected, failed), keeping
+    the fields Line 6a's hook wrote (v, kind, scope, queued_at, previous); no text."""
     path = Path(state) / "ledger" / f"{_key(fingerprint)}.json"
-    _write(path, dict(_read(path, {}), status=value, updated=now))
+    row = _read(path, {})
+    _write(path, dict(row if isinstance(row, dict) else {}, state=value, updated=now))
 
 
 def _outbox(config):
@@ -591,7 +604,7 @@ def process(config, key, work, now, call=distill.call):
     """Process the due jobs of one claimed session folder; returns (event names to keep, blocked code or None)."""
     keep, blocked, dropped = set(), None, []
     jobs = schedule(_events(work, dropped))
-    for _ in dropped:
+    for _ in filter(lambda item: item[1], dropped):
         _note(config["state"], "dropped", "malformed-event", now)
     for job in jobs:
         names = {e["_name"] for e in job["events"]}
@@ -627,15 +640,26 @@ def _valid(e):
             and isinstance(e.get("prefix_sha256", ""), (str, type(None))))
 
 
+def _normal(data):
+    """A spool event in this module's form. Line 6a's files are renamed field by field and lose their null fields
+    (a null size stays, so the event is dropped); its due-now marker after a PreCompact carries nothing: None."""
+    if not isinstance(data, dict) or "event" in data or "kind" not in data:
+        return data
+    if data["kind"] == "due":
+        return None
+    event = {SPOOL.get(k, k): v for k, v in data.items() if k not in ("v", "kind") and (v is not None or k == "size")}
+    return dict(event, event=KINDS.get(data["kind"], data["kind"]))
+
+
 def _events(folder, dropped=None):
-    """A session's valid events by time; the names of malformed files go to dropped (release then deletes them)."""
+    """A session's valid events by time. Other files go to dropped as (name, malformed) and release deletes them."""
     events = []
     for path in sorted(Path(folder).glob("*.json")):
-        data = _read(path)
+        data = _normal(_read(path))
         if isinstance(data, dict) and _valid(data):
             events.append(dict(data, _name=path.name))
         elif dropped is not None:
-            dropped.append(path.name)
+            dropped.append((path.name, data is not None))
     return sorted(events, key=lambda e: e["at"])
 
 
