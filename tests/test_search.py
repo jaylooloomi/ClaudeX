@@ -248,3 +248,26 @@ class SearchTest(unittest.TestCase):
         for key, value in (("since", "0001-01-01T00:00:00+14:00"), ("until", "9999-12-31T23:59:59-14:00")):
             with self.assertRaisesRegex(ValueError, "range"):
                 self.call("search", {"query": "delivery", key: value})
+
+    def test_long_chinese_query_is_bounded_not_rejected(self):
+        self.save("checks", [record("deliver", title="確認交付產物存在", body="交付前檢查輸出檔案存在且非空。")])
+        text = ("我們這個原型專案需要在週五之前交付給客戶審查，請先確認所有輸出檔案都已經產生並且內容完整，"
+                "接著檢查版面配置與色彩是否符合品牌規範，然後估算剩餘工作所需的人力成本與時程風險，"
+                "最後整理一份簡短的交付說明，列出已知限制、待辦事項以及下一步需要擁有者決定的問題。")
+        for size in (90, 97, 120):
+            query = text[:size]
+            self.assertGreater(len(search.words(query)), 80)
+            result = self.call("search", {"query": query})
+            self.assertEqual([r["id"] for r in result["results"]], ["deliver"])
+            self.assertNotIn("truncated_terms", result)
+
+    def test_query_term_cap_reports_truncation(self):
+        self.save("checks", [record("deliver")])
+        pairs = [a + b for a in "abcdefghijklmnopqrstuvwxyz" for b in "abcdefghijklmnopqrstuvwxyz"][:300]
+        query = "交付 delivery " + " ".join(pairs)
+        self.assertLessEqual(len(query), 1024)
+        dropped = len(search.words(query)) - search.MAX_QUERY_TERMS
+        self.assertGreater(dropped, 0)
+        result = self.call("search", {"query": query})
+        self.assertEqual(([r["id"] for r in result["results"]], result["truncated_terms"]), (["deliver"], dropped))
+        self.assertEqual(self.call("export", {"query": query})["truncated_terms"], dropped)

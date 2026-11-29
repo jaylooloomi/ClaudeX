@@ -22,19 +22,25 @@ _CJK = r"\u3400-\u9fff\uf900-\ufaff"
 _WORD = re.compile(fr"[{_CJK}]+|[^\W_]+", re.UNICODE)
 _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
 _TOPIC = re.compile(r"(?:memory|rules)/[a-z0-9][a-z0-9_-]{0,79}\.md\Z")
+MAX_QUERY_TERMS = 256
 
 
-def words(text):
+def _terms(text):
+    """Distinct terms in first-occurrence order: Latin words, and one bigram per pair of Han characters."""
     normalized = unicodedata.normalize("NFKC", text).casefold()
     # Split a mixed Latin/Han run even when the Latin letters come first.
     normalized = re.sub(fr"([{_CJK}]+)", r" \1 ", normalized)
-    tokens = set()
+    terms = {}
     for word in _WORD.findall(normalized):
         if _CJK_RUN.fullmatch(word) and len(word) > 1:
-            tokens.update(word[i:i + 2] for i in range(len(word) - 1))
+            terms.update(dict.fromkeys(word[i:i + 2] for i in range(len(word) - 1)))
         else:
-            tokens.add(word)
-    return tokens
+            terms[word] = None
+    return list(terms)
+
+
+def words(text):
+    return set(_terms(text))
 
 
 def _timestamp(value):
@@ -236,9 +242,9 @@ def _lookup(conn, action, args, context, version):
         return {"version": version, "markdown": "\n".join(lines)}
 
     query = _text_arg(args, "query", 1024)
-    terms = sorted(words(query))
-    if len(terms) > 80:
-        raise ValueError("query allows up to 80 distinct tokens")
+    found = _terms(query)
+    # CJK-1: Han text yields a term per character pair; keep the earliest terms instead of refusing.
+    terms = found[:MAX_QUERY_TERMS]
     limit = args.get("limit", 5)
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("limit must be 1 to 10")
@@ -272,8 +278,12 @@ def _lookup(conn, action, args, context, version):
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)
                if e.get("code_ref") else "") for path, e in ranked]
-        return {"version": version, "markdown": "\n\n".join(sections)}
-    return {"version": version, "results": [_summary(e, p, context, version) for p, e in ranked]}
+        result = {"version": version, "markdown": "\n\n".join(sections)}
+    else:
+        result = {"version": version, "results": [_summary(e, p, context, version) for p, e in ranked]}
+    if len(found) > len(terms):
+        result["truncated_terms"] = len(found) - len(terms)
+    return result
 
 
 def _historical(repo, context, args):
