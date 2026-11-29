@@ -164,7 +164,7 @@ def running(state):
 def status(config, now=None):
     """Text-free worker state for hook-status: idle, running, or worker-stuck after 15 minutes holding the lock."""
     state, now = Path(config["state"]), time.time() if now is None else now
-    report = {"blocked": None, "deferred": {}, **_read(state / "status.json", {}), "worker": "idle"}
+    report = {"blocked": None, "failures": 0, "deferred": {}, **_read(state / "status.json", {}), "worker": "idle"}
     if running(state):
         started = (_read(state / "worker.json") or {}).get("started", now)
         report["worker"] = "worker-stuck" if now - started > STUCK else "running"
@@ -243,6 +243,7 @@ def _dead(config, path, row, error, now, detail=None):
     _write(Path(config["state"]) / "dead" / f"{row['args']['event_id']}.json",
            letter | ({"detail": detail} if detail else {}))
     path.unlink(missing_ok=True)
+    _note(config["state"], "failures", None, now)
     if row.get("ledger"):
         ledger(config["state"], row["ledger"], "failed", now)
     return "dead", error
@@ -328,11 +329,20 @@ def schedule(events):
 
 
 def _note(state, field, code, now):
-    """Text-free counters for hook-status: blocked reason, deferred jobs, gate codes, leaks, dropped windows."""
+    """Text-free counters for hook-status: blocked reason, failures since the last good call, deferred jobs,
+    gate codes, leaks and dropped windows. Line 6a's UserPromptSubmit reads blocked and failures."""
     path = Path(state) / "status.json"
     data = _read(path, {})
+    data = data if isinstance(data, dict) else {}
     if field == "blocked":
         data["blocked"] = code
+    elif field == "failures":
+        data["failures"] = (data["failures"] if isinstance(data.get("failures"), int) else 0) + 1
+    elif field == "clear":  # a good distiller call clears everything; a replay that reached the pool clears only that
+        if code is None or data.get("blocked") == code:
+            data["blocked"] = None
+        if code is None:
+            data["failures"] = 0
     else:
         data.setdefault(field, {})[code] = data.get(field, {}).get(code, 0) + 1
     _write(path, dict(data, updated=now))
@@ -453,6 +463,7 @@ def _failed(config, key, job, now, code):
     """A job whose source cannot be read ends as a text-free failure; its events go and the cursor moves past them."""
     state = Path(config["state"])
     _note(state, "gates", code, now)
+    _note(state, "failures", None, now)
     if job["kind"] == "correction":
         ledger(state, job["events"][0]["fingerprint"], "failed", now)
     else:
@@ -466,6 +477,7 @@ def _attempt(config, key, job, now, call):
         return _distill(config, key, job, now, call)
     except ValueError as exc:
         if str(exc).startswith(UNAVAILABLE):
+            _note(config["state"], "blocked", "pool-unavailable", now)
             return "blocked", "pool-unavailable"
         if str(exc).startswith(RETRYABLE):
             return "keep"
@@ -534,11 +546,13 @@ def _distill(config, key, job, now, call):
         path.unlink(missing_ok=True)
         _write(state / "dead" / f"{key}-{job['kind']}-{int(now)}.json",
                {"stage": "distill", "kind": job["kind"], "error": result["error"], "attempts": attempts, "at": now})
+        _note(state, "failures", None, now)
         if fingerprint:
             ledger(state, fingerprint, "failed", now)
         _advance(state, key, cursor, job, picked)
         return "done"
     _retry_path(state, key, job).unlink(missing_ok=True)
+    _note(state, "clear", None, now)
     if result.get("leak"):
         _note(state, "leaks", "persistence-leak", now)
     known = {e["id"] for e in entries if e["scope"] == item["scope"]}  # design 3.7: a target stays in the capture scope
@@ -568,6 +582,7 @@ def _distill(config, key, job, now, call):
     for path in paths:
         outcome = submit(config, path, now)
         if outcome[0] == "blocked":
+            _note(state, "blocked", outcome[1], now)
             return outcome
     return "done"
 
@@ -663,8 +678,12 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         start, idle, deferred = now(), None, set()
         while now() - start < LIFETIME:
             t = now()
-            if any(result[0] == "blocked" for result in replay(config, t)):
+            results = replay(config, t)
+            if any(result[0] == "blocked" for result in results):
+                _note(state, "blocked", results[-1][1], t)
                 return "blocked"
+            if results:
+                _note(state, "clear", "pool-unavailable", t)
             waits, busy = [], False
             for key in _sessions(state):
                 dues = _dues(state, key, state / "spool" / key)

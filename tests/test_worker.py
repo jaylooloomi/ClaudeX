@@ -399,6 +399,27 @@ class ProcessTest(SessionBase):
         status = json.loads((self.state / "status.json").read_text("utf-8"))
         self.assertEqual((status["gates"], status["dropped"]), ({"source-unreadable": 3}, {"malformed-event": 4}))
 
+    def test_blocked_clears_after_a_good_call_and_failures_count(self):
+        status = lambda: json.loads((self.state / "status.json").read_text("utf-8"))
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        self.run_jobs(100.0, Distiller({"state": "blocked", "error": "not-logged-in"}))
+        self.assertEqual(status()["blocked"], "not-logged-in")
+        self.event("correction", -200.0, size, prompt_id="p1", fingerprint="d" * 64,
+                   transcript=str(self.root / "gone.jsonl"))
+        self.run_jobs(30.0, Distiller())
+        bad = worker.enqueue(self.config, hook_args("cc-" + "7" * 40, type="nonsense"), "project:m1-demo", now=60.0)
+        worker.submit(self.config, bad, now=60.0)
+        self.assertEqual((status()["blocked"], status()["failures"]), ("not-logged-in", 2))
+        self.assertEqual(worker.status(self.config, now=70.0)["failures"], 2)
+        self.run_jobs(200.0, Distiller(output()))
+        self.assertEqual((status()["blocked"], status()["failures"]), (None, 0))
+        size = self.add(*self.verified("p2"))
+        self.event("stop", 300.0, size, prompt_id="p2")
+        (self.repo / ".claudex-memory").rename(self.repo / "moved")
+        self.assertEqual(self.run_jobs(400.0, Distiller()), ({"003-stop.json"}, "pool-unavailable"))
+        self.assertEqual(status()["blocked"], "pool-unavailable")
+
     def test_global_entries_are_not_revision_targets(self):
         shared = {"id": "shared-rule-000001", "scope": "global", "status": "active", "topic": "export",
                   "title": "Shared rule", "body": "Keep it short."}
@@ -527,6 +548,15 @@ class RunTest(SessionBase):
         self.assertEqual(len(fake.prompts), 1)
         self.assertEqual(list((self.state / "spool").iterdir()), [])
         self.assertEqual(list((self.state / "work").iterdir()), [])
+
+    def test_an_unavailable_pool_blocks_until_replay_reaches_it(self):
+        worker.enqueue(self.config, hook_args(), "project:m1-demo", now=0.0)
+        (self.repo / ".claudex-memory").rename(self.repo / "moved")
+        self.assertEqual(self.run_worker(Clock(100.0), Distiller()), "blocked")
+        self.assertEqual(worker.status(self.config, now=100.0)["blocked"], "pool-unavailable")
+        (self.repo / "moved").rename(self.repo / ".claudex-memory")
+        self.assertEqual(self.run_worker(Clock(200.0), Distiller()), "idle")
+        self.assertEqual(worker.status(self.config, now=300.0)["blocked"], None)
 
     def test_module_entry_point_runs(self):
         self.write_config(mode="probe")
