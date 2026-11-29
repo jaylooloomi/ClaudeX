@@ -154,8 +154,10 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
             (hook,) = groups[0]["hooks"]
             self.assertEqual(hook["command"], self.command(event))
             self.assertEqual(hook["type"], "command")
-            self.assertGreater(hook["timeout"], {"UserPromptSubmit": 2.5, "Stop": 10, "PreCompact": 5,
-                                                 "SessionEnd": 3, "SessionStart": 8}[event])
+            # Design 3.3: per-event timeouts above each watchdog; only Stop runs asynchronously.
+            self.assertEqual(hook["timeout"], {"UserPromptSubmit": 3, "Stop": 30, "PreCompact": 10,
+                                               "SessionEnd": 5, "SessionStart": 10}[event])
+            self.assertEqual(hook.get("async"), True if event == "Stop" else None)
             self.assertFalse({"args", "onFailure", "asyncRewake"} & set(hook))
         config = json.loads(self.hooks.read_bytes())
         self.assertEqual(config["mode"], "probe")

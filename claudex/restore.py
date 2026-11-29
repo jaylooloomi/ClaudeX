@@ -3,7 +3,6 @@
 import contextlib
 import hashlib
 import json
-import math
 import os
 import platform
 import plistlib
@@ -20,7 +19,7 @@ from pathlib import Path
 from .layout import reserved_name
 from .pool import SCOPE
 from . import repository
-from .hook import WATCHDOG
+from .hook import ASYNC_EVENTS, HOST_TIMEOUT
 from .repository import MARKER, _parse_identity, git_bytes, require_memory
 from .runtime import RECEIPT as RUNTIME_RECEIPT, default_root, product_roots
 
@@ -970,7 +969,8 @@ def _plan_claude_code(repo, args, state):
     commands = {event: f"{_shell_path(command)} -I -X utf8 {HOOK_MODULE} --config {_shell_path(hooks_json)} --event {event}"
                 for event in CLAUDE_EVENTS}
     expected = {} if remove or read_only else {
-        event: {"hooks": [{"type": "command", "command": commands[event], "timeout": math.ceil(WATCHDOG[event]) + 3}]}
+        event: {"hooks": [{"type": "command", "command": commands[event], "timeout": HOST_TIMEOUT[event],
+                           **({"async": True} if event in ASYNC_EVENTS else {})}]}
         for event in CLAUDE_EVENTS}
     rows, ops = [], {}
 

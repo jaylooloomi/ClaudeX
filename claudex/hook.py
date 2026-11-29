@@ -18,6 +18,10 @@ GUARDS = ("CLAUDEX_WORKER", "CLAUDEX_DISTILLER")
 SPEAKERS = frozenset({"UserPromptSubmit", "SessionStart"})
 # Each watchdog ends its event before Claude Code's own timeout (design 3.3).
 WATCHDOG = {"UserPromptSubmit": 2.5, "Stop": 10.0, "PreCompact": 5.0, "SessionEnd": 3.0, "SessionStart": 8.0}
+# Design 3.3: the host's timeout for each event, written into settings.json above its watchdog.
+# Stop runs asynchronously so it never delays the end of a turn.
+HOST_TIMEOUT = {"UserPromptSubmit": 3, "Stop": 30, "PreCompact": 10, "SessionEnd": 5, "SessionStart": 10}
+ASYNC_EVENTS = frozenset({"Stop"})
 KINDS = {dict: "object", list: "array", str: "string", bool: "boolean", int: "number", float: "number",
          type(None): "null"}
 RETENTION = 90 * 86400
