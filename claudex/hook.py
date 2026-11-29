@@ -494,6 +494,136 @@ def _alert(run):
     return "ClaudeX 自動擷取目前受阻或累積失敗；請執行 claudex hook-status 查看。", marker
 
 
+def _head(repo):
+    """HEAD read from the ref files (loose, then packed) without starting a process; None if unreadable."""
+    def first(path):
+        with open(path, encoding="utf-8") as stream:
+            return stream.readline().strip()
+    try:
+        gitdir = os.path.join(repo, ".git")
+        if os.path.isfile(gitdir):
+            gitdir = os.path.join(repo, first(gitdir).removeprefix("gitdir: "))
+        common = gitdir
+        if os.path.isfile(os.path.join(gitdir, "commondir")):
+            common = os.path.join(gitdir, first(os.path.join(gitdir, "commondir")))
+        value = first(os.path.join(gitdir, "HEAD"))
+        if value.startswith("ref: "):
+            ref = value[5:]
+            if not re.fullmatch(r"refs/[A-Za-z0-9._/-]+", ref) or ".." in ref or "//" in ref:
+                return None
+            try:
+                value = first(os.path.join(common, *ref.split("/")))
+            except FileNotFoundError:
+                with open(os.path.join(common, "packed-refs"), encoding="utf-8") as stream:
+                    value = next((line.split()[0] for line in stream if line.rstrip("\n").endswith(" " + ref)), "")
+    except (OSError, ValueError, IndexError):
+        return None
+    return value if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value) else None
+
+
+def _git(run, *args, data=None):
+    """One Git process for the pool, inside the watchdog, without a console window."""
+    import subprocess
+    env = {k: v for k, v in run.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    command = [run.config.get("git") or "git", "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+               "-c", "core.quotePath=false", "-C", run.config["repo"], *args]
+    return subprocess.check_output(command, input=data if data is not None else b"", stderr=subprocess.DEVNULL,
+                                   cwd=run.config["repo"], env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                   timeout=max(0.1, run.deadline - time.monotonic() - 0.3))
+
+
+def _blobs(run, names):
+    """One `cat-file --batch` for every `<commit>:<path>`; missing objects are left out."""
+    if not names:
+        return {}
+    out, found, at = _git(run, "cat-file", "--batch", data="".join(n + "\n" for n in names).encode("utf-8")), {}, 0
+    for name in names:
+        end = out.index(b"\n", at)
+        header, at = out[at:end].split(), end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            found[name], at = out[at:at + size].decode("utf-8"), at + size + 1
+    return found
+
+
+def _entries(run, blobs, name):
+    from .pool import parse_topic
+    if name not in blobs:
+        return []
+    try:
+        return parse_topic(blobs[name])
+    except (ValueError, KeyError, TypeError):
+        run.codes.append("topic-unparsable")
+        return []
+
+
+def _block(item, commit):
+    title = " ".join(item["title"].split())
+    return f"- {item['id']}（{item['scope']}，版本 {commit[:12]}）{title}\n{item['body']}"
+
+
+def _versions(items, commit, header):
+    """At most three entries with content (800 characters each, 2,400 in all); the rest by ID only."""
+    lines, budget, rest = [header], 2400, []
+    for item in items:
+        block = _block(item, commit)[:min(800, budget)] if len(lines) <= 3 else ""
+        if block:
+            lines.append(block)
+            budget -= len(block)
+        else:
+            rest.append(item["id"])
+    if rest:
+        lines.append("ClaudeX 其他更新的條目，只列 ID：" + ", ".join(rest))
+    return lines
+
+
+def _fresh(run, entry, saved):
+    """Design 3.5: (notes, state update) for the memory versions that changed since this session's seen_head."""
+    from . import layout
+    head = _head(run.config["repo"])
+    seen = saved.get("seen_head")
+    if head is None or head == seen:
+        return [], {}
+    if not isinstance(seen, str):
+        return [], {"seen_head": head}  # The session's first message only records where it starts.
+    import subprocess
+    try:
+        names = _git(run, "diff", "--name-only", "-z", "--no-renames", seen, head, "--",
+                     *layout.MEMORY_DIRS, *layout.LEGACY_DIRS).decode("utf-8").split("\0")
+    except subprocess.CalledProcessError:
+        run.codes.append("fresh-reset")
+        return [], {"seen_head": head}
+    paths = sorted(p for p in names if layout.is_topic_path(p))
+    blobs = _blobs(run, [f"{commit}:{path}" for path in paths for commit in (seen, head)])
+    old = {item["id"]: (path, item) for path in paths for item in _entries(run, blobs, f"{seen}:{path}")}
+    new = {item["id"]: (path, item) for path in paths for item in _entries(run, blobs, f"{head}:{path}")}
+    visible = {"global", entry["scope"]}
+
+    def live(pair):
+        return pair is not None and pair[1]["status"] == "active" and pair[1]["scope"] in visible
+
+    notified = {k: v for k, v in (saved.get("notified") or {}).items() if isinstance(v, dict)}
+    shown, revoked = [], []
+    for key in sorted(set(old) | set(new)):
+        before, after = old.get(key), new.get(key)
+        if live(after):
+            if not (live(before) and before[1] == after[1]):
+                shown.append(after)
+            elif key in notified:
+                notified[key] = {"path": after[0], "commit": head}
+        elif live(before) or key in notified:
+            revoked.append(key)
+            notified.pop(key, None)
+    for path, item in shown[:3]:
+        notified[item["id"]] = {"path": path, "commit": head}
+    notes = _versions([item for _, item in shown], head,
+                      "ClaudeX 記憶已更新：以下版本取代先前讀過的內容，適用於下一個相關動作。") if shown else []
+    notes += [f"ClaudeX：{key} 已不再適用，請停止使用" for key in revoked]
+    run.codes += [f"fresh-{len(shown)}"] * bool(shown) + [f"revoked-{len(revoked)}"] * bool(revoked)
+    return notes, {"seen_head": head, "notified": notified}
+
+
 def _prompt(run, entry, data):
     """UserPromptSubmit: corrections, freshness and due work; at most one ASCII-escaped JSON object."""
     session = _session(run, data)
@@ -507,6 +637,12 @@ def _prompt(run, entry, data):
         notes += _corrections(run, entry, session, data, prompt)
     path = _state_file(run, "prompt-state", session)
     saved = _read(path)
+    try:
+        fresh, update = _fresh(run, entry, saved)
+    except Exception as exc:
+        run.codes.append("fresh-" + type(exc).__name__)
+        fresh, update = [], {}
+    notes += fresh
     if _due(run):
         _spawn(run)
     message, marker = _alert(run)
@@ -518,7 +654,7 @@ def _prompt(run, entry, data):
 
     def after():
         # Prompt state moves only after the output is written; a watchdog exit retries on the next prompt.
-        _save(path, dict(saved, v=1, prompt=_text(data.get("prompt_id"))), run.deadline)
+        _save(path, dict(saved, v=1, prompt=_text(data.get("prompt_id")), **update), run.deadline)
         if marker:
             _create(marker, b"", run.deadline)
 

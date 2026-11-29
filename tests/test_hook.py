@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import claudex
-from claudex import hook
+from claudex import hook, pool
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -537,6 +537,121 @@ class HookTest(unittest.TestCase):
         for notice in self.state().glob("prompt-state/notice-*"):
             notice.unlink()
         self.assertIsNone(self.prompt("請把輸出檔名改成小寫"))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@claudex.invalid",
+                               "-c", "core.autocrlf=false", "-C", str(self.repo), *args], cwd=self.base, env=self.env,
+                              check=True, capture_output=True).stdout.decode("utf-8").strip()
+
+    def commit(self, files, message="fixture"):
+        """Commit topic files ({path: [entry, ...] or None}) to the synthetic pool; returns the new HEAD."""
+        if not (self.repo / ".git").exists():
+            self.repo.mkdir(exist_ok=True)
+            self.git("init", "-q", "-b", "main")
+            (self.repo / ".claudex-memory").write_text("synthetic\n", encoding="utf-8")
+            self.git("add", ".claudex-memory")
+        for path, entries in files.items():
+            target = self.repo / path
+            if entries is None:
+                self.git("rm", "-q", path)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(pool.format_topic([pool.validate(e, stored=True) for e in entries]).encode("utf-8"))
+            self.git("add", path)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def entry(self, id, **changes):
+        return dict(dict(id=id, topic="export", type="acceptance", scope="global", title=f"Title {id}",
+                         body=f"Body {id}.", source_ref="fixture", why="w", applies="a", excludes="", evidence="e",
+                         proposed_at="2026-11-29T08:00:00Z", approved_at="2026-11-29T08:05:00Z"),
+                    **changes)
+
+    def prompt_state(self, session=SESSION):
+        return json.loads((self.state() / "prompt-state" / (hook._key(session) + ".json")).read_text(encoding="ascii"))
+
+    def test_head_comes_from_ref_files(self):
+        head = self.commit({"rules/export.md": [self.entry("tone")]})
+        self.assertEqual(hook._head(str(self.repo)), head)
+        self.git("pack-refs", "--all")
+        self.assertFalse((self.repo / ".git" / "refs" / "heads" / "main").exists())
+        self.assertEqual(hook._head(str(self.repo)), head)
+        self.git("checkout", "-q", "--detach")
+        self.assertEqual(hook._head(str(self.repo)), head)
+        linked = self.base / "linked"
+        linked.mkdir()
+        (linked / ".git").write_text(f"gitdir: {self.repo / '.git'}\n", encoding="utf-8")
+        self.assertEqual(hook._head(str(linked)), head)
+        self.assertIsNone(hook._head(str(self.base / "nowhere")))
+        (self.repo / ".git" / "HEAD").write_text("ref: refs/heads/../../escape\n", encoding="utf-8")
+        self.assertIsNone(hook._head(str(self.repo)))
+
+    def test_freshness_injects_active_visible_versions_and_revokes_the_rest(self):
+        first = self.commit({"rules/export.md": [self.entry("tone"), self.entry("lint", scope="project:m1-demo")]})
+        real_run, calls = subprocess.run, []
+
+        def counted(*args, **kwargs):
+            calls.append(args[0])
+            return real_run(*args, **kwargs)
+
+        with patch.object(subprocess, "run", counted):
+            self.assertIsNone(self.prompt("請把輸出檔名改成小寫"))
+            self.assertEqual(self.prompt_state()["seen_head"], first)
+            self.assertIsNone(self.prompt("請把輸出檔名改成小寫"))
+        self.assertEqual(calls, [])
+        second = self.commit({"rules/export.md": [self.entry("tone", body="新的語氣規則。"), self.entry("lint", scope="project:m1-demo"),
+                                                  self.entry("hidden", scope="project:other")],
+                              "preferences/reply.md": [self.entry("reply", topic="reply", type="preference",
+                                                                  title="Reply\nin  zh-TW")]})
+        with patch.object(subprocess, "run", counted):
+            context = self.context(self.prompt("請把輸出檔名改成小寫"))
+        self.assertEqual([call[call.index("-C") + 2] for call in calls], ["diff", "cat-file"])
+        self.assertIn("取代先前讀過的內容", context)
+        self.assertIn(f"- tone（global，版本 {second[:12]}）Title tone\n新的語氣規則。", context)
+        self.assertIn("- reply（global，版本", context)
+        self.assertIn("Reply in zh-TW", context)
+        for absent in ("lint", "hidden"):
+            self.assertNotIn(absent, context)
+        state = self.prompt_state()
+        self.assertEqual((state["seen_head"], state["prompt"]), (second, PROMPT_ID))
+        self.assertEqual(state["notified"], {"reply": {"path": "preferences/reply.md", "commit": second},
+                                             "tone": {"path": "rules/export.md", "commit": second}})
+        news = [self.entry(f"new-{n}", body=f"{n}" * 1000) for n in range(4)]
+        third = self.commit({"rules/export.md": [self.entry("tone", status="disabled"), self.entry("hidden", scope="project:other"),
+                                                 self.entry("lint", scope="project:other"), *news],
+                             "preferences/reply.md": None})
+        context = self.context(self.prompt("請把輸出檔名改成小寫"))
+        lines = context.split("\n")
+        for gone in ("tone", "lint", "reply"):
+            self.assertIn(f"ClaudeX：{gone} 已不再適用，請停止使用", lines)
+        self.assertNotIn("hidden", context)
+        blocks = ["- " + block.split("\nClaudeX")[0] for block in context.split("\n- ") if block.startswith("new-")]
+        self.assertEqual([block[:7] for block in blocks], ["- new-0", "- new-1", "- new-2"])
+        self.assertTrue(all(len(block) <= 800 for block in blocks))
+        self.assertLessEqual(sum(len(block) for block in blocks), 2400)
+        self.assertIn("只列 ID：new-3", context)
+        self.assertEqual(self.prompt_state()["seen_head"], third)
+        self.assertEqual(set(self.prompt_state()["notified"]), {"new-0", "new-1", "new-2"})
+
+    def test_seen_head_moves_only_after_output_and_resets_on_unknown_commits(self):
+        first = self.commit({"rules/export.md": [self.entry("tone")]})
+        self.prompt("請把輸出檔名改成小寫")
+        second = self.commit({"rules/export.md": [self.entry("tone", body="改過")]})
+        with patch.object(hook, "_emit", side_effect=OSError("pipe closed")):
+            self.call("UserPromptSubmit", self.payload("UserPromptSubmit", prompt="hi", prompt_id=PROMPT_ID))
+        self.assertEqual(self.prompt_state()["seen_head"], first)
+        self.assertIn("改過", self.context(self.prompt("hi")))
+        self.assertEqual(self.prompt_state()["seen_head"], second)
+        path = self.state() / "prompt-state" / (hook._key(SESSION) + ".json")
+        path.write_text(json.dumps(dict(self.prompt_state(), seen_head="1" * 40)), encoding="ascii")
+        self.assertIsNone(self.prompt("hi"))
+        self.assertEqual(self.prompt_state()["seen_head"], second)
+        self.assertIn("fresh-reset", self.records()[-1]["codes"])
+        # A correction and a freshness notice share one object.
+        self.commit({"rules/export.md": [self.entry("tone", body="第三版")]})
+        context = self.context(self.prompt("以後不要用 tabs"))
+        self.assertIn(hook.NOTICE_LONG, context)
+        self.assertIn("第三版", context)
 
 
 class ClassifierTest(unittest.TestCase):
