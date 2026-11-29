@@ -1,4 +1,6 @@
 """Claude Code hook events with synthetic stdin and transcripts shaped like Claude Code 2.1.309."""
+import ast
+import hashlib
 import io
 import json
 import os
@@ -7,9 +9,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
 from unittest.mock import Mock, patch
 
+import claudex
 from claudex import hook
 
 
@@ -63,6 +68,16 @@ class HookTest(unittest.TestCase):
         patcher = patch.object(hook, "_exit", self.exit)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Line 6b provides claudex.worker; a stand-in keeps every test from starting a real worker.
+        self.worker = types.ModuleType("claudex.worker")
+        self.worker.spawn, self.worker.run = Mock(), Mock()
+        patcher = patch.object(claudex, "worker", self.worker, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        previous = sys.modules.get("claudex.worker")
+        sys.modules["claudex.worker"] = self.worker
+        self.addCleanup(lambda: sys.modules.__setitem__("claudex.worker", previous) if previous
+                        else sys.modules.pop("claudex.worker", None))
 
     def write_config(self, **changes):
         config = {"mode": "capture", "repo": str(self.repo), "git": "git", "state_dir": str(self.hooks),
@@ -83,6 +98,12 @@ class HookTest(unittest.TestCase):
     def records(self):
         return [json.loads(line) for path in sorted(self.log_dir.glob("hook-*.jsonl"))
                 for line in path.read_text(encoding="ascii").splitlines()]
+
+    def state(self):
+        return self.hooks / hook._key(os.path.normcase(os.path.realpath(self.repo)))
+
+    def spool_files(self):
+        return [(p.name, json.loads(p.read_text(encoding="ascii"))) for p in sorted(self.state().glob("spool/*/*.json"))]
 
     def test_within_follows_the_design_rule(self):
         root = str(self.project)
@@ -199,6 +220,192 @@ class HookTest(unittest.TestCase):
             proc.kill()
             for stream in (proc.stdin, proc.stdout, proc.stderr):
                 stream.close()
+
+    def test_stop_writes_a_new_spool_event_and_starts_the_worker(self):
+        self.assertEqual(self.call("Stop", self.payload("Stop", stop_hook_active=False, background_tasks=[])), (0, b""))
+        [(name, first)] = self.spool_files()
+        self.assertRegex(name, r"^[0-9]{20}-stop-[0-9a-f]{6}[.]json$")
+        self.assertEqual({k: first[k] for k in ("v", "kind", "session", "transcript", "size", "prompt", "background",
+                                                 "continued", "root", "scope", "cc")},
+                         {"v": 1, "kind": "stop", "session": SESSION, "transcript": str(self.transcript),
+                          "size": self.transcript.stat().st_size, "prompt": None, "background": False,
+                          "continued": False, "root": str(self.project), "scope": "project:m1-demo", "cc": "2.1.309"})
+        self.assertAlmostEqual(first["due"] - first["at"], 45, places=3)
+        self.worker.spawn.assert_called_once_with(str(self.config))
+        saved = {p: p.read_bytes() for p in self.state().glob("spool/*/*.json")}
+        # A ralph-loop or night-shift continuation only adds one more event file.
+        prompts = self.state() / "prompt-state" / (hook._key(SESSION) + ".json")
+        prompts.parent.mkdir(parents=True)
+        prompts.write_text(json.dumps({"prompt": "p-77"}), encoding="utf-8")
+        later = self.payload("Stop", stop_hook_active=True, background_tasks=[{"id": "bash_1", "status": "running"}])
+        with patch.object(hook.time, "time", return_value=first["at"] + 590):
+            self.call("Stop", later)
+        events = [event for _, event in self.spool_files()]
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual((events[1]["prompt"], events[1]["background"], events[1]["continued"]), ("p-77", True, True))
+        self.assertAlmostEqual(events[1]["due"], first["at"] + 600, places=3)
+        self.call("Stop", self.payload("Stop", prompt_id=PROMPT_ID))
+        self.assertEqual(self.spool_files()[2][1]["prompt"], PROMPT_ID)
+        self.assertEqual([r["codes"] for r in self.records() if r["phase"] == "end"], [["worker-spawn"]] * 3)
+
+    def test_spool_files_are_created_only_and_retry_sharing_violations(self):
+        real_open, pending = os.open, [32, 5]
+
+        def busy(path, flags, *args):
+            if "spool" in str(path) and pending:
+                error = PermissionError(13, "in use")
+                error.winerror = pending.pop(0)
+                raise error
+            return real_open(path, flags, *args)
+
+        with patch.object(hook.os, "open", busy):
+            self.assertEqual(self.call("Stop", self.payload("Stop")), (0, b""))
+        self.assertEqual((pending, len(self.spool_files())), ([], 1))
+        taken, real_create = [], hook._create
+
+        def collide(path, data, deadline):
+            taken.append(path)
+            if len(taken) == 1:
+                raise FileExistsError(path)
+            return real_create(path, data, deadline)
+
+        with patch.object(hook, "_create", collide):
+            self.call("Stop", self.payload("Stop"))
+        self.assertEqual((len(taken), len(self.spool_files())), (2, 2))
+        self.assertNotEqual(*taken)
+        existing = self.spool_files()[0]
+        path = next(self.state().glob("spool/*/" + existing[0]))
+        with self.assertRaises(FileExistsError):
+            hook._create(str(path), b"{}", time.monotonic() + 1)
+        self.assertEqual(json.loads(path.read_text(encoding="ascii")), existing[1])
+
+        def denied(path, flags, *args):
+            if "spool" in str(path):
+                raise PermissionError(13, "denied")
+            return real_open(path, flags, *args)
+
+        with patch.object(hook.os, "open", denied):
+            self.assertEqual(self.call("Stop", self.payload("Stop")), (0, b""))
+        self.assertEqual(self.records()[-1]["error"], "PermissionError")
+        self.assertEqual(len(self.spool_files()), 2)
+
+    def test_precompact_records_prefix_hash_and_a_due_marker_silently(self):
+        note = "SYNTHETIC-COMPACT-NOTE keep the API list"
+        payload = self.payload("PreCompact", trigger="manual", custom_instructions=note)
+        self.assertEqual(self.call("PreCompact", payload), (0, b""))
+        events = {event["kind"]: event for _, event in self.spool_files()}
+        self.assertEqual(set(events), {"precompact", "due"})
+        compact = events["precompact"]
+        self.assertEqual((compact["trigger"], compact["custom"], compact["size"], compact["prefix"], compact["due"]),
+                         ("manual", True, self.transcript.stat().st_size,
+                          hashlib.sha256(self.transcript.read_bytes()).hexdigest(), compact["at"]))
+        self.assertLessEqual(events["due"]["due"], time.time())
+        self.worker.spawn.assert_called_once_with(str(self.config))
+        for trigger, custom in (("auto", ""), ("Manual; rm -rf", None)):
+            self.call("PreCompact", self.payload("PreCompact", trigger=trigger, custom_instructions=custom))
+        found = sorted((e["trigger"], e["custom"]) for _, e in self.spool_files() if e["kind"] == "precompact")
+        self.assertEqual(found, [("auto", False), ("manual", True), ("unknown", False)])
+        stored = "".join(p.read_text(encoding="utf-8") for p in self.hooks.rglob("*") if p.is_file())
+        self.assertNotIn("SYNTHETIC-COMPACT-NOTE", stored)
+        run = types.SimpleNamespace(deadline=time.monotonic() + 30)
+        pointer = {"transcript": str(self.transcript), "size": 40}
+        self.assertEqual(hook._prefix(run, pointer), hashlib.sha256(self.transcript.read_bytes()[:40]).hexdigest())
+        self.assertIsNone(hook._prefix(run, {"transcript": str(self.base / "gone.jsonl"), "size": 40}))
+        self.assertIsNone(hook._prefix(run, {"transcript": str(self.transcript), "size": 10 ** 9}))
+
+    def test_session_end_hands_off_and_prunes_state_older_than_90_days(self):
+        old = time.time() - 91 * 86400
+        stale = [self.state() / "ledger" / ("a" * 64 + ".json"), self.state() / "prompt-state" / "0123456789abcdef.json",
+                 self.state() / "prompt-state" / "notice-20260801", self.log_dir / "hook-202608.jsonl"]
+        fresh = self.state() / "ledger" / ("b" * 64 + ".json")
+        for path in (*stale, fresh):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}", encoding="utf-8")
+        for path in stale:
+            os.utime(path, (old, old))
+        self.assertEqual(self.call("SessionEnd", self.payload("SessionEnd", reason="prompt_input_exit")), (0, b""))
+        self.call("SessionEnd", self.payload("SessionEnd", reason="Bye now!"))
+        self.call("SessionEnd", self.payload("SessionEnd", reason="other", transcript_path=str(self.base / "gone.jsonl")))
+        ends = [e for _, e in self.spool_files()]
+        self.assertEqual([(e["kind"], e["reason"], e["due"] == e["at"]) for e in ends],
+                         [("sessionend", "prompt_input_exit", True), ("sessionend", "unknown", True),
+                          ("sessionend", "other", True)])
+        self.assertEqual((ends[0]["size"], ends[2]["size"]), (self.transcript.stat().st_size, None))
+        self.assertEqual(self.worker.spawn.call_count, 3)
+        self.assertEqual([p.exists() for p in (*stale, fresh)], [False] * len(stale) + [True])
+
+    def test_missing_session_version_drift_and_worker_failures_are_recorded(self):
+        self.worker.spawn.side_effect = OSError("cannot start")
+        self.write_config(verified_version="2.1.300")
+        payload = self.payload("Stop")
+        del payload["session_id"]
+        self.assertEqual(self.call("Stop", payload), (0, b""))
+        self.assertEqual(self.call("Stop", self.payload("Stop")), (0, b""))
+        first, second = [r for r in self.records() if r["phase"] == "end"]
+        self.assertEqual((first["status"], first["error"]), ("error", "no-session"))
+        self.assertEqual((second["status"], second["codes"], second["cc"]),
+                         ("ok", ["version-mismatch", "worker-OSError"], "2.1.309"))
+        self.assertEqual(len(self.spool_files()), 1)
+
+    def test_worker_flag_runs_the_worker_body(self):
+        env = dict(self.env, CLAUDEX_WORKER="1")
+        self.assertEqual(hook.main(["--worker", "--config", str(self.config)], environ=env), 0)
+        self.worker.run.assert_called_once_with(str(self.config))
+        self.worker.run.side_effect = RuntimeError("worker failed")
+        self.assertEqual(hook.main(["--worker", "--config", str(self.config)], environ=env), 0)
+        self.assertEqual(hook.main(["--worker"], environ=env), 0)
+        self.assertEqual(self.worker.run.call_count, 2)
+
+    def test_hook_source_never_blocks_and_prints_only_for_two_events(self):
+        tree = ast.parse(Path(hook.__file__).read_text(encoding="utf-8"))
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        self.assertFalse({"decision", "continue", "block"} & strings)
+        imported = {alias.name for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for alias in n.names}
+        self.assertNotIn("argparse", imported)  # argparse ends a malformed command line with exit code 2
+        for node in ast.walk(tree):
+            name = getattr(node.func, "attr", getattr(node.func, "id", None)) if isinstance(node, ast.Call) else None
+            if name in {"exit", "_exit", "quit", "SystemExit"}:
+                arg = node.args[0] if node.args else None
+                self.assertTrue(arg is None or (isinstance(arg, ast.Constant) and arg.value == 0)
+                                or (isinstance(arg, ast.Call) and getattr(arg.func, "id", None) == "main"), ast.unparse(node))
+            if name == "write" and getattr(node.func.value, "id", None) == "os":
+                self.assertIsInstance(node.args[0], ast.Name, ast.unparse(node))
+        for name in ("main", "_worker"):
+            returns = [n.value for n in ast.walk(functions[name]) if isinstance(n, ast.Return)]
+            self.assertTrue(returns and all(isinstance(v, ast.Constant) and v.value == 0 for v in returns), name)
+        self.assertNotIn("print", {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)})
+        in_main = set(ast.walk(functions["main"]))
+        streams = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in {"stdout", "__stdout__"}]
+        self.assertTrue(streams and all(n in in_main for n in streams))
+        emits = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_emit"]
+        guards = [n for n in ast.walk(functions["main"]) if isinstance(n, ast.If) and "SPEAKERS" in ast.unparse(n.test)]
+        self.assertEqual(len(emits), 1)
+        self.assertTrue(any(emits[0] in set(ast.walk(guard)) for guard in guards))
+        self.assertEqual(hook.SPEAKERS, {"UserPromptSubmit", "SessionStart"})
+
+        def reach(name, seen):
+            if name in functions and name not in seen:
+                seen.add(name)
+                for node in ast.walk(functions[name]):
+                    if isinstance(node, ast.Name):
+                        reach(node.id, seen)
+            return seen
+
+        silent = set().union(*(reach(hook.HANDLERS[event].__name__, set()) for event in ("PreCompact", "Stop", "SessionEnd")))
+        self.assertTrue({"_compact", "_stop", "_end", "_spool"} <= silent)
+        self.assertFalse({"_emit", "main", "_handle"} & silent)
+
+    def test_entry_point_keeps_precompact_silent(self):
+        launcher = ("import sys, types; from unittest.mock import Mock; worker = types.ModuleType('claudex.worker'); "
+                    "worker.spawn = Mock(); sys.modules['claudex.worker'] = worker; "
+                    "from claudex import hook; sys.exit(hook.main())")
+        payload = self.payload("PreCompact", trigger="auto", custom_instructions="")
+        result = subprocess.run([sys.executable, "-X", "utf8", "-c", launcher, "--config", str(self.config),
+                                 "--event", "PreCompact"], input=json.dumps(payload).encode("utf-8"),
+                                capture_output=True, cwd=PRODUCT, env=self.env, timeout=60)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+        self.assertEqual(sorted(event["kind"] for _, event in self.spool_files()), ["due", "precompact"])
 
 
 if __name__ == "__main__":

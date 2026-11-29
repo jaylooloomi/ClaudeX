@@ -6,6 +6,7 @@ PreCompact and SessionEnd stay silent. A folder outside the allowlist ends at on
 """
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ SPEAKERS = frozenset({"UserPromptSubmit", "SessionStart"})
 WATCHDOG = {"UserPromptSubmit": 2.5, "Stop": 10.0, "PreCompact": 5.0, "SessionEnd": 3.0, "SessionStart": 8.0}
 KINDS = {dict: "object", list: "array", str: "string", bool: "boolean", int: "number", float: "number",
          type(None): "null"}
-HANDLERS = {}
+RETENTION = 90 * 86400
 _OUT = threading.RLock()
 _exit = os._exit
 
@@ -72,10 +73,13 @@ def _options(argv):
     opts, items = {}, list(argv)
     while items:
         flag = items.pop(0)
-        if flag not in ("--config", "--event") or not items:
+        if flag == "--worker":
+            opts["worker"] = True
+        elif flag in ("--config", "--event") and items:
+            opts[flag[2:]] = items.pop(0)
+        else:
             return None
-        opts[flag[2:]] = items.pop(0)
-    return opts if "config" in opts and opts.get("event") in WATCHDOG else None
+    return opts if "config" in opts and (opts.get("worker") or opts.get("event") in WATCHDOG) else None
 
 
 class _Run:
@@ -85,7 +89,7 @@ class _Run:
         self.event, self.config_path, self.environ = event, config_path, environ
         self.started = time.monotonic()
         self.deadline = self.started + WATCHDOG[event]
-        self.config = self.log_dir = self.state = self.error = None
+        self.config = self.log_dir = self.state = self.error = self.version = None
         self.record = {"event": event, "run": os.urandom(4).hex()}
         self.codes, self.events, self.extra, self.closed = [], [], {}, False
 
@@ -96,6 +100,11 @@ class _Run:
         self.config, self.log_dir = config, config.get("log_dir") or os.path.join(root, "log")
         ids = {"session": data.get("session_id"), "prompt": data.get("prompt_id")}
         self.record.update(mode=config["mode"], **{k: _key(v) if isinstance(v, str) else None for k, v in ids.items()})
+        if config["mode"] == "capture":
+            # Probe mode reads no transcript; capture keeps only the Claude Code version from it.
+            self.version = self.record["cc"] = _version(data.get("transcript_path"))
+            if config.get("verified_version") and self.version and self.version != config["verified_version"]:
+                self.codes.append("version-mismatch")
         self.log(phase="start")
         if config["mode"] == "capture":
             self.state = os.path.join(root, _key(os.path.normcase(os.path.realpath(config["repo"]))))
@@ -143,6 +152,208 @@ def _emit(stdout, text):
         stdout.flush()
 
 
+def _retry(action, deadline):
+    """Windows answers a create, rename or replace racing another process with WinError 5 or 32."""
+    delay = 0.01
+    while True:
+        try:
+            return action()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() + delay > deadline:
+                raise
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+
+
+def _create(path, data, deadline):
+    """Write a new file only if the name is free; an existing file is never touched."""
+    def write():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0))
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    _retry(write, deadline)
+
+
+def _text(value, limit=200):
+    return value if isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() else None
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _state_file(run, folder, session):
+    return os.path.join(run.state, folder, _key(session) + ".json")
+
+
+def _session(run, data):
+    session = _text(data.get("session_id"))
+    if session is None:
+        run.error = "no-session"
+    return session
+
+
+def _version(transcript):
+    """Claude Code version from the last complete transcript record; nothing else is kept."""
+    try:
+        with open(transcript, "rb") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, size - 65536))
+            lines = stream.read().split(b"\n")
+    except (OSError, TypeError, ValueError):
+        return None
+    for line in reversed(lines if size <= 65536 else lines[1:]):
+        try:
+            value = json.loads(line).get("version")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(value, str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,39}", value):
+            return value
+    return None
+
+
+def _pointer(run, entry, data):
+    """Where the session's transcript ends now; the worker reads it later, the hook stores no text."""
+    transcript = data.get("transcript_path")
+    transcript = transcript if isinstance(transcript, str) and os.path.isabs(transcript) else None
+    try:
+        size = os.stat(transcript).st_size if transcript else None
+    except OSError:
+        size = None
+    return {"transcript": transcript, "size": size, "root": entry["root"], "scope": entry["scope"], "cc": run.version}
+
+
+def _prefix(run, pointer):
+    """Design 3.12: sha256 of the transcript's first `size` bytes; the worker recomputes it before reading."""
+    import hashlib
+    if pointer["size"] is None:
+        return None
+    digest, left = hashlib.sha256(), pointer["size"]
+    try:
+        with open(pointer["transcript"], "rb") as stream:
+            while left:
+                chunk = stream.read(min(left, 1 << 20))
+                if not chunk or time.monotonic() > run.deadline - 1:
+                    return None
+                digest.update(chunk)
+                left -= len(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _spool(run, session, kind, record):
+    """Each event is a new file in the session's spool, created only if absent and never rewritten."""
+    data = json.dumps({"v": 1, "kind": kind, "session": session, **record}, ensure_ascii=True, sort_keys=True)
+    folder = os.path.join(run.state, "spool", _key(session))
+    while True:
+        path = os.path.join(folder, f"{time.time_ns():020d}-{kind}-{os.urandom(3).hex()}.json")
+        try:
+            _create(path, data.encode("ascii") + b"\n", run.deadline)
+            return path
+        except (FileExistsError, FileNotFoundError):
+            # A taken name, or the worker claimed the session folder meanwhile: try a fresh name.
+            if time.monotonic() > run.deadline:
+                raise
+
+
+def _spawn(run):
+    """Line 6b's worker.spawn starts the single background worker; a failure is noted, never raised."""
+    try:
+        from . import worker
+        worker.spawn(run.config_path)
+        run.codes.append("worker-spawn")
+    except Exception as exc:
+        run.codes.append("worker-" + type(exc).__name__)
+
+
+def _prune(run):
+    """Ledger rows, prompt state and monthly hook logs are kept for 90 days (design 3.2)."""
+    cutoff = time.time() - RETENTION
+    for folder, pattern in ((os.path.join(run.state, "ledger"), r"[0-9a-f]{64}\.json|.+\.tmp"),
+                            (os.path.join(run.state, "prompt-state"), r"[0-9a-f]{16}\.json|notice-[0-9]{8}|.+\.tmp"),
+                            (run.log_dir, r"hook-[0-9]{6}\.jsonl")):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                if re.fullmatch(pattern, name) and os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                continue
+
+
+def _stop(run, entry, data):
+    """Stop: one spool event, due 45 s later but at most 10 minutes after the first unevaluated turn."""
+    session = _session(run, data)
+    if session is None:
+        return None
+    now = time.time()
+    try:
+        names = os.listdir(os.path.join(run.state, "spool", _key(session)))
+        first = min(int(name[:20]) / 1e9 for name in names if "-stop-" in name)
+    except (OSError, ValueError):
+        first = now
+    prompt = _text(data.get("prompt_id")) or _text(_read(_state_file(run, "prompt-state", session)).get("prompt"))
+    _spool(run, session, "stop", dict(_pointer(run, entry, data), at=now, due=min(now + 45, first + 600), prompt=prompt,
+                                      background=bool(data.get("background_tasks")),
+                                      continued=data.get("stop_hook_active") is True))
+    _spawn(run)
+    return None
+
+
+def _compact(run, entry, data):
+    """PreCompact: a handoff event with the transcript prefix hash and a due-now marker; never any output."""
+    session = _session(run, data)
+    if session is None:
+        return None
+    pointer, now = _pointer(run, entry, data), time.time()
+    trigger = data.get("trigger") if data.get("trigger") in ("manual", "auto") else "unknown"
+    # Only whether custom instructions exist is kept; their text never reaches a record.
+    _spool(run, session, "precompact", dict(pointer, at=now, due=now, trigger=trigger, prefix=_prefix(run, pointer),
+                                            custom=bool(data.get("custom_instructions"))))
+    _spool(run, session, "due", {"at": now, "due": now})
+    _spawn(run)
+    return None
+
+
+def _end(run, entry, data):
+    """SessionEnd: a handoff event the worker can finish after the session is gone; never any output."""
+    session = _session(run, data)
+    if session is None:
+        return None
+    now, reason = time.time(), data.get("reason")
+    reason = reason if isinstance(reason, str) and re.fullmatch(r"[a-z_-]{1,40}", reason) else "unknown"
+    _spool(run, session, "sessionend", dict(_pointer(run, entry, data), at=now, due=now, reason=reason))
+    _spawn(run)
+    _prune(run)
+    return None
+
+
+HANDLERS = {"Stop": _stop, "PreCompact": _compact, "SessionEnd": _end}
+
+
+def _worker(config_path):
+    """Design 3.6 starts the worker as `-m claudex.hook --worker --config X`; Line 6b owns its body."""
+    try:
+        from . import worker
+        worker.run(config_path)
+    except BaseException:
+        pass
+    return 0
+
+
 def _handle(run, stdin):
     """(text, after_output) for one event. Outside the allowlist nothing more is read or recorded."""
     config = _config(run.config_path)
@@ -169,6 +380,9 @@ def main(argv=None, stdin=None, stdout=None, environ=None):
     """Hook entry point: every path returns 0, and only UserPromptSubmit and SessionStart print."""
     environ = os.environ if environ is None else environ
     opts = _options(sys.argv[1:] if argv is None else argv)
+    if opts is not None and opts.get("worker"):
+        _worker(opts["config"])
+        return 0
     if opts is None or any(environ.get(name) for name in GUARDS):
         return 0
     run = _Run(opts["event"], opts["config"], environ)
