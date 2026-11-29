@@ -22,9 +22,11 @@ COMMANDS = {
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply"),
     "migrate": ("layout-migrate",),
     "runtime": ("runtime-plan", "runtime-apply"),
+    "worker": ("hook-status",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
-READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan"}
+READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
+             "hook-status"}
 ACTIONS = {action: module for module, actions in COMMANDS.items() for action in actions}
 # Design 4.5: with CLAUDECODE set (a process started by Claude Code), only these actions run.
 UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
@@ -37,7 +39,9 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp"}
+CONFIGURED = {"mcp", "hook-status"}
+# These need no --repo: runtime actions have none, and hook-status reads it from hooks.json.
+REPOLESS = RUNTIME | {"hook-status"}
 
 
 def dispatch(action, repo, context, args):
@@ -131,7 +135,8 @@ def main(argv=None):
                "See docs/usage.md for the review and retrieval workflow.",
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
-    parser.add_argument("--repo", type=Path, help="memory repo root (optional for runtime-plan and runtime-apply)")
+    parser.add_argument("--repo", type=Path,
+                        help="memory repo root (optional for runtime-plan, runtime-apply and hook-status)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -151,7 +156,7 @@ def main(argv=None):
     opts = parser.parse_args(argv)
     if opts.config is not None and opts.action not in CONFIGURED:
         parser.error(f"--config applies to {', '.join(sorted(CONFIGURED))} only")
-    if opts.repo is None and opts.action not in RUNTIME:
+    if opts.repo is None and opts.action not in REPOLESS:
         parser.error("the following arguments are required: --repo")
     if os.environ.get("CLAUDECODE") and opts.action not in UNGUARDED:
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
@@ -182,6 +187,9 @@ def main(argv=None):
         for name, value in flags.items():
             if args.setdefault(name, value) != value:
                 raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
+        if opts.action == "hook-status":
+            from .runtime import default_root
+            args.setdefault("config", str(opts.config or default_root() / "claude-code" / "hooks.json"))
         report = intake(repo) if opts.action in INTAKE else None
         if interactive:
             result = interactive_review(repo, context)

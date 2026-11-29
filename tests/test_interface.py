@@ -254,7 +254,7 @@ class InterfaceTests(unittest.TestCase):
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
-        self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), ["hook-status"])
+        self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
 
     def test_layout_migrate_previews_read_only_and_applies_with_its_digest(self):
         legacy = pool.format_topic([dict(pool.validate(ENTRY), proposed_at=pool.now(), approved_at=pool.now())])

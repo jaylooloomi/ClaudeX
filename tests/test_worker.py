@@ -525,6 +525,84 @@ class ProcessTest(SessionBase):
         self.assertEqual(status["gates"]["outside-allowlist"], 2)
 
 
+class HookStatusTest(SessionBase):
+    def log(self, *records):
+        folder = self.root / "hooks-log"
+        folder.mkdir(exist_ok=True)
+        with open(folder / "hook-202611.jsonl", "a", encoding="ascii") as stream:
+            for record in records:
+                stream.write(json.dumps(record) + "\n")
+
+    def test_hook_status_reports_every_design_4_6_item_without_text(self):
+        import test_inbox
+        self.write_config(log_dir=str(self.root / "hooks-log"), verified_version="2.1.309", mcp_scope="user",
+                          distiller={"exe": str(self.root / "missing" / "claude.exe"), "sha256": "0" * 64,
+                                     "version": "2.1.322", "config_dir": str(self.root / "distiller")})
+        self.log({"t": "2026-11-30T01:00:00Z", "event": "Stop", "run": "a1", "phase": "start", "mode": "capture"},
+                 {"t": "2026-11-30T01:00:01Z", "event": "Stop", "run": "a1", "phase": "end", "status": "ok",
+                  "codes": ["worker-spawn"], "error": None, "ms": 40, "cc": "2.1.310"},
+                 {"t": "2026-11-30T02:00:00Z", "event": "UserPromptSubmit", "run": "b2", "phase": "start"})
+        size = self.add(*self.verified("p1"))
+        self.event("stop", 0.0, size, prompt_id="p1")
+        (self.state / "spool").mkdir()
+        (self.state / "work" / "s1").rename(self.state / "spool" / "s1")  # an unclaimed session spool
+        worker._write(self.state / "ledger" / ("a" * 64 + ".json"), {"state": "queued"})
+        worker._write(self.state / "ledger" / ("b" * 64 + ".json"), {"state": "candidate:cc-" + "1" * 40})
+        worker._note(self.state, "blocked", "not-logged-in", 10.0)
+        worker._budget(self.state, 1000.0, {"calls": 3, "candidates": {"project:m1-demo": 1}})
+        worker.submit(self.config, worker.enqueue(self.config, hook_args(), "project:m1-demo", now=1.0), now=1.0)
+        worker.enqueue(self.config, hook_args("cc-" + "7" * 40, id="later-777777"), "project:m1-demo", now=1.0)
+        (self.repo / "inbox" / "broken.md").write_bytes(test_inbox.document(body="").replace(b'"lesson"', b'"mood"'))
+        worker.inbox.ingest(self.repo)
+        (self.repo / "rules").mkdir(exist_ok=True)
+        (self.repo / "rules" / "hand.md").write_text("hand-made\n", encoding="utf-8")
+        repository.git(self.repo, "add", "rules/hand.md")
+        repository.git(self.repo, "commit", "-qm", "Hand-made change")
+        report = worker.hook_status(self.config_path, now=1000.0)
+        self.assertEqual(report["config"], {"path": str(self.config_path), "mode": "capture",
+                                            "verified_version": "2.1.309", "mcp_scope": "user"})
+        self.assertEqual(report["allowlist"], self.config["allowlist"])
+        self.assertEqual(report["runtime"], {"path": str(self.root / "runtime"), "receipt": False})
+        self.assertEqual((report["pool"]["path"], report["pool"]["available"]), (str(self.repo), True))
+        self.assertEqual(report["distiller"], {"exe": str(self.root / "missing" / "claude.exe"), "present": False,
+                                               "sha256_match": False, "version": "2.1.322", "config_dir": False,
+                                               "login": "not-logged-in"})
+        self.assertEqual(report["events"]["Stop"], {"t": "2026-11-30T01:00:01Z", "status": "ok",
+                                                    "codes": ["worker-spawn"], "error": None, "ms": 40, "cc": "2.1.310"})
+        self.assertEqual(report["events"]["UserPromptSubmit"], {"t": "2026-11-30T02:00:00Z", "status": "unfinished"})
+        self.assertEqual(report["version"], {"verified": "2.1.309", "seen": "2.1.310", "mismatch": True})
+        self.assertEqual({k: report["work"][k] for k in ("blocked", "spool", "overdue", "outbox", "worker")},
+                         {"blocked": "not-logged-in", "spool": 1, "overdue": 1, "outbox": 1, "worker": "idle"})
+        self.assertEqual(report["ledger"], {"queued": 1, "candidate": 1})
+        self.assertEqual(report["budget"]["calls"], 3)
+        self.assertEqual(report["pending"], {"total": 1, "claude-code-hook": 1})
+        self.assertEqual([e["file"] for e in report["inbox"]["errors"]], ["broken.md"])
+        self.assertEqual([c["subject"] for c in report["unlisted_commits"]], ["Hand-made change"])
+        self.assertEqual(report["auto_promotions"], [])
+        # Text-free: no transcript, prompt or entry text reaches the report.
+        text = json.dumps(report, ensure_ascii=False)
+        for hidden in ("Fix the export", "Verify exports before reporting", "Run the export check"):
+            self.assertNotIn(hidden, text)
+        # The CLI runs it read-only, also inside Claude Code; an unavailable pool still reports the rest.
+        top = Path(worker.__file__).resolve().parents[1]
+        for env in (ENV, dict(ENV, CLAUDECODE="1")):
+            proc = subprocess.run([sys.executable, "-m", "claudex", "--config", str(self.config_path), "--read-only",
+                                   "hook-status"], cwd=top, env=env, capture_output=True, text=True, encoding="utf-8",
+                                  timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["work"]["blocked"], "not-logged-in")
+        proc = subprocess.run([sys.executable, "-m", "claudex", "--config", str(self.config_path), "--repo",
+                               str(self.root / "other"), "hook-status"], cwd=top, env=ENV, capture_output=True,
+                              text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("--repo differs from the hooks configuration", proc.stderr)
+        (self.repo / ".claudex-memory").rename(self.repo / "moved")
+        report = worker.hook_status(self.config_path, now=1000.0)
+        self.assertEqual(report["pool"]["available"], False)
+        self.assertNotIn("pending", report)
+        self.assertEqual(report["work"]["spool"], 1)
+
+
 class Clock:
     def __init__(self, start):
         self.t, self.sleeps = start, []

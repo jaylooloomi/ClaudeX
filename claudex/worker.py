@@ -752,6 +752,106 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         return "lifetime"
 
 
+def _log_dir(config):
+    root = config.get("state_dir") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                                                   "claudex", "hooks")
+    return Path(config.get("log_dir") or os.path.join(root, "log"))
+
+
+def _last_events(config):
+    """The newest record of each hook event from the last two monthly logs: its end record's codes and timing, or
+    "unfinished" for a start with no end (the watchdog or Claude Code ended it). The logs hold no text."""
+    rows, ended = [], set()
+    for path in sorted(_log_dir(config).glob("hook-[0-9][0-9][0-9][0-9][0-9][0-9].jsonl"))[-2:]:
+        try:
+            lines = path.read_text(encoding="ascii", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and isinstance(row.get("event"), str) and isinstance(row.get("t"), str):
+                rows.append(row)
+                if row.get("phase") == "end":
+                    ended.add(row.get("run"))
+    events = {}
+    for row in sorted(rows, key=lambda r: r["t"]):
+        if row.get("phase") == "end":
+            events[row["event"]] = {"t": row["t"], **{k: row.get(k) for k in ("status", "codes", "error", "ms", "cc")}}
+        elif row.get("run") not in ended:
+            events[row["event"]] = {"t": row["t"], "status": "unfinished"}
+    return events
+
+
+def _distiller(config, blocked):
+    """The pinned distiller: present, same sha256, its config folder; login is known only from the worker's
+    blocked state (distiller-check proves it)."""
+    item = config.get("distiller") if isinstance(config.get("distiller"), dict) else {}
+    exe = Path(item["exe"]) if isinstance(item.get("exe"), str) else None
+    present = bool(exe and exe.is_file())
+    login = blocked if blocked in ("not-logged-in", "distiller-missing", "distiller-changed") else "unknown"
+    return {"exe": str(exe) if exe else None, "present": present,
+            "sha256_match": present and distill._sha256(exe) == str(item.get("sha256", "")).lower(),
+            "version": item.get("version"),
+            "config_dir": isinstance(item.get("config_dir"), str) and Path(item["config_dir"]).is_dir(),
+            "login": login}
+
+
+def hook_status(config_path, now=None):
+    """Design 4.6 for the owner: runtime, configuration, allowlist, pool, distiller, each event's last record,
+    queued, overdue, outbox, failed and budget counts, blocked state, inbox errors and unlisted commits.
+    Read-only and text-free; an unavailable pool leaves out only the pool's own parts."""
+    config, now = load(config_path), time.time() if now is None else now
+    work = status(config, now)
+    runtime = config.get("runtime")
+    seen = next((e["cc"] for e in sorted(_last_events(config).values(), key=lambda e: e["t"], reverse=True)
+                 if e.get("cc")), None)
+    rows = [_read(path, {}) for path in (Path(config["state"]) / "ledger").glob("*.json")]
+    ledger_states = {}
+    for row in rows:
+        state = row.get("state") if isinstance(row, dict) and isinstance(row.get("state"), str) else "unknown"
+        ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
+    report = {
+        "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")}},
+        "allowlist": config.get("allowlist", []),
+        "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},
+        "pool": {"path": config["repo"], "available": False},
+        "distiller": _distiller(config, work.get("blocked")),
+        "events": _last_events(config),
+        "version": {"verified": config.get("verified_version"), "seen": seen,
+                    "mismatch": bool(config.get("verified_version") and seen and seen != config["verified_version"])},
+        "work": work,
+        "ledger": ledger_states,
+        "budget": _budget(config["state"], now),
+    }
+    repo = Path(config["repo"])
+    try:
+        repository.require_memory(repo)
+        report["pool"].update(available=True, head=repository.head(repo))
+        scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
+        pending = pool.dispatch("pending", repo, {"actor": "owner", "scopes": scopes, "read_only": True}, {})
+        report["pending"] = {"total": len(pending["candidates"]),
+                             "claude-code-hook": sum(r["event_id"].startswith("cc-") for r in pending["candidates"])}
+        report["inbox"] = inbox.list_errors(repo)
+        report["unlisted_commits"] = repository.unlisted_commits(repo)
+        report["auto_promotions"] = [row for row in repository.commit_log(repo) if row["kind"] == "auto-promotion"]
+    except ValueError as exc:
+        report["pool"]["error"] = str(exc).split("\n")[0]
+    return report
+
+
+def dispatch(action, repo, context, args):
+    """CLI entry for hook-status; args["config"] names hooks.json, and a given --repo must be its pool."""
+    if action != "hook-status" or set(args) - {"config"} or not isinstance(args.get("config"), str):
+        raise ValueError("unknown hook action or arguments")
+    config = load(args["config"])
+    if repo is not None and os.path.normcase(os.path.realpath(repo)) != os.path.normcase(os.path.realpath(config["repo"])):
+        raise ValueError("--repo differs from the hooks configuration's pool")
+    return hook_status(args["config"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="claudex.worker")
     parser.add_argument("--config", required=True)
