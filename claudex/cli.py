@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from . import __version__
+from .pool import SCOPE
 
 
 COMMANDS = {
@@ -29,7 +30,7 @@ def dispatch(action, repo, context, args):
 
 
 def parse_scope(value):
-    if not re.fullmatch(r"global|(?:project|category):[a-z0-9][a-z0-9_-]{0,79}", value):
+    if not SCOPE.fullmatch(value):
         raise argparse.ArgumentTypeError("use global, category:NAME or project:NAME")
     return value
 

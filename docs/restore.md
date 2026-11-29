@@ -51,7 +51,7 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 
 ## 設定宿主
 
-`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力。設定預覽需要 `host`、宿主實際使用的絕對 `config` 路徑與授權的 `scopes`。請在裝有 ClaudeX 的 Python 環境執行，讓宿主從自己的工作目錄也能啟動 `python -m claudex`。如需手動引導，可指定既有專案的 `guide` 絕對路徑（AGENTS.md／CLAUDE.md）。只有確認宿主確實讀取該檔案時才選用。Claude Desktop、Codex、Antigravity 分別接受 `claude_desktop_config.json`、`config.toml`、`mcp_config.json`。可依宿主 UI／文件選檔。[MCP SDK 的 Desktop 接入說明](https://py.sdk.modelcontextprotocol.io/get-started/real-host/) · [Antigravity MCP 文件](https://antigravity.google/docs/mcp/)
+`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力。設定預覽需要 `host`、宿主實際使用的絕對 `config` 路徑與授權的 `scopes`。`scopes` 與 CLI 的 `--scope` 使用同一規則（`global`、`category:名稱`、`project:名稱`，名稱為小寫 slug），重複的範圍只保留一次。請以裝有 ClaudeX 的專用 Python 環境執行：例如以 `python -m venv` 建立虛擬環境，再 `pip install --no-deps <checkout>`，或在其 site-packages 放一個內容為 checkout 絕對路徑的 `.pth` 檔。產生的啟動指令以 `-I -m claudex` 開頭；隔離模式不載入宿主工作目錄中的同名套件，也忽略 `PYTHON*` 環境變數。`adapter-plan` 會從中立的暫存目錄以 `-I` 驗證這個直譯器能匯入 ClaudeX，失敗時拒絕產生計畫，計畫的 `module` 欄位記錄實際匯入的位置。如需手動引導，可指定既有專案的 `guide` 絕對路徑（AGENTS.md／CLAUDE.md）。只有確認宿主確實讀取該檔案時才選用。Claude Desktop、Codex、Antigravity 分別接受 `claude_desktop_config.json`、`config.toml`、`mcp_config.json`。可依宿主 UI／文件選檔。[MCP SDK 的 Desktop 接入說明](https://py.sdk.modelcontextprotocol.io/get-started/real-host/) · [Antigravity MCP 文件](https://antigravity.google/docs/mcp/)
 
 ```json
 {

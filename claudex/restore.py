@@ -15,6 +15,7 @@ import tomllib
 from pathlib import Path
 
 from .layout import reserved_name
+from .pool import SCOPE
 from .repository import MARKER, _parse_identity, git_bytes, require_memory
 
 HOSTS = ("codex", "claude-desktop", "antigravity")
@@ -361,6 +362,20 @@ def _toml_config(text, config):
     return new, old
 
 
+def _isolated_module(command):
+    """SEC-1: hosts launch with -I, so the interpreter itself must import ClaudeX; probe from a neutral directory."""
+    hint = "install ClaudeX into this interpreter (dedicated venv) and rerun adapter-plan from it"
+    with tempfile.TemporaryDirectory(prefix="claudex-probe-") as neutral:
+        try:
+            run = subprocess.run([str(command), "-I", "-c", "import claudex,sys;sys.stdout.buffer.write(claudex.__file__.encode())"],
+                                 cwd=neutral, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError(hint) from exc
+    if run.returncode or not run.stdout:
+        raise ValueError(hint)
+    return run.stdout.decode("utf-8")
+
+
 def _plan_adapter(repo, args, state):
     host = args["host"]
     names = {"codex": "config.toml", "claude-desktop": "claude_desktop_config.json",
@@ -371,13 +386,14 @@ def _plan_adapter(repo, args, state):
     if path.name != names[host]:
         raise ValueError("expected host config filename " + names[host])
     scopes = args.get("scopes", ["global"])
-    if not isinstance(scopes, list) or not scopes or not all(
-            isinstance(s, str) and re.fullmatch(r"(?:global|(?:project|category):[\w.-]{1,96})", s)
-            for s in scopes):
+    # RESTORE-1: the same rule as the CLI's --scope, or the planned launch could never start.
+    if not isinstance(scopes, list) or not scopes or not all(isinstance(s, str) and SCOPE.fullmatch(s) for s in scopes):
         raise ValueError("supply explicit valid scopes")
+    scopes = list(dict.fromkeys(scopes))
     command = Path(args.get("command", sys.executable))
     if not command.is_absolute() or not command.is_file() or not os.path.samefile(command, sys.executable):
         raise ValueError("use the current ClaudeX Python executable")
+    module = _isolated_module(command)
     targets = [(path, "config")]
     if "guide" in args:
         guide = _absolute(args["guide"])
@@ -403,7 +419,7 @@ def _plan_adapter(repo, args, state):
                 read_only = "--read-only" in existing["args"]
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError(f"invalid or conflicting {host} configuration; inspect the file") from exc
-    launch = {"command": str(command), "args": ["-m", "claudex", "--repo", str(repo)]}
+    launch = {"command": str(command), "args": ["-I", "-m", "claudex", "--repo", str(repo)]}
     for scope in scopes:
         launch["args"].extend(["--scope", scope])
     if read_only:
@@ -450,7 +466,7 @@ def _plan_adapter(repo, args, state):
         rows.append(row)
         if status in ("ready", "upgrade"):
             ops[key] = (target, new.encode())
-    return {"host": host, "stdio": launch, "guide": selected_guide if "guide" in args else None,
+    return {"host": host, "stdio": launch, "module": module, "guide": selected_guide if "guide" in args else None,
             "items": rows}, ops
 
 

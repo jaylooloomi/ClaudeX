@@ -57,12 +57,12 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 
 ## 連接宿主
 
-在可設定 stdio MCP 的宿主上，將「執行檔」指定為已安裝 ClaudeX 的 Python 絕對路徑，將其餘參數逐一傳入。只讀接入時，將 `--read-only` 放在 `mcp` 之前。若採虛擬環境的 CLI 絕對路徑，請省略開頭的 `-m` 及 `claudex`。
+在可設定 stdio MCP 的宿主上，將「執行檔」指定為已安裝 ClaudeX 的 Python 絕對路徑，將其餘參數逐一傳入。參數以 `-I` 開頭，宿主工作目錄中的同名套件與 `PYTHON*` 環境變數都不會影響啟動。只讀接入時，將 `--read-only` 放在 `mcp` 之前。若採虛擬環境的 CLI 絕對路徑，請省略開頭的 `-I`、`-m` 及 `claudex`。
 
 ```json
 {
   "command": "/absolute/venv/bin/python",
-  "args": ["-m", "claudex", "--repo", "/absolute/private-pool",
+  "args": ["-I", "-m", "claudex", "--repo", "/absolute/private-pool",
            "--scope", "global", "--scope", "project:demo", "mcp"]
 }
 ```

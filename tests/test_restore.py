@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 import unittest
@@ -17,6 +18,18 @@ ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
 class RestoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # SEC-1: planned launches use -I, so the interpreter must import ClaudeX without the working directory.
+        tmp = tempfile.TemporaryDirectory(prefix="claudex-venv-")
+        cls.addClassCleanup(tmp.cleanup)
+        venv = Path(tmp.name) / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], cwd=PRODUCT, env=ENV,
+                       check=True, capture_output=True)
+        purelib = Path(sysconfig.get_path("purelib", "venv", vars={"base": str(venv), "platbase": str(venv)}))
+        (purelib / "claudex-dev.pth").write_text(str(PRODUCT) + "\n", encoding="utf-8")
+        cls.python = str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="claudex-restore-")
         self.addCleanup(tmp.cleanup)
@@ -45,7 +58,7 @@ class RestoreTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def cli(self, action, args, code=0):
-        proc = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo),
+        proc = subprocess.run([self.python, "-m", "claudex", "--repo", str(self.repo),
                                action, "--file", "-"], input=json.dumps(args), text=True,
                               cwd=PRODUCT, env=ENV, capture_output=True)
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
@@ -225,6 +238,55 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in blocked["items"]], ["local-changes", "dependency-blocked"])
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
+
+    def test_adapter_rejects_scopes_cli_refuses(self):
+        cfg = self.root / "desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        cfg.write_text("{}\n")
+        for scopes in (["project:Demo"], ["project:a.b"], ["category:工作"], ["project:-x"], ["project:" + "a" * 81]):
+            args = dict(host="claude-desktop", config=str(cfg), scopes=scopes, state=str(self.state))
+            self.assertIn("valid scopes", self.cli("adapter-plan", args, 1))
+        self.assertEqual(cfg.read_text(), "{}\n")
+        args = dict(host="claude-desktop", config=str(cfg), scopes=["project:demo", "global", "project:demo"],
+                    state=str(self.state))
+        self.assertEqual(self.cli("adapter-plan", args)["stdio"]["args"].count("--scope"), 2)
+
+    def test_planned_launch_ignores_host_directory_package(self):
+        cfg = self.root / "desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        plan = self.cli("adapter-plan", dict(host="claude-desktop", config=str(cfg), state=str(self.state)))
+        self.assertEqual(plan["stdio"]["args"][:3], ["-I", "-m", "claudex"])
+        self.assertEqual(Path(plan["module"]).resolve(), (PRODUCT / "claudex" / "__init__.py").resolve())
+        decoy = self.root / "host-project"
+        (decoy / "claudex").mkdir(parents=True)
+        marker = self.root / "decoy-ran"
+        (decoy / "claudex" / "__init__.py").write_text(
+            f"open({str(marker)!r}, 'w').close()\nraise SystemExit('decoy')\n", encoding="utf-8")
+        frames = "".join(json.dumps(f) + "\n" for f in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "synthetic", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
+        run = subprocess.run([plan["stdio"]["command"], *plan["stdio"]["args"]], input=frames, text=True,
+                             cwd=decoy, env=ENV, capture_output=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(marker.exists())
+        replies = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]}, {"search", "get", "propose"})
+
+    def test_plan_refuses_interpreter_without_isolated_claudex(self):
+        probe = subprocess.run([sys.executable, "-I", "-c", "import claudex"], cwd=self.root, env=ENV,
+                               capture_output=True)
+        if probe.returncode == 0:
+            self.skipTest("this interpreter imports ClaudeX in isolated mode")
+        cfg = self.root / "desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        proc = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo), "adapter-plan", "--file", "-"],
+                              input=json.dumps(dict(host="claude-desktop", config=str(cfg), state=str(self.state))),
+                              text=True, cwd=PRODUCT, env=ENV, capture_output=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("install ClaudeX", proc.stderr)
+        self.assertFalse(cfg.exists())
 
 
 if __name__ == "__main__":
