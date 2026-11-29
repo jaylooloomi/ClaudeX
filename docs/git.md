@@ -1,6 +1,6 @@
 # 個人 Git 記憶庫
 
-每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate` 套用）請從一般終端機執行；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
+每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate`）請從一般終端機執行，`layout-migrate` 的預覽也一樣；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
 
 ## 初始化與健康檢查
 
@@ -66,7 +66,7 @@ python -m claudex --repo /absolute/path/personal-pool --read-only layout-migrate
 python -m claudex --repo /absolute/path/personal-pool layout-migrate --digest REVIEWED_DIGEST
 ```
 
-不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`，不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
+不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`，不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行；但它不在 `CLAUDECODE` 允許的動作之列，預覽也請從一般終端機執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
 
 ## ClaudeX 自己的 commit
 

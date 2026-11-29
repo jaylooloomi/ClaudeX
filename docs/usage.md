@@ -55,7 +55,7 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 
 ### 誤操作防護
 
-Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status` 與 `mcp`；其他動作以結束碼 2 拒絕。因此 `approve`、`review`、`reject`、`sync`、`layout-migrate` 套用、`runtime-apply`、`adapter-apply`、`distiller-login` 等擁有者指令都請從一般終端機（不是 Claude Code 的 Bash 工具）執行。`propose` 也在拒絕之列；Claude Code 會話請改用 MCP 的 `propose` 或 `inbox/`。這只防止繼承 `CLAUDECODE` 的程序誤操作，不是硬性權限邊界：模型仍可清除變數或直接執行 git。這類 commit 不會記入 ClaudeX 的 commit 紀錄，會出現在 `review-plan` 與 `hook-status` 的 `unlisted_commits`。
+Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status` 與 `mcp`；其他動作以結束碼 2 拒絕。因此 `approve`、`review`、`reject`、`sync`、`layout-migrate`（預覽與套用都包括在內）、`runtime-apply`、`adapter-apply`、`distiller-login` 等擁有者指令都請從一般終端機（不是 Claude Code 的 Bash 工具）執行。`propose` 也在拒絕之列；Claude Code 會話請改用 MCP 的 `propose` 或 `inbox/`。這只防止繼承 `CLAUDECODE` 的程序誤操作，不是硬性權限邊界：模型仍可清除變數或直接執行 git。這類 commit 不會記入 ClaudeX 的 commit 紀錄，會出現在 `review-plan` 與 `hook-status` 的 `unlisted_commits`。
 
 ### 從一般匯出檔開始
 
