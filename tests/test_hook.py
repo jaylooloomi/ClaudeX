@@ -407,6 +407,137 @@ class HookTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
         self.assertEqual(sorted(event["kind"] for _, event in self.spool_files()), ["due", "precompact"])
 
+    def prompt(self, text, session=SESSION, **fields):
+        payload = self.payload("UserPromptSubmit", prompt=text, prompt_id=PROMPT_ID, session_id=session, **fields)
+        code, out = self.call("UserPromptSubmit", payload)
+        self.assertEqual(code, 0)
+        if not out:
+            return None
+        self.assertTrue(out.isascii(), out)
+        answer = json.loads(out)
+        self.assertLessEqual(set(answer), {"hookSpecificOutput", "systemMessage"})
+        if "hookSpecificOutput" in answer:
+            self.assertEqual(set(answer["hookSpecificOutput"]), {"hookEventName", "additionalContext"})
+            self.assertEqual(answer["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        return answer
+
+    def context(self, answer):
+        return answer["hookSpecificOutput"]["additionalContext"] if answer and "hookSpecificOutput" in answer else ""
+
+    def ledger(self):
+        return {p.stem: json.loads(p.read_text(encoding="ascii")) for p in self.state().glob("ledger/*.json")}
+
+    def jobs(self):
+        return [event for _, event in self.spool_files() if event["kind"] == "correction"]
+
+    def test_long_term_correction_writes_a_tentative_row_a_job_and_a_notice(self):
+        answer = self.prompt("以後不要用 tabs，這次先改用空格")
+        context = self.context(answer)
+        self.assertIn(hook.NOTICE_LONG, context)
+        self.assertIn(hook.NOTICE_ONCE, context)
+        key = (self.hooks / "machine.key").read_bytes()
+        self.assertEqual(len(key), 32)
+        long_fp = hook.fingerprint(key, "long-term", "project:m1-demo", "以後不要用tabs")
+        once_fp = hook.fingerprint(key, "once", "project:m1-demo", "這次先改用空格")
+        rows = self.ledger()
+        self.assertEqual(set(rows), {long_fp, once_fp})
+        self.assertEqual({k: rows[long_fp][k] for k in ("v", "kind", "scope", "state")},
+                         {"v": 1, "kind": "long-term", "scope": "project:m1-demo", "state": "tentative"})
+        self.assertEqual((rows[once_fp]["kind"], rows[once_fp]["state"]), ("once", "once"))
+        [job] = self.jobs()
+        self.assertEqual({k: job[k] for k in ("fingerprint", "scope", "root", "prompt", "reference", "session")},
+                         {"fingerprint": long_fp, "scope": "project:m1-demo", "root": str(self.project),
+                          "prompt": PROMPT_ID, "reference": False, "session": SESSION})
+        self.assertAlmostEqual(job["due"] - job["at"], 120, places=3)
+        self.assertEqual(hook.correction_event("project:m1-demo", long_fp),
+                         "cc-" + hashlib.sha256(json.dumps([1, "correction", "project:m1-demo", "long-term", long_fp])
+                                                .encode("utf-8")).hexdigest()[:40])
+        stored = "".join(p.read_text(encoding="utf-8", errors="replace") for p in self.hooks.rglob("*")
+                         if p.is_file() and p.name != "machine.key")
+        for text in ("tabs", "空格", "以後"):
+            self.assertNotIn(text, stored)
+        end = self.records()[-1]
+        self.assertEqual((end["status"], end["codes"]), ("ok", ["correction-long-term", "correction-once"]))
+        self.worker.spawn.assert_not_called()
+
+    def test_resends_follow_ledger_states(self):
+        self.prompt("以後不要用 tabs")
+        [fp] = self.ledger()
+        row = self.state() / "ledger" / f"{fp}.json"
+        # A full-width variant, an Esc resend or another session within 24 hours queues nothing new.
+        for text, session in (("以後不要用ｔａｂｓ！", SESSION), ("以後  不要用 tabs", "a1b2c3d4-0000-4000-8000-000000000001")):
+            context = self.context(self.prompt(text, session=session))
+            self.assertIn("tentative", context)
+            self.assertNotIn(hook.NOTICE_LONG, context)
+        self.assertEqual(len(self.jobs()), 1)
+        event = hook.correction_event("project:m1-demo", fp)
+        for state, shown in (("queued", "queued"), (f"candidate:{event}", event)):
+            data = dict(json.loads(row.read_text(encoding="ascii")), state=state, queued_at=time.time() - 3 * 86400)
+            row.write_text(json.dumps(data), encoding="ascii")
+            context = self.context(self.prompt("以後不要用 tabs"))
+            self.assertIn(shown, context)
+            self.assertIn("不要自己送出", context)
+            self.assertEqual(len(self.jobs()), 1)
+        for state in ("none", "gate-rejected", "failed"):
+            data = dict(json.loads(row.read_text(encoding="ascii")), state=state, queued_at=time.time() - 25 * 3600)
+            row.write_text(json.dumps(data), encoding="ascii")
+            context = self.context(self.prompt("以後不要用 tabs"))
+            self.assertIn(state, context)
+            self.assertIn("已重新排入", context)
+            saved = json.loads(row.read_text(encoding="ascii"))
+            self.assertEqual((saved["state"], saved["previous"]), ("tentative", state))
+            self.assertAlmostEqual(saved["queued_at"], time.time(), delta=60)
+        self.assertEqual(len(self.jobs()), 4)
+        data = dict(json.loads(row.read_text(encoding="ascii")), state="failed", queued_at=time.time() - 3600)
+        row.write_text(json.dumps(data), encoding="ascii")
+        context = self.context(self.prompt("以後不要用 tabs"))
+        self.assertIn("24 小時", context)
+        self.assertEqual(len(self.jobs()), 4)
+        row.write_text("{broken", encoding="ascii")
+        self.assertIn(hook.NOTICE_LONG, self.context(self.prompt("以後不要用 tabs")))
+        self.assertEqual(len(self.jobs()), 5)
+
+    def test_slash_commands_machine_messages_and_plain_prompts_add_nothing(self):
+        for text in ("/compact 以後不要用 tabs", "  /memory 從現在起回覆用中文",
+                     "<task-notification>\n<task-id>b1</task-id>以後不要用 tabs\n</task-notification>",
+                     "<system-reminder>從現在起回覆用中文</system-reminder>",
+                     "<scheduled-task name=\"night\">以後不要用 tabs</scheduled-task>",
+                     "<command-name>/clear</command-name>\n<command-message>clear</command-message>",
+                     "<local-command-stdout>以後不要用 tabs</local-command-stdout>",
+                     "<cross-session-message from=\"x\">以後不要用 tabs</cross-session-message>",
+                     "請把輸出檔名改成小寫", "", None):
+            self.assertIsNone(self.prompt(text), text)
+        codes = [r["codes"] for r in self.records() if r["phase"] == "end"]
+        self.assertEqual(codes[:8], [["skip-slash"]] * 2 + [["skip-machine"]] * 6)
+        self.assertEqual(self.ledger(), {})
+        prompts = self.state() / "prompt-state" / (hook._key(SESSION) + ".json")
+        self.assertEqual(json.loads(prompts.read_text(encoding="ascii"))["prompt"], PROMPT_ID)
+
+    def test_due_work_starts_the_worker(self):
+        self.prompt("請把輸出檔名改成小寫")
+        self.worker.spawn.assert_not_called()
+        self.call("SessionEnd", self.payload("SessionEnd", reason="other"))
+        self.worker.spawn.reset_mock()
+        self.prompt("請把輸出檔名改成小寫")
+        self.worker.spawn.assert_called_once_with(str(self.config))
+        self.assertIn("worker-spawn", self.records()[-1]["codes"])
+
+    def test_blocked_or_failing_distiller_warns_once_a_day(self):
+        self.assertNotIn("systemMessage", self.prompt("以後不要用 tabs"))
+        status = self.state() / "status.json"
+        for value in ({"blocked": "not-logged-in", "failures": 0}, {"blocked": None, "failures": 3}):
+            for notice in self.state().glob("prompt-state/notice-*"):
+                notice.unlink()
+            status.write_text(json.dumps(value), encoding="ascii")
+            first, second = self.prompt("請把輸出檔名改成小寫"), self.prompt("請把輸出檔名改成小寫")
+            self.assertIn("claudex hook-status", first["systemMessage"])
+            self.assertNotIn("hookSpecificOutput", first)
+            self.assertIsNone(second)
+        status.write_text(json.dumps({"blocked": None, "failures": 2}), encoding="ascii")
+        for notice in self.state().glob("prompt-state/notice-*"):
+            notice.unlink()
+        self.assertIsNone(self.prompt("請把輸出檔名改成小寫"))
+
 
 class ClassifierTest(unittest.TestCase):
     def kinds(self, prompt):

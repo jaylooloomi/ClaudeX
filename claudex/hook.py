@@ -31,6 +31,10 @@ VERBS = ("不要", "改用", "應該", "必須", "記得", "don't", "should", "m
 REFERENCES = ("這樣", "照上面", "like this")
 _CLAUSE = re.compile(r"[\n\u2028\u2029。、,;:!?]+|\.(?=\s|$)")
 _PATTERNS = {}
+_WRAPPED = re.compile(r"<(?:task-notification|system-reminder|scheduled-task|command-[a-z-]+|local-command-[a-z-]+"
+                      r"|cross-session[a-z-]*)\b")
+NOTICE_LONG = ("若這是擁有者的長期指示，ClaudeX 會在背景提煉成候選、交給擁有者審查；目前尚未保存；不要自己送出。")
+NOTICE_ONCE = "若這是單次例外，只套用於本任務；ClaudeX 不會保存。"
 _OUT = threading.RLock()
 _exit = os._exit
 
@@ -101,7 +105,7 @@ class _Run:
         self.event, self.config_path, self.environ = event, config_path, environ
         self.started = time.monotonic()
         self.deadline = self.started + WATCHDOG[event]
-        self.config = self.log_dir = self.state = self.error = self.version = None
+        self.config = self.log_dir = self.state = self.root = self.error = self.version = None
         self.record = {"event": event, "run": os.urandom(4).hex()}
         self.codes, self.events, self.extra, self.closed = [], [], {}, False
 
@@ -109,7 +113,7 @@ class _Run:
         """The allowlist matched; from here on the call leaves a start and an end record."""
         root = config.get("state_dir") or os.path.join(
             self.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "claudex", "hooks")
-        self.config, self.log_dir = config, config.get("log_dir") or os.path.join(root, "log")
+        self.config, self.root, self.log_dir = config, root, config.get("log_dir") or os.path.join(root, "log")
         ids = {"session": data.get("session_id"), "prompt": data.get("prompt_id")}
         self.record.update(mode=config["mode"], **{k: _key(v) if isinstance(v, str) else None for k, v in ids.items()})
         if config["mode"] == "capture":
@@ -379,6 +383,149 @@ def fingerprint(key, kind, scope, text):
     return hmac.new(key, json.dumps([kind, scope, text], ensure_ascii=False).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def correction_event(scope, fp):
+    """Design 3.9: the session-independent event ID of a long-term correction."""
+    import hashlib
+    return "cc-" + hashlib.sha256(json.dumps([1, "correction", scope, "long-term", fp]).encode("utf-8")).hexdigest()[:40]
+
+
+def machine_key(root):
+    """The 32-byte HMAC key of this machine, created once under the hooks state root."""
+    path = os.path.join(root, "machine.key")
+    try:
+        _create(path, os.urandom(32), time.monotonic() + 1)
+    except FileExistsError:
+        pass
+    with open(path, "rb") as stream:
+        key = stream.read()
+    if len(key) != 32:
+        raise ValueError("invalid machine key")
+    return key
+
+
+def _replace(path, data, deadline):
+    """Atomically replace a state file the hook owns; WinError 5 and 32 retry within the watchdog."""
+    temp = f"{path}.{os.urandom(3).hex()}.tmp"
+    _create(temp, data, deadline)
+    try:
+        _retry(lambda: os.replace(temp, path), deadline)
+    except OSError:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
+
+
+def _save(path, data, deadline):
+    _replace(path, json.dumps(data, ensure_ascii=True, sort_keys=True).encode("ascii") + b"\n", deadline)
+
+
+def _machine(prompt):
+    """Slash commands and machine-wrapped messages are not owner corrections (design 3.3)."""
+    text = prompt.lstrip()
+    if text.startswith("/"):
+        return "skip-slash"
+    return "skip-machine" if _WRAPPED.match(text) else None
+
+
+def _corrections(run, entry, session, data, prompt):
+    """Design 3.4: ledger rows, at most one job per long-term fingerprint a day, and the notices."""
+    found = classify(prompt)
+    if not found:
+        return []
+    key, now, notes, scope = machine_key(run.root), time.time(), [], entry["scope"]
+    for kind, clause, ref in found:
+        fp = fingerprint(key, kind, scope, clause)
+        path = os.path.join(run.state, "ledger", fp + ".json")
+        run.codes.append("correction-" + kind)
+        if kind == "once":
+            notes.append(NOTICE_ONCE)
+            if not os.path.exists(path):
+                _save(path, {"v": 1, "kind": kind, "scope": scope, "state": "once", "at": now}, run.deadline)
+            continue
+        row = _read(path)
+        state = row.get("state") if isinstance(row.get("state"), str) else None
+        queued = row.get("queued_at") if isinstance(row.get("queued_at"), (int, float)) else 0
+        if state == "queued" or (state or "").startswith("candidate:"):
+            shown = state if state == "queued" else "candidate " + state.partition(":")[2]
+            notes.append(f"ClaudeX：這項長期指示目前是 {shown}，已在處理，尚未成為記憶；不要自己送出。")
+            continue
+        if state and now - queued < 86400:
+            notes.append(f"ClaudeX：這項長期指示上次的結果是 {state}；24 小時內不再重新排入；目前尚未保存；不要自己送出。")
+            continue
+        _spool(run, session, "correction", dict(_pointer(run, entry, data), at=now, due=now + 120, fingerprint=fp,
+                                                prompt=_text(data.get("prompt_id")), reference=ref))
+        _save(path, dict(row if state else {}, v=1, kind=kind, scope=scope, state="tentative", queued_at=now,
+                         **({"previous": state} if state else {"at": now})), run.deadline)
+        notes.append(f"ClaudeX：這項長期指示上次的結果是 {state}，已重新排入背景提煉；目前尚未保存；不要自己送出。"
+                     if state else NOTICE_LONG)
+    return list(dict.fromkeys(notes))
+
+
+def _due(run):
+    """Whether any spool event is due now; only then does UserPromptSubmit start the worker."""
+    now, folder = time.time(), os.path.join(run.state, "spool")
+    try:
+        sessions = os.listdir(folder)
+    except OSError:
+        return False
+    for session in sessions:
+        try:
+            names = os.listdir(os.path.join(folder, session))
+        except OSError:
+            continue
+        for name in names:
+            due = _read(os.path.join(folder, session, name)).get("due")
+            if isinstance(due, (int, float)) and due <= now:
+                return True
+    return False
+
+
+def _alert(run):
+    """At most once a day: a blocked distiller or three accumulated failures point at hook-status."""
+    status = _read(os.path.join(run.state, "status.json"))
+    failures = status.get("failures")
+    if not (status.get("blocked") or (isinstance(failures, int) and failures >= 3)):
+        return None, None
+    marker = os.path.join(run.state, "prompt-state", time.strftime("notice-%Y%m%d"))
+    if os.path.exists(marker):
+        return None, None
+    return "ClaudeX 自動擷取目前受阻或累積失敗；請執行 claudex hook-status 查看。", marker
+
+
+def _prompt(run, entry, data):
+    """UserPromptSubmit: corrections, freshness and due work; at most one ASCII-escaped JSON object."""
+    session = _session(run, data)
+    if session is None:
+        return None
+    prompt = data.get("prompt") if isinstance(data.get("prompt"), str) else ""
+    skip, notes = _machine(prompt), []
+    if skip:
+        run.codes.append(skip)
+    else:
+        notes += _corrections(run, entry, session, data, prompt)
+    path = _state_file(run, "prompt-state", session)
+    saved = _read(path)
+    if _due(run):
+        _spawn(run)
+    message, marker = _alert(run)
+    answer = {}
+    if notes:
+        answer["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(notes)}
+    if message:
+        answer["systemMessage"] = message
+
+    def after():
+        # Prompt state moves only after the output is written; a watchdog exit retries on the next prompt.
+        _save(path, dict(saved, v=1, prompt=_text(data.get("prompt_id"))), run.deadline)
+        if marker:
+            _create(marker, b"", run.deadline)
+
+    text = json.dumps(answer, ensure_ascii=True, separators=(",", ":")) if answer else None
+    return text, after
+
+
 def _stop(run, entry, data):
     """Stop: one spool event, due 45 s later but at most 10 minutes after the first unevaluated turn."""
     session = _session(run, data)
@@ -426,7 +573,7 @@ def _end(run, entry, data):
     return None
 
 
-HANDLERS = {"Stop": _stop, "PreCompact": _compact, "SessionEnd": _end}
+HANDLERS = {"UserPromptSubmit": _prompt, "Stop": _stop, "PreCompact": _compact, "SessionEnd": _end}
 
 
 def _worker(config_path):
