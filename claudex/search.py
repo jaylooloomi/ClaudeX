@@ -12,10 +12,10 @@ from pathlib import Path
 from . import layout, pool, repository
 
 _FIELDS = {
-    "search": {"query", "task", "limit", "since", "until"},
+    "search": {"query", "task", "limit", "since", "until", "domains"},
     "get": {"id", "task", "version"},
     "index": {"limit", "task"},
-    "export": {"query", "task", "limit", "since", "until"},
+    "export": {"query", "task", "limit", "since", "until", "domains"},
     "reindex": set(),
 }
 _CJK = r"\u3400-\u9fff\uf900-\ufaff"
@@ -171,6 +171,22 @@ def _text_arg(args, key, max_length, default=None):
     return value.strip()
 
 
+def _domains_arg(args):
+    """The filter takes what an entry's domains field takes (pool.validate): 1-5 distinct domain names."""
+    if "domains" not in args:
+        return []
+    domains = args["domains"]
+    if not isinstance(domains, list) or not 1 <= len(domains) <= 5:
+        raise ValueError("invalid domains; list 1-5 domain names")
+    for name in domains:
+        pool.label(name, "domain")
+        if layout.reserved_name(name) or name.startswith("cc-"):
+            raise ValueError("reserved domain name; choose another domain")
+    if len(set(domains)) != len(domains):
+        raise ValueError("invalid domains; list each domain once")
+    return domains
+
+
 def _excluded(excludes, task):
     # Exclusions are literal context labels or phrases, separated by comma/semicolon.
     # Free-form applicability and why are also returned for host judgement.
@@ -201,6 +217,8 @@ def _freshness(entry, context):
 
 def _summary(entry, path, context, version):
     result = {key: entry[key] for key in ("id", "title", "scope", "type", "source_ref", "source_kind")}
+    if "domains" in entry:
+        result["domains"] = entry["domains"]
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
                    "evidence": entry["evidence"][:160], "applies": entry["applies"][:160],
                    "excludes": entry["excludes"][:160], "path": path, "version": version})
@@ -257,6 +275,12 @@ def _lookup(conn, action, args, context, version):
             params.append(_timestamp(args[key]))
     if "since" in args and "until" in args and _timestamp(args["since"]) > _timestamp(args["until"]):
         raise ValueError("since is after until")
+    domains = _domains_arg(args)
+    if domains:
+        # Primary and related domains match alike; an entry without domains matches no domain filter.
+        marks = ",".join("?" for _ in domains)
+        conditions.append(f"EXISTS (SELECT 1 FROM json_each(e.data,'$.domains') WHERE value IN ({marks}))")
+        params.extend(domains)
     ranked = []
     if terms and scopes:
         terms_sql = ",".join("?" for _ in terms)
@@ -276,7 +300,9 @@ def _lookup(conn, action, args, context, version):
                   conn.execute(sql, [*params, *terms, limit])]
     if action == "export":
         sections = [
-            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}\nSource: {e['source_ref']}"
+            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
+            + (f"\nDomains: {', '.join(e['domains'])}" if "domains" in e else "")
+            + f"\nSource: {e['source_ref']}"
             f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)

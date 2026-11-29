@@ -46,10 +46,12 @@ ENTRY_SCHEMA["properties"].update({
 ENTRY_SCHEMA["additionalProperties"] = False
 TOOLS = {
     "search": {
-        "description": "Find a few ranked, authorized, current experiences with sources and commit.",
+        "description": "Find a few ranked, authorized, current experiences with sources and commit. "
+                       "Optional domains (1-5 names) keeps entries listing any of them as primary or related "
+                       "domain; entries without domains are left out.",
         "inputSchema": schema({
             "query": TEXT, "limit": {"type": "integer", "minimum": 1, "maximum": 10},
-            "task": TEXT, "since": TEXT, "until": TEXT,
+            "task": TEXT, "since": TEXT, "until": TEXT, "domains": ENTRY_SCHEMA["properties"]["domains"],
         }, ["query"]),
     },
     "get": {

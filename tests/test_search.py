@@ -340,3 +340,53 @@ class SearchTest(unittest.TestCase):
             self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"}, context)["results"]], ["tone"])
         self.assertEqual(stale.read_bytes(), before)
         self.assertEqual(search.INDEX_FILE, "search-v2.sqlite3")
+
+    def test_domains_filter_matches_primary_and_related_domains(self):
+        # An entry without domains matches no domain filter, not even general: that name only
+        # labels the folder and index line of experiences filed without a domain.
+        self.save("flow", [record("flow", "flow", type="template", domains=["product", "research", "engineering"])],
+                  folder="workflows")
+        self.save("paths", [record("paths", "paths", domains=["engineering"]),
+                            record("hidden", "paths", scope="project:other", domains=["engineering"]),
+                            record("retired", "paths", status="disabled", domains=["engineering"])],
+                  folder="experiences/engineering")
+        self.save("survey", [record("survey", "survey", domains=["market", "product"])], folder="experiences/market")
+        self.save("stated", [record("stated", "stated", type="decision", domains=["general"])], folder="experiences/general")
+        self.save("misc", [record("misc", "misc", type="decision")], folder="experiences/general")
+        self.save("tone", [record("tone", "tone", type="preference")], folder="preferences")
+
+        def ids(context=None, **args):
+            return sorted(r["id"] for r in self.call("search", {"query": "delivery", "limit": 10, **args}, context)["results"])
+
+        self.assertEqual(ids(), ["flow", "misc", "paths", "stated", "survey", "tone"])
+        cases = {("research",): ["flow"], ("product",): ["flow", "survey"], ("engineering",): ["flow", "paths"],
+                 ("engineering", "market"): ["flow", "paths", "survey"], ("general",): ["stated"], ("operations",): []}
+        self.assertEqual({names: ids(domains=list(names)) for names in cases}, cases)
+        self.assertEqual(ids({**self.owner, "read_only": True}, domains=["product"]), ["flow", "survey"])
+        self.assertEqual(ids(query="unmatched", domains=["product"]), [])
+        found = self.call("search", {"query": "delivery", "limit": 10})["results"]
+        self.assertEqual({r["id"]: r.get("domains") for r in found if r["id"] in ("survey", "tone")},
+                         {"survey": ["market", "product"], "tone": None})
+        markdown = self.call("export", {"query": "delivery", "limit": 10, "domains": ["product"]})["markdown"]
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith("ID: ")], ["ID: flow", "ID: survey"])
+        self.assertIn("ID: survey\nScope: global\nDomains: market, product\nSource: example-run\n", markdown)
+        for action, args in (("get", {"id": "flow"}), ("index", {})):
+            with self.assertRaisesRegex(ValueError, "unknown retrieval"):
+                self.call(action, {**args, "domains": ["product"]})
+
+    def test_domain_filter_values_follow_the_entry_rules(self):
+        # The filter takes exactly what an entry's domains field takes and refuses the rest alike.
+        self.save("checks", [record("tagged", domains=["research"])])
+        for value in (["research"], ["product", "research"], [f"area-{n}" for n in range(5)], ["general"],
+                      "research", [], None, ["Research"], ["con"], ["cc-hooks"], ["research", "research"],
+                      [f"area-{n}" for n in range(6)], [1], ["x" * 81]):
+            with self.subTest(domains=value):
+                try:
+                    pool.validate(record("probe", domains=value), stored=True)
+                except ValueError as refused:
+                    with self.assertRaises(ValueError) as caught:
+                        self.call("search", {"query": "delivery", "domains": value})
+                    self.assertEqual(str(caught.exception), str(refused))
+                else:
+                    found = self.call("search", {"query": "delivery", "domains": value})["results"]
+                    self.assertEqual([r["id"] for r in found], ["tagged"] if "research" in value else [])
