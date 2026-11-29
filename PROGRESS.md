@@ -49,3 +49,5 @@ Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建
 ## 2026-11-29 Windows 續驗
 
 修正 Windows LF／CRLF 庫識別與範例雜湊問題，完整回歸 43／43。現有 Windows 上用新建 Python 環境從固定的合成 Git 版本還原兩個檔案，核對雜湊並驗證重跑零安裝。Codex 0.144.6／0.164.0 原生工具通道皆通過提案、核准、同一及新會話讀回。0.164.0 的新模型會話自行讀取指定條目並驗證合成檔，通過 HOST-07，也通過 CASE-05 同一模型回合的新版讀回。本機 SSH／HTTPS 傳輸以及授權自架端點的備份復原通過 GIT-08／09。Codex 已驗證原生 hooks，Antigravity CLI 已驗證 stdio 與工具列舉。首版目前 80 項通過、5 項部分已測、7 項受阻。[Windows 續驗證據](docs/recheck-2026-11-29-windows.md)
+
+Codex 桌面另已驗證原對話直接唯讀檢索。人工觸發的沉澱已在獨立庫跑到候選預覽，三個自動事件只完成合成輸入預跑。後續以真實桌面事件與對應候選驗收 HOST-05。[桌面接入與沉澱需求](docs/codex-desktop-distillation.md)
