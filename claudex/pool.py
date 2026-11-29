@@ -17,7 +17,7 @@ from . import repository as gitstore
 
 
 TYPES = frozenset("background preference collaboration-rule judgment-principle lesson method template acceptance project-context decision progress resource".split())
-RULES = {"collaboration-rule", "judgment-principle", "acceptance"}
+RULES = layout.RULE_TYPES
 STATES = {"active", "disabled", "superseded"}
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}\Z")
 SCOPE = re.compile(r"(?:global|(?:category|project):[a-z0-9][a-z0-9_-]{0,79})\Z")
@@ -176,11 +176,6 @@ def parse_topic(text):
     return entries
 
 
-def _file(item):
-    group = "rules" if item["type"] in RULES else "memory"
-    return f"{group}/{item['topic']}.md"
-
-
 def _visible(context, scope):
     require(scope in context.get("scopes", []), "outside configured scope")
 
@@ -248,12 +243,29 @@ def _version(repo):
 
 
 def _files(repo, version):
-    paths = gitstore.git(repo, "ls-tree", "-r", "--name-only", version, "--", "rules", "memory")
-    return [p for p in paths.splitlines() if re.fullmatch(r"(memory|rules)/[a-z0-9][a-z0-9_-]{0,79}\.md", p)]
+    # During the migration entries may still sit in the legacy memory/ folder.
+    paths = gitstore.git(repo, "ls-tree", "-r", "--name-only", version, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    return [p for p in paths.splitlines() if layout.is_topic_path(p)]
 
 
 def _blob(repo, version, path):
     return gitstore.git(repo, "show", f"{version}:{path}")
+
+
+def _texts(repo, version, paths):
+    """[(path, text)] at version, read with one git call instead of one per file."""
+    if not paths:
+        return []
+    data = gitstore.git_bytes(repo, "cat-file", "--batch", data="".join(f"{version}:{p}\n" for p in paths).encode())
+    texts, offset = [], 0
+    for path in paths:
+        end = data.index(b"\n", offset)
+        header = data[offset:end].split()
+        require(len(header) == 3 and header[1] == b"blob", "invalid Git topic object")
+        offset = end + 1 + int(header[2])
+        texts.append((path, data[end + 1:offset].decode("utf-8")))
+        offset += 1
+    return texts
 
 
 def _find(repo, version, entry_id, hint):
@@ -262,8 +274,8 @@ def _find(repo, version, entry_id, hint):
         paths.remove(hint)
         paths.insert(0, hint)
     result = None
-    for path in paths:
-        for item in parse_topic(_blob(repo, version, path)):
+    for path, text in _texts(repo, version, paths):
+        for item in parse_topic(text):
             if item["id"] == entry_id:
                 require(result is None, "duplicate stable ID in committed data")
                 result = (path, item)
@@ -291,8 +303,20 @@ def _entries(repo, version, path):
     return parse_topic(_blob(repo, version, path))
 
 
+def _siblings(repo, version, item):
+    """Entries sharing the candidate's topic file: its destination and, during the migration, its legacy file."""
+    paths = dict.fromkeys(filter(None, (layout.destination(item), layout.legacy_destination(item))))
+    return [e for path in paths for e in _entries(repo, version, path)]
+
+
+def _index(repo, version, changes):
+    """MEMORY.md for the topic files that applying changes to version leaves (design 2.4)."""
+    texts = dict(_texts(repo, version, _files(repo, version))) | changes
+    return layout.memory_index((path, e) for path, text in texts.items() if text is not None for e in parse_topic(text))
+
+
 def _match(repo, version, item, context):
-    found = _find(repo, version, item["id"], _file(item))
+    found = _find(repo, version, item["id"], layout.destination(item))
     if found:
         _visible(context, found[1]["scope"])
     return found
@@ -300,45 +324,10 @@ def _match(repo, version, item, context):
 
 def _scoped_match(repo, version, item, context):
     """CORE-9: an ID held only outside the caller's scopes reads as absent; report the hidden conflict."""
-    found = _find(repo, version, item["id"], _file(item))
+    found = _find(repo, version, item["id"], layout.destination(item))
     if found and found[1]["scope"] not in context.get("scopes", []):
         return None, True
     return found, False
-
-
-def _tree(repo, version, changes):
-    """Build immutable Git trees; index and working files stay untouched until ff."""
-    def treespec(ref):
-        if ref is None:
-            return {}
-        raw = gitstore.git(repo, "ls-tree", "-z", ref)
-        return {name: spec for record in raw.split("\0") if record
-                for spec, name in [record.split("\t", 1)]}
-
-    def store_tree(entries):
-        records = "".join(f"{spec}\t{name}\0" for name, spec in sorted(entries.items()))
-        return gitstore.git(repo, "mktree", "-z", input_bytes=records.encode())
-
-    root = treespec(version)
-    for directory in sorted({p.split("/")[0] for p in changes}):
-        parent = root.get(directory)
-        require(parent is None or parent.startswith("040000 tree "), "topic directory is not a Git tree")
-        members = treespec(parent.split()[2] if parent else None)
-        for path, data in changes.items():
-            prefix, name = path.split("/")
-            if prefix != directory:
-                continue
-            require(name not in members or members[name].startswith("100644 blob "), "unsupported topic file mode")
-            if data is None:
-                members.pop(name, None)
-            else:
-                obj = gitstore.git(repo, "hash-object", "-w", "--stdin", input_bytes=data.encode())
-                members[name] = "100644 blob " + obj
-        if members:
-            root[directory] = "040000 tree " + store_tree(members)
-        else:
-            root.pop(directory, None)
-    return store_tree(root)
 
 
 def _public(row):
@@ -402,7 +391,7 @@ def _approve(repo, row, context, review_digest):
     view = _preview(repo, row, context)
     require(view["digest"] == review_digest, "preview changed; review the current diff")
     require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
-    if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == _file(row["entry"]):
+    if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"]):
         # CORE-5: nothing would change, so record the decision without an empty commit.
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
         _save(_record(repo, row["event_id"]), row)
@@ -419,18 +408,26 @@ def _approve(repo, row, context, review_digest):
     item["proposed_at"] = row["proposed_at"]
     item["approved_at"] = now()
     validate(item, stored=True)
-    path = _file(item)
-    _target(repo, path)
+    path = layout.destination(item)
+    source = _find(repo, view["base"], item["id"], path)
     changes = {}
-    if original and _file(original) != path:
-        old_path = _file(original)
-        _target(repo, old_path)
-        remaining = [e for e in _entries(repo, view["base"], old_path) if e["id"] != item["id"]]
-        changes[old_path] = format_topic(remaining) if remaining else None
+    if source and source[0] != path:
+        # Design 2.6: the commit moves the entry out of the file it actually sits in, legacy memory/ included.
+        require(layout.source_allowed(*source),
+                f"{source[0]} does not match the entry's topic and type; move the entry to its topic file before approval")
+        remaining = [e for e in _entries(repo, view["base"], source[0]) if e["id"] != item["id"]]
+        changes[source[0]] = format_topic(remaining) if remaining else None
     others = [e for e in _entries(repo, view["base"], path) if e["id"] != item["id"]]
+    # CORE-2: the destination's file name and folder agree with the topic, type and domain of every entry in it.
+    require(all(layout.destination(e) == path for e in others),
+            f"{path} holds entries of another topic, type or domain; move them before approval")
     changes[path] = format_topic(others + [item])
     require(item in parse_topic(changes[path]), "topic file would not parse back to the reviewed entry")
-    tree = _tree(repo, view["base"], changes)
+    # The derived index travels in the same commit, built from blobs rather than CRLF working files.
+    changes["MEMORY.md"] = _index(repo, view["base"], changes)
+    for name in changes:
+        _target(repo, name)
+    tree = layout.build_tree(repo, view["base"], changes)
     commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", "Review memory " + row["id"])
     row.update(status="prepared", prepared=commit, review_digest=review_digest)
     _save(_record(repo, row["event_id"]), row)
@@ -545,7 +542,7 @@ def _propose(repo, context, args):
         if _without_feedback(_content(current[1])) == _without_feedback(item):
             status = "duplicate"
     elif status == "pending":
-        for other in _entries(repo, version, _file(item)):
+        for other in _siblings(repo, version, item):
             prior = _without_feedback(_content(other))
             if prior["scope"] == item["scope"] and prior | {"id": item["id"]} == _without_feedback(item):
                 status = "duplicate"

@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import mcp, pool, repository
+from claudex import layout, mcp, pool, repository
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -51,6 +51,27 @@ class PoolTest(unittest.TestCase):
         self.host_propose(event, item)
         review = self.run_action("preview", event_id=event)
         return self.run_action("approve", event_id=event, digest=review["digest"])
+
+    def commit_topic(self, path, *items):
+        # A topic file committed outside approval, as an older ClaudeX or a manual edit leaves it.
+        stored = [dict(pool.validate(item), proposed_at=pool.now(), approved_at=pool.now()) for item in items]
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(pool.format_topic(stored), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--", path)
+        repository.git(self.repo, "commit", "-qm", "Synthetic topic file " + path)
+
+    def locate(self, ident):
+        return pool._find(self.repo, repository.head(self.repo), ident, None)[0]
+
+    def tracked(self):
+        return [p for p in repository.git(self.repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines() if "/" in p]
+
+    def index(self):
+        return repository.git_bytes(self.repo, "show", "HEAD:MEMORY.md").decode("utf-8")
+
+    def changed(self):
+        return sorted(repository.git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines())
 
     def test_topic_private_queue_replay_and_correction(self):
         old = repository.head(self.repo)
@@ -225,9 +246,10 @@ class PoolTest(unittest.TestCase):
         review = self.run_action("preview", event_id="incomplete")
         with self.assertRaises(ValueError):
             self.run_action("approve", event_id="incomplete", digest=review["digest"])
-        for folder, count in (("memory", 9), ("rules", 3)):
+        for folder, count in (("preferences", 2), ("rules", 3), ("workflows", 2), ("experiences/general", 5)):
             saved = (self.repo / folder / "export.md").read_text(encoding="utf-8")
             self.assertEqual(len(pool.parse_topic(saved)), count)
+        self.assertFalse((self.repo / "memory").exists())
 
     def test_line_separators_round_trip_and_pool_stays_usable(self):
         texts = {}
@@ -531,3 +553,111 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
         stored = dict(entry(topic="cc-notes"), proposed_at=pool.now(), approved_at=pool.now())
         self.assertEqual(pool.parse_topic(pool.format_topic([stored]))[0]["topic"], "cc-notes")
+
+    def test_approval_moves_entries_to_their_layout_destination(self):
+        # Design 2.6: the source is the file where the ID sits, legacy memory/ included; the destination follows the layout.
+        lesson = entry(id="paths", topic="notes", type="lesson")
+        self.commit_topic("memory/notes.md", lesson, entry(id="keep", topic="notes", type="lesson", body="Keep this."))
+        self.assertEqual(self.host_propose("copy", dict(lesson, id="copy"))["status"], "duplicate")
+        moved = dict(lesson, body="Quote Windows paths.", domains=["engineering"])
+        self.approved("move", moved)
+        self.assertEqual(self.host_propose("copy-moved", dict(moved, id="copy-moved"))["status"], "duplicate")
+        self.approved("keep", entry(id="keep", topic="notes", type="lesson", body="Keep this, revised."))
+        self.approved("rule", entry())
+        self.approved("retype", entry(type="decision", body="Decided after review."))
+        self.assertEqual({ident: self.locate(ident) for ident in ("paths", "keep", "delivery")},
+                         {"paths": "experiences/engineering/notes.md", "keep": "experiences/general/notes.md",
+                          "delivery": "experiences/general/export.md"})
+        self.assertEqual(self.tracked(), ["experiences/engineering/notes.md", "experiences/general/export.md",
+                                          "experiences/general/notes.md"])
+
+    def test_unclassified_candidate_has_no_destination_until_rebased(self):
+        draft = entry(id="draft", topic="notes", type="unclassified")
+        self.assertEqual(self.host_propose("draft", draft)["status"], "pending")
+        review = self.run_action("preview", event_id="draft")
+        with self.assertRaisesRegex(ValueError, "classification"):
+            self.run_action("approve", event_id="draft", digest=review["digest"])
+        self.run_action("rebase", event_id="draft", digest=review["digest"],
+                        entry=dict(draft, type="lesson", domains=["research"]))
+        self.run_action("approve", event_id="draft", digest=self.run_action("preview", event_id="draft")["digest"])
+        self.assertEqual(self.locate("draft"), "experiences/research/notes.md")
+
+    def test_one_id_in_two_topic_files_is_refused(self):
+        stored = entry(id="twice", topic="notes", type="lesson")
+        self.commit_topic("memory/notes.md", stored)
+        self.commit_topic("experiences/general/notes.md", dict(stored, body="A second copy."))
+        with self.assertRaisesRegex(ValueError, "duplicate stable ID"):
+            self.host_propose("again", dict(stored, body="A third copy."))
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+
+    def test_approval_refuses_an_entry_outside_its_topic_file(self):
+        # CORE-2: a topic file renamed by hand must not end with a second copy of the ID.
+        self.approved("first", entry(id="alpha", topic="alpha", type="lesson"))
+        repository.git(self.repo, "mv", "experiences/general/alpha.md", "experiences/general/renamed.md")
+        repository.git(self.repo, "commit", "-qm", "Rename a topic file by hand")
+        self.commit_topic("memory/elsewhere.md", entry(id="beta", topic="beta", type="lesson"))
+        head = repository.head(self.repo)
+        for ident, path in (("alpha", "experiences/general/renamed.md"), ("beta", "memory/elsewhere.md")):
+            self.host_propose("fix-" + ident, entry(id=ident, topic=ident, type="lesson", body="Corrected."))
+            review = self.run_action("preview", event_id="fix-" + ident)
+            with self.assertRaisesRegex(ValueError, path):
+                self.run_action("approve", event_id="fix-" + ident, digest=review["digest"])
+            self.assertEqual(self.locate(ident), path)
+        self.assertEqual(repository.head(self.repo), head)
+        repository.git(self.repo, "mv", "experiences/general/renamed.md", "experiences/general/alpha.md")
+        repository.git(self.repo, "commit", "-qm", "Restore the topic file name")
+        review = self.run_action("preview", event_id="fix-alpha")
+        self.run_action("rebase", event_id="fix-alpha", digest=review["digest"])
+        self.run_action("approve", event_id="fix-alpha", digest=self.run_action("preview", event_id="fix-alpha")["digest"])
+        self.assertEqual(self.locate("alpha"), "experiences/general/alpha.md")
+
+    def test_approval_refuses_a_destination_holding_misplaced_entries(self):
+        # CORE-2: entries in the destination match its file name (topic) and folder (type and primary domain).
+        self.commit_topic("rules/export.md", entry(id="stray", type="lesson"))
+        self.commit_topic("rules/misc.md", entry(id="odd", topic="other"))
+        self.commit_topic("experiences/engineering/notes.md", entry(id="far", topic="notes", type="lesson", domains=["research"]))
+        head = repository.head(self.repo)
+        for event, item in (("rule", entry()), ("misc", entry(id="misc", topic="misc")),
+                            ("lesson", entry(id="win", topic="notes", type="lesson", domains=["engineering"]))):
+            self.host_propose(event, item)
+            review = self.run_action("preview", event_id=event)
+            with self.assertRaisesRegex(ValueError, "holds entries"):
+                self.run_action("approve", event_id=event, digest=review["digest"])
+        self.assertEqual(repository.head(self.repo), head)
+
+    def test_approval_commits_regenerate_the_memory_index(self):
+        # Design 2.4: MEMORY.md is regenerated from the committed topic files inside each approval commit.
+        self.commit_topic("memory/old.md", entry(id="old", topic="old", type="lesson", title="Legacy note", domains=["operations"]))
+        self.approved("tone", entry(id="tone", topic="tone", type="preference", title="Plain tone"))
+        self.approved("win", entry(id="win", topic="windows", type="lesson", scope="project:demo",
+                                   title="Quote\n  paths", domains=["engineering", "research"]))
+        self.approved("rule", entry())
+        self.assertEqual(self.index(), layout.INDEX_HEADER
+                         + "\n## preferences/\n\n- `tone` Plain tone (global, General)\n"
+                         + "\n## rules/\n\n- `delivery` 檢查輸出 (global, General)\n"
+                         + "\n## workflows/\n\nNo active entries.\n"
+                         + "\n## experiences/\n\n- `win` Quote paths (project:demo, Engineering)\n"
+                         + "\n## memory/ (legacy)\n\n- `old` Legacy note (global, Operations)\n")
+        self.assertEqual(self.changed(), ["MEMORY.md", "rules/export.md"])
+        self.approved("retire", entry(id="tone", topic="tone", type="preference", title="Plain tone", status="disabled"))
+        self.assertNotIn("`tone`", self.index())
+        self.assertEqual(self.changed(), ["MEMORY.md", "preferences/tone.md"])
+
+    def test_memory_index_comes_from_committed_blobs(self):
+        # Idempotence compares with HEAD blobs; neither CRLF working copies nor ignored files feed the index.
+        self.approved("a", entry())
+        self.assertIn("- `delivery` ", self.index())
+        blob = repository.git(self.repo, "rev-parse", "HEAD:MEMORY.md")
+        self.approved("b", entry(body="Revised body only."))
+        self.assertEqual((self.changed(), repository.git(self.repo, "rev-parse", "HEAD:MEMORY.md")), (["rules/export.md"], blob))
+        ghost = self.repo / "experiences" / "general" / "ghost.md"
+        ghost.parent.mkdir(parents=True)
+        stored = dict(pool.validate(entry(id="ghost", topic="ghost", type="lesson")), proposed_at=pool.now(), approved_at=pool.now())
+        ghost.write_text(pool.format_topic([stored]), encoding="utf-8")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        with (self.repo / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+            exclude.write("\nexperiences/general/ghost.md\n")
+        self.assertTrue(repository.clean(self.repo))
+        self.approved("c", entry(id="next", topic="next", type="lesson"))
+        self.assertIn("- `next` ", self.index())
+        self.assertNotIn("ghost", self.index())
