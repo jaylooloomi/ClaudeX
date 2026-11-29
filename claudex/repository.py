@@ -13,6 +13,8 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
+from . import layout, scaffold
+
 
 MARKER = ".claudex-memory"
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -255,12 +257,14 @@ def _check_tree(repo, rev):
     # A private, explicitly trusted memory remote is still data, not executable
     # installation instructions. Reject links, submodules and Git control files.
     _identity(repo, rev)
+    root = {MARKER, ".gitignore", *layout.ROOT_DOCS, *layout.GENERATED}
     for entry in git(repo, "ls-tree", "-rz", rev).split("\0"):
         if not entry:
             continue
         mode, path = entry.split("\t", 1)
-        allowed = (path in (MARKER, "MEMORY.md", ".gitignore") or
-                   path.split("/", 1)[0] in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
+        folder, nested, _ = path.partition("/")
+        allowed = (path in root or layout.is_topic_path(path) or
+                   bool(nested) and folder in {"skills", "manifests", "adapters", "setup"})
         if (not allowed or mode.split(" ")[0] not in ("100644", "100755") or
                 (path not in (MARKER, ".gitignore") and any(part.startswith(".") for part in path.split("/")))):
             raise ValueError("memory tree contains unapproved paths, links or Git control files")
@@ -292,13 +296,15 @@ def _create(repo, args, connect):
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
             _save_remote(staged, remote, branch)
         else:
-            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n",
-                                         encoding="utf-8", newline="\n")
-            (staged / "MEMORY.md").write_text(
-                "# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "
-                "Expand a result by its stable ID and commit.\n", encoding="utf-8")
-            git(staged, "add", "--", MARKER, "MEMORY.md")
-            git(staged, "commit", "-qm", "Initialize local experience pool")
+            # Blobs hold the generated LF text exactly, whatever the local line ending settings.
+            files = {MARKER: f"claudex-memory-v1 {uuid.uuid4().hex}\n", "MEMORY.md": layout.memory_index([]),
+                     **scaffold.files()}
+            tree = layout.build_tree(staged, None, files)
+            git(staged, "merge", "--ff-only", git(staged, "commit-tree", tree, "-m", "Initialize local experience pool"))
+        # Git records no empty folders; the layout exists on disk until entries land in it.
+        for folder in (*layout.MEMORY_DIRS, "inbox"):
+            (staged / folder).mkdir(exist_ok=True)
+        write_config(staged, {"inbox_scopes": ["global"]})
         if repo.exists() and (not repo.is_dir() or any(repo.iterdir())):
             raise ValueError("destination changed during setup; retry with a separate directory")
         # Windows cannot atomically replace an empty directory. Move the staged
@@ -342,6 +348,52 @@ def _semantic_keys(repo, base, tip, paths):
     return keys
 
 
+def _topics(repo, rev):
+    """(path, text) of every topic file in rev, read with one ls-tree and one cat-file call."""
+    listing = git(repo, "ls-tree", "-r", "-z", rev, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    files = [(spec.split()[2], path) for spec, path in (row.split("\t", 1) for row in listing.split("\0") if row)
+             if spec.split()[0] in ("100644", "100755") and layout.is_topic_path(path)]
+    data = git_bytes(repo, "cat-file", "--batch", data="".join(oid + "\n" for oid, _ in files).encode()) if files else b""
+    texts, pos = [], 0
+    for _, path in files:
+        end = data.index(b"\n", pos)
+        size = int(data[pos:end].split()[2])
+        texts.append((path, data[end + 1:end + 1 + size].decode("utf-8")))
+        pos = end + 2 + size
+    return texts
+
+
+def _index(repo, rev):
+    """MEMORY.md regenerated from every topic file in rev."""
+    from .pool import parse_topic
+    return layout.memory_index((path, item) for path, text in _topics(repo, rev) for item in parse_topic(text))
+
+
+def _merge(repo, base, current, fetched):
+    """One merge commit of independent topic changes; MEMORY.md is regenerated, never merged as text."""
+    left = _changes(repo, base, current) - set(layout.GENERATED)
+    right = _changes(repo, base, fetched) - set(layout.GENERATED)
+    overlap = left & right
+    if overlap:
+        raise ValueError(
+            f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
+            f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
+    # Only independent topical memories qualify for automatic merge.
+    # Other repo-wide changes (policy, manifest, adapters) require review.
+    if not all(layout.is_topic_path(p) for p in left | right):
+        raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
+    if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
+        raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
+    # Rename detection could move one side's new topic into a folder the other side renamed.
+    proc = _run(repo, "-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--name-only",
+                "--no-messages", "--merge-base=" + base, current, fetched, check=False)
+    names = proc.stdout.decode("utf-8").split("\0")
+    if proc.returncode not in (0, 1) or set(filter(None, names[1:])) - {"MEMORY.md"}:
+        raise ValueError(f"merge conflict needs review; base={base} local={current} remote={fetched}")
+    tree = layout.build_tree(repo, names[0], {"MEMORY.md": _index(repo, names[0])})
+    return git(repo, "commit-tree", tree, "-p", current, "-p", fetched, "-m", "Merge remote memory " + fetched)
+
+
 def _sync(repo, args):
     _check_checkout(repo)
     state = _state(repo)
@@ -367,20 +419,8 @@ def _sync(repo, args):
         if current == base:
             git(repo, "merge", "--ff-only", fetched)
         elif fetched != base:
-            left = _changes(repo, base, current)
-            right = _changes(repo, base, fetched)
-            overlap = left & right
-            if overlap:
-                raise ValueError(
-                    f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
-                    f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
-            # Only independent topical memories qualify for automatic merge.
-            # Other repo-wide changes (policy, manifest, adapters) require review.
-            if not all(re.fullmatch(r"(memory|rules)/[A-Za-z0-9_-]+\.md", p) for p in left | right):
-                raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
-            if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
-                raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
-            git(repo, "merge", "--no-edit", "--no-ff", fetched)
+            # Plumbing only: a refused merge leaves HEAD, the index and the working tree as they were.
+            git(repo, "merge", "--ff-only", _merge(repo, base, current, fetched))
     local = head(repo)
     if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
         raise ValueError("remote contains other refs but no approved branch; inspect the destination")
