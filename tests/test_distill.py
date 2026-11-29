@@ -366,6 +366,9 @@ class CallTest(unittest.TestCase):
         with patch.object(distill.subprocess, "Popen", side_effect=PermissionError("locked")):
             self.assertEqual(distill.call(config, "x", self.base, "r4"), {"state": "retry", "error": "distiller-error"})
         self.assertFalse((Path(config["tmp"]) / "r4").exists())
+        # Design 3.7: the working folder is not inside a Git checkout, so claude finds no parent repository.
+        (self.root / "distiller" / ".git").mkdir()
+        self.assertEqual(distill.call(config, "x", self.base, "r5"), {"state": "blocked", "error": "workdir-in-git"})
 
     def test_timeout_kills_the_whole_tree(self):
         marker = self.root / "survived.txt"

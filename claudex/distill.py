@@ -473,6 +473,8 @@ def call(config, text, base, run_id, timeout=None):
     except ValueError:
         return {"state": "blocked", "error": "distiller-config"}
     work, tmp = Path(config["workdir"]), Path(env["TEMP"])
+    if any((folder / ".git").exists() for folder in (work.absolute(), *work.absolute().parents)):
+        return {"state": "blocked", "error": "workdir-in-git"}  # design 3.7: an empty, non-Git working folder
     work.mkdir(parents=True, exist_ok=True)
     if any(work.iterdir()):
         return {"state": "blocked", "error": "workdir-not-empty"}
