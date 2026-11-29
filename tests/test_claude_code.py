@@ -295,46 +295,31 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(after["projects"]["C:/elsewhere"], {"mcpServers": {"x": {}}})
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
-    def test_apply_records_the_claude_version_as_verified_and_keeps_an_owner_value(self):
+    def test_verified_version_is_the_given_code_tab_version_and_survives_a_distiller_re_pin(self):
         store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
-        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        body = test_distill.textwrap.dedent(MCP)
+        exe = self.fake(body, STORE=store, LOG=log)
         args = dict(self.inputs, claude=str(exe), claude_json=str(store))
-        _, applied = self.plan_apply(args)
-        self.assertTrue(applied["ok"], applied)
-        self.assertEqual(json.loads(self.hooks.read_bytes())["verified_version"], "2.1.309")
+        # The distiller's own version (2.1.309 here) is never taken as the Code tab's verified version.
+        self.assertTrue(self.plan_apply(args)[1]["ok"])
+        self.assertNotIn("verified_version", json.loads(self.hooks.read_bytes()))
+        self.assertIn("code_version", str(self.cli("adapter-plan", dict(args, code_version="latest"), code=1)))
+        self.assertTrue(self.plan_apply(dict(args, code_version="2.1.300"))[1]["ok"])
+        self.assertEqual(json.loads(self.hooks.read_bytes())["verified_version"], "2.1.300")
         # A Code tab on another version is reported by hook-status (design 3.12, 5.3).
         logs = self.root / "hooks" / "log"
         logs.mkdir(parents=True, exist_ok=True)
         (logs / "hook-202611.jsonl").write_text(json.dumps({"t": "2026-11-30T00:00:00Z", "event": "Stop", "run": "r1",
                                                             "phase": "end", "cc": "2.1.400"}) + "\n", encoding="ascii")
         report = worker.hook_status(self.hooks)
-        self.assertEqual(report["version"], {"verified": "2.1.309", "seen": "2.1.400", "mismatch": True})
-        # The owner's own value survives a later plan.
-        config = json.loads(self.hooks.read_bytes())
-        self.hooks.write_bytes((json.dumps(dict(config, verified_version="2.1.400"), ensure_ascii=False, indent=2,
-                                           sort_keys=True) + "\n").encode("utf-8"))
-        self.assertEqual(self.rows(self.cli("adapter-plan", args))["hooks-json"]["status"], "satisfied")
-        self.assertFalse(worker.hook_status(self.hooks)["version"]["mismatch"])
-
-    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
-    def test_reapply_after_a_claude_upgrade_moves_verified_version_unless_the_owner_set_it(self):
-        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
-        body = test_distill.textwrap.dedent(MCP)
-        exe = self.fake(body, STORE=store, LOG=log)
-        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
-        self.assertTrue(self.plan_apply(args)[1]["ok"])
-        # Design 3.7, 5.1: a new claude version is re-pinned by a new plan, and the value ClaudeX wrote follows it.
-        self.fake(body.replace("2.1.309", "2.1.400"), STORE=store, LOG=log)
-        self.assertTrue(self.plan_apply(args)[1]["ok"])
-        config = json.loads(self.hooks.read_bytes())
-        self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.400", "2.1.400"))
-        # A value the owner set (different from the old pin) is kept across the next upgrade.
-        self.hooks.write_bytes((json.dumps(dict(config, verified_version="2.1.350"), ensure_ascii=False, indent=2,
-                                           sort_keys=True) + "\n").encode("utf-8"))
+        self.assertEqual(report["version"], {"verified": "2.1.300", "seen": "2.1.400", "mismatch": True})
+        # Re-pinning a new distiller (3.7, 5.1) keeps it; a new code_version moves it.
         self.fake(body.replace("2.1.309", "2.1.500"), STORE=store, LOG=log)
         self.assertTrue(self.plan_apply(args)[1]["ok"])
         config = json.loads(self.hooks.read_bytes())
-        self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.500", "2.1.350"))
+        self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.500", "2.1.300"))
+        self.assertTrue(self.plan_apply(dict(args, code_version="2.1.400"))[1]["ok"])
+        self.assertFalse(worker.hook_status(self.hooks)["version"]["mismatch"])
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_user_scope_and_an_unrecorded_entry(self):
@@ -433,7 +418,8 @@ class HostDetectionTest(unittest.TestCase):
                    "CLAUDE_AGENT_SDK_VERSION": "0.1", "CLAUDE_EFFORT": "high", "CLAUDE_PID": "42",
                    "CLAUDE_PROJECT_DIR": "C:/demo", "CLAUDE_ENV_FILE": "C:/env.sh", "__PYVENV_LAUNCHER__": "x"}
         kept = {"PATH": "C:/bin", "USERPROFILE": "C:/Users/u", "HOME": "C:/Users/u", "APPDATA": "C:/a",
-                "LOCALAPPDATA": "C:/l", "SystemRoot": "C:/Windows", "CLAUDE_CONFIG_DIR": "C:/cfg"}
+                "LOCALAPPDATA": "C:/l", "SystemRoot": "C:/Windows", "CLAUDE_CONFIG_DIR": "C:/cfg",
+                "CLAUDE_CODE_GIT_BASH_PATH": "C:/Git/bin/bash.exe", "CLAUDE_CODE_USE_BEDROCK": "1"}
         with mock.patch.dict(os.environ, {**session, **kept}, clear=True):
             # Windows keeps environment names in upper case.
             self.assertEqual({k.upper(): v for k, v in restore._child_env().items()},

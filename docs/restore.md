@@ -93,11 +93,11 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 }
 ```
 
-選填 `root`（預設 `%LOCALAPPDATA%/claudex`）、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+選填 `root`（預設 `%LOCALAPPDATA%/claudex`）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |
-| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄）與 `verified_version`（核對過的 claude 版本；Code tab 回報的版本不同時 `hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`）。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 即重新釘選，`verified_version` 跟著換成新版本；擁有者自行改成與舊釘選版本不同的值時會保留，要恢復自動更新就把它改回空字串。 |
+| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
 | `inbox-scopes` | 把每個允許清單的專案範圍加入記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`。 |
 | `guide:<scope>` | 在專案的 `CLAUDE.md` 寫入 ClaudeX 區塊（記憶庫路徑、先讀 `<記憶庫>/RULES.md`、專案範圍），其他位元組不變。 |
 | `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。 |

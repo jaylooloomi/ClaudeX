@@ -553,12 +553,15 @@ def _shell_path(path):
 SESSION_VARS = ("CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID", "CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE",
                 "CLAUDE_SESSION_ID", "__PYVENV_LAUNCHER__")
 SESSION_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK_")
+# Owner settings that share the CLAUDE_CODE_ prefix: where Git Bash lives and which model provider to use.
+OWNER_VARS = ("CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+              "CLAUDE_CODE_USE_FOUNDRY")
 
 
 def _child_env():
     """The environment minus the session's variables; PATH, the profile folders and the rest stay as they are."""
     return {k: v for k, v in os.environ.items()
-            if k.upper() not in SESSION_VARS and not k.upper().startswith(SESSION_PREFIXES)}
+            if k.upper() in OWNER_VARS or (k.upper() not in SESSION_VARS and not k.upper().startswith(SESSION_PREFIXES))}
 
 
 def _bash(args):
@@ -988,6 +991,9 @@ def _plan_claude_code(repo, args, state):
             ops[row["id"]] = op
 
     launch, distiller = None, None
+    if "code_version" in args and not (isinstance(args["code_version"], str)
+                                       and re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", args["code_version"])):
+        raise ValueError("code_version must be a numeric claude version such as 2.1.309")
     if "claude" in args:
         exe = _absolute(args["claude"])
         if not exe.is_file():
@@ -1010,12 +1016,10 @@ def _plan_claude_code(repo, args, state):
         if distiller:
             pinned = current.get("distiller") if isinstance(current.get("distiller"), dict) else {}
             desired["distiller"] = {**pinned, **distiller}
-            # Design 3.12: the version this install was checked against. A value equal to the old pin is ours and
-            # follows a re-pin (3.7, 5.1); any other non-empty value was set by the owner and is kept.
-            verified = current.get("verified_version")
-            if (not (isinstance(verified, str) and verified) or verified == pinned.get("version")) \
-                    and distiller["version"]:
-                desired["verified_version"] = distiller["version"]
+        # Design 3.12: the Code tab's claude version the probe list was checked against. It is given, never taken
+        # from the distiller, which is pinned to another exe (3.7); without code_version the stored value stays.
+        if "code_version" in args:
+            desired["verified_version"] = args["code_version"]
         payload = (json.dumps(desired, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
         status = "satisfied" if data == payload else "ready" if data is None else "upgrade"
         add({"id": "hooks-json", "destination": str(hooks_json), "status": status, "mode": desired["mode"],
