@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from . import layout
+from . import layout, scaffold
 
 
 MARKER = ".claudex-memory"
@@ -296,13 +296,15 @@ def _create(repo, args, connect):
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
             _save_remote(staged, remote, branch)
         else:
-            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n",
-                                         encoding="utf-8", newline="\n")
-            (staged / "MEMORY.md").write_text(
-                "# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "
-                "Expand a result by its stable ID and commit.\n", encoding="utf-8")
-            git(staged, "add", "--", MARKER, "MEMORY.md")
-            git(staged, "commit", "-qm", "Initialize local experience pool")
+            # Blobs hold the generated LF text exactly, whatever the local line ending settings.
+            files = {MARKER: f"claudex-memory-v1 {uuid.uuid4().hex}\n", "MEMORY.md": layout.memory_index([]),
+                     **scaffold.files()}
+            tree = layout.build_tree(staged, None, files)
+            git(staged, "merge", "--ff-only", git(staged, "commit-tree", tree, "-m", "Initialize local experience pool"))
+        # Git records no empty folders; the layout exists on disk until entries land in it.
+        for folder in (*layout.MEMORY_DIRS, "inbox"):
+            (staged / folder).mkdir(exist_ok=True)
+        write_config(staged, {"inbox_scopes": ["global"]})
         if repo.exists() and (not repo.is_dir() or any(repo.iterdir())):
             raise ValueError("destination changed during setup; retry with a separate directory")
         # Windows cannot atomically replace an empty directory. Move the staged

@@ -68,7 +68,18 @@ class MemoryGitTests(unittest.TestCase):
             self.call("sync", push=True)
         self.assertEqual(r.head(self.one), version)
         self.assertEqual(r.git(self.one, "rev-list", "--count", "HEAD"), "1")
-        self.assertEqual(r.git(self.one, "ls-files").splitlines(), [".claudex-memory", "MEMORY.md"])
+        self.assertEqual(r.git(self.one, "ls-files").splitlines(),
+                         [".claudex-memory", ".gitignore", "AGENTS.md", "CLAUDE.md", "MEMORY.md", "RULES.md"])
+        # Blobs hold the generated LF text exactly; the CRLF working copy does not matter.
+        expected = {**scaffold.files(), "MEMORY.md": layout.memory_index([])}
+        self.assertEqual({path: r.git_bytes(self.one, "show", "HEAD:" + path).decode() for path in expected}, expected)
+        self.assertRegex(r.git_bytes(self.one, "show", "HEAD:.claudex-memory").decode(), r"\Aclaudex-memory-v1 [0-9a-f]{32}\n\Z")
+        self.assertEqual(sorted(p.name for p in self.one.iterdir() if p.is_dir()),
+                         [".git", "experiences", "inbox", "preferences", "rules", "workflows"])
+        self.assertEqual(json.loads((r.private_dir(self.one) / "config.json").read_text(encoding="utf-8")),
+                         {"inbox_scopes": ["global"]})
+        (self.one / "inbox" / "draft.md").write_text("synthetic candidate", encoding="utf-8")
+        self.assertTrue(self.call("status")["clean"])
 
     def test_bare_two_machines_offline_merge_backup_and_repeat(self):
         self.online()
@@ -246,6 +257,10 @@ class MemoryGitTests(unittest.TestCase):
                          first["version"])
         self.assertEqual(cli(target, "health", remote=True)["remote_check"], "matching commit")
         self.assertFalse(cli(target, "connect", remote=self.remote, private_confirmed=True)["changed"])
+        # A connected copy is usable at once: same layout on disk and the default private settings.
+        self.assertTrue(all((target / folder).is_dir() for folder in (*layout.MEMORY_DIRS, "inbox")))
+        self.assertEqual(r.read_config(target), {"inbox_scopes": ["global"]})
+        self.assertTrue((r.private_dir(target) / "config.json").is_file())
 
     def test_invalid_connect_does_not_leave_partial_install(self):
         with self.assertRaisesRegex(ValueError, "git fetch failed"):
@@ -278,6 +293,9 @@ class MemoryGitTests(unittest.TestCase):
     def test_private_config_defaults_atomic_write_and_unknown_keys(self):
         version = r.head(self.one)
         private = r.private_dir(self.one)
+        self.assertEqual(json.loads((private / "config.json").read_text(encoding="utf-8")), {"inbox_scopes": ["global"]})
+        # A pool initialized before init wrote config.json reads the defaults without creating the file.
+        (private / "config.json").unlink()
         before = sorted(p.name for p in private.iterdir())
         self.assertEqual(r.read_config(self.one), {"inbox_scopes": ["global"]})
         self.assertFalse((private / "config.json").exists())
