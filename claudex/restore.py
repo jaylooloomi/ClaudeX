@@ -14,6 +14,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from .layout import reserved_name
 from .repository import MARKER, _parse_identity, git_bytes, require_memory
 
 HOSTS = ("codex", "claude-desktop", "antigravity")
@@ -61,10 +62,7 @@ def _relative(value):
     if not isinstance(value, str):
         raise ValueError("relative path must be text")
     parts = value.split("/")
-    if any(not SAFE_NAME.fullmatch(p) or p.endswith(".") or
-           p.split(".")[0].upper() in {"CON", "AUX", "PRN", "NUL", *(
-               f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)
-           )} for p in parts):
+    if any(not SAFE_NAME.fullmatch(p) or p.endswith(".") or reserved_name(p.split(".")[0]) for p in parts):
         raise ValueError("unsupported portable path")
     return parts
 

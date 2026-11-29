@@ -11,6 +11,7 @@ import re
 import tempfile
 from urllib.parse import urlsplit
 
+from . import layout
 from . import repository as gitstore
 
 
@@ -66,6 +67,7 @@ def validate(entry, stored=False):
     item = dict(entry)
     for key in ("id", "topic"):
         label(item[key], key)
+    require(not layout.reserved_name(item["topic"]), "reserved topic name on Windows; choose another topic")
     require(isinstance(item["type"], str) and item["type"] in TYPES | {"unclassified"}, "unknown memory type")
     require(isinstance(item["scope"], str) and SCOPE.fullmatch(item["scope"]), "invalid scope")
     for key in ("body", "title", "why", "applies", "excludes", "evidence", "source_ref"):

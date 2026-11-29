@@ -241,3 +241,13 @@ class PoolTest(unittest.TestCase):
                 self.run_action("approve", event_id="a", digest=review["digest"])
         self.assertEqual(repository.head(self.repo), old)
         self.assertEqual(self.run_action("pending")["candidates"][0]["status"], "pending")
+
+    def test_windows_reserved_topics_rejected_before_storage(self):
+        head = repository.head(self.repo)
+        for name in ("aux", "con", "nul", "prn", "com1", "lpt9", "com0"):
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                self.host_propose("reserved-" + name, entry(topic=name))
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+        self.assertEqual(repository.head(self.repo), head)
+        for name in ("auxiliary", "console", "com10"):
+            self.assertEqual(self.host_propose("fine-" + name, entry(id=name, topic=name))["status"], "pending")
