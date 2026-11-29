@@ -238,6 +238,8 @@ class ScheduleTest(unittest.TestCase):
         jobs = worker.schedule([stop(100), stop(130, not_before=900)])
         self.assertEqual(jobs[0]["due"], 700)
         self.assertIsNone(worker.schedule([stop(100, hold=True)])[0]["due"])
+        self.assertIsNone(worker.schedule([stop(100), stop(130, hold=True)])[0]["due"])
+        self.assertEqual(worker.schedule([stop(100, hold=True), stop(130)])[0]["due"], 175)
         jobs = worker.schedule([dict(event="session-end", at=50, _name="e"), dict(event="precompact", at=40, _name="p"),
                                 dict(event="correction", at=10, _name="c", fingerprint="f"), stop(60)])
         self.assertEqual([(j["kind"], j["due"]) for j in jobs], [("stop", 105), ("handoff", 40), ("correction", 60)])

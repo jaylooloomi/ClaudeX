@@ -307,15 +307,16 @@ def next_outbox(config):
 
 
 def schedule(events):
-    """Jobs of one session in processing order: Stop (45 s after the last Stop, at most 10 min after the first),
-    handoff (due at once, merged into one window), then each correction (the next Stop or 120 s)."""
+    """Jobs of one session in processing order: Stop (45 s after the last Stop, at most 10 min after the first;
+    not due while the newest Stop reports background tasks), handoff (due at once, merged into one window),
+    then each correction (the next Stop or 120 s)."""
     stops = [e for e in events if e["event"] == "stop"]
     handoffs = [e for e in events if e["event"] in HANDOFFS]
     jobs = []
     if stops:
         live = [e for e in stops if not e.get("hold")]
-        due = min(max(e.get("not_before", e["at"] + STOP_DELAY) for e in live),
-                  min(e["at"] for e in stops) + STOP_LIMIT) if live else None
+        due = None if stops[-1].get("hold") else min(max(e.get("not_before", e["at"] + STOP_DELAY) for e in live),
+                                                     min(e["at"] for e in stops) + STOP_LIMIT)
         jobs.append({"kind": "stop", "events": stops, "due": due})
     if handoffs:
         jobs.append({"kind": "handoff", "events": handoffs, "due": min(e.get("not_before", e["at"]) for e in handoffs)})
