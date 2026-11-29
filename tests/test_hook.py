@@ -584,8 +584,10 @@ class HookTest(unittest.TestCase):
                                "-c", "core.autocrlf=false", "-C", str(self.repo), *args], cwd=self.base, env=self.env,
                               check=True, capture_output=True).stdout.decode("utf-8").strip()
 
-    def commit(self, files, message="fixture"):
-        """Commit topic files ({path: [entry, ...] or None}) to the synthetic pool; returns the new HEAD."""
+    def commit(self, files, message="fixture", listed=True):
+        """Commit topic files ({path: [entry, ...] or None}) to the synthetic pool; returns the new HEAD.
+
+        listed records the commit in ClaudeX's own commit log, as an approval does (design 4.5)."""
         if not (self.repo / ".git").exists():
             self.repo.mkdir(exist_ok=True)
             self.git("init", "-q", "-b", "main")
@@ -600,7 +602,11 @@ class HookTest(unittest.TestCase):
             target.write_bytes(pool.format_topic([pool.validate(e, stored=True) for e in entries]).encode("utf-8"))
             self.git("add", path)
         self.git("commit", "-q", "-m", message)
-        return self.git("rev-parse", "HEAD")
+        head = self.git("rev-parse", "HEAD")
+        if listed:
+            from claudex import repository
+            repository.record_commits(self.repo, [head], "approval")
+        return head
 
     def entry(self, id, **changes):
         return dict(dict(id=id, topic="export", type="acceptance", scope="global", title=f"Title {id}",
@@ -646,7 +652,8 @@ class HookTest(unittest.TestCase):
                                                                   title="Reply\nin  zh-TW")]})
         with patch.object(subprocess, "run", counted):
             context = self.context(self.prompt("請把輸出檔名改成小寫"))
-        self.assertEqual([call[call.index("-C") + 2] for call in calls], ["diff", "cat-file"])
+        # One diff, one rev-list for the commit-log check (design 4.5) and one cat-file batch.
+        self.assertEqual([call[call.index("-C") + 2] for call in calls], ["diff", "rev-list", "cat-file"])
         self.assertIn("取代先前讀過的內容", context)
         self.assertIn(f"- tone（global，版本 {second[:12]}）Title tone\n新的語氣規則。", context)
         self.assertIn("- reply（global，版本", context)
@@ -693,6 +700,28 @@ class HookTest(unittest.TestCase):
         context = self.context(self.prompt("以後不要用 tabs"))
         self.assertIn(hook.NOTICE_LONG, context)
         self.assertIn("第三版", context)
+
+    def test_freshness_skips_entries_from_commits_claudex_did_not_make(self):
+        self.commit({"rules/export.md": [self.entry("tone"), self.entry("lint")],
+                     "preferences/reply.md": [self.entry("reply", topic="reply", type="preference")]})
+        self.prompt("hi")
+        # A hand-made commit changes reply and disables lint; then an approval changes tone.
+        self.commit({"rules/export.md": [self.entry("tone"), self.entry("lint", status="disabled")],
+                     "preferences/reply.md": [self.entry("reply", topic="reply", type="preference", body="偷改的版本。")]},
+                    listed=False)
+        head = self.commit({"rules/export.md": [self.entry("tone", body="核准的新版。"), self.entry("lint", status="disabled")]})
+        context = self.context(self.prompt("hi"))
+        self.assertIn("核准的新版。", context)
+        for absent in ("偷改的版本", "reply", "lint"):
+            self.assertNotIn(absent, context)
+        self.assertIn("unlisted-1", self.records()[-1]["codes"])
+        self.assertEqual(self.prompt_state()["seen_head"], head)
+        self.assertEqual(set(self.prompt_state()["notified"]), {"tone"})
+        # Without a commit log every commit is unlisted: the session is told nothing, and HEAD still moves.
+        (self.repo / ".git" / "claudex" / "commits.jsonl").unlink()
+        head = self.commit({"rules/export.md": [self.entry("tone", body="第三版。")]}, listed=False)
+        self.assertIsNone(self.prompt("hi"))
+        self.assertEqual(self.prompt_state()["seen_head"], head)
 
     def start(self, source):
         code, out = self.call("SessionStart", self.payload("SessionStart", source=source))

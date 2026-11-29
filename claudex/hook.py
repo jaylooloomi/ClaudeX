@@ -579,8 +579,52 @@ def _versions(items, commit, header):
     return lines
 
 
+MAX_UNLISTED = 5
+
+
+def _logged(repo):
+    """Commits in ClaudeX's own commit log (.git/claudex/commits.jsonl), read without starting a process."""
+    found = set()
+    try:
+        with open(os.path.join(repo, ".git", "claudex", "commits.jsonl"), encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    commit = json.loads(line).get("commit")
+                except (ValueError, AttributeError):
+                    continue  # a partly written last line
+                if isinstance(commit, str):
+                    found.add(commit)
+    except OSError:
+        pass
+    return found
+
+
+def _unlisted(run, seen, head, dirs):
+    """Design 4.5: IDs of entries that commits outside the commit log changed between seen and head;
+    None when there are more such commits than one call can inspect (then nothing is notified)."""
+    commits = _git(run, "rev-list", f"{seen}..{head}", "--", *dirs).decode("ascii").split()
+    logged = _logged(run.config["repo"])
+    unlisted = [c for c in commits if c not in logged]
+    if not unlisted:
+        return set()
+    run.codes.append(f"unlisted-{len(unlisted)}")
+    if len(unlisted) > MAX_UNLISTED:
+        return None
+    from . import layout
+    tainted = set()
+    for commit in unlisted:
+        names = _git(run, "diff", "--name-only", "-z", "--no-renames", f"{commit}^1", commit, "--", *dirs)
+        paths = [p for p in names.decode("utf-8").split("\0") if layout.is_topic_path(p)]
+        blobs = _blobs(run, [f"{c}:{path}" for path in paths for c in (f"{commit}^1", commit)])
+        before = {item["id"]: item for path in paths for item in _entries(run, blobs, f"{commit}^1:{path}")}
+        after = {item["id"]: item for path in paths for item in _entries(run, blobs, f"{commit}:{path}")}
+        tainted |= {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    return tainted
+
+
 def _fresh(run, entry, saved):
-    """Design 3.5: (notes, state update) for the memory versions that changed since this session's seen_head."""
+    """Design 3.5: (notes, state update) for the memory versions that changed since this session's seen_head.
+    Entries changed by commits missing from ClaudeX's commit log are left out (design 4.5)."""
     from . import layout
     head = _head(run.config["repo"])
     seen = saved.get("seen_head")
@@ -595,6 +639,9 @@ def _fresh(run, entry, saved):
     except subprocess.CalledProcessError:
         run.codes.append("fresh-reset")
         return [], {"seen_head": head}
+    tainted = _unlisted(run, seen, head, (*layout.MEMORY_DIRS, *layout.LEGACY_DIRS))
+    if tainted is None:
+        return [], {"seen_head": head}
     paths = sorted(p for p in names if layout.is_topic_path(p))
     blobs = _blobs(run, [f"{commit}:{path}" for path in paths for commit in (seen, head)])
     old = {item["id"]: (path, item) for path in paths for item in _entries(run, blobs, f"{seen}:{path}")}
@@ -606,7 +653,7 @@ def _fresh(run, entry, saved):
 
     notified = {k: v for k, v in (saved.get("notified") or {}).items() if isinstance(v, dict)}
     shown, revoked = [], []
-    for key in sorted(set(old) | set(new)):
+    for key in sorted((set(old) | set(new)) - tainted):  # entries from unlisted commits are never notified
         before, after = old.get(key), new.get(key)
         if live(after):
             if not (live(before) and before[1] == after[1]):
