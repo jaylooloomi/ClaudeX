@@ -513,6 +513,9 @@ class ProcessTest(SessionBase):
         status = json.loads((self.state / "status.json").read_text("utf-8"))
         self.assertEqual((status["dropped"], status["gates"]),
                          ({"outside-allowlist": 1}, {"outside-allowlist": 1, "compact-rewrote": 1}))
+        # Design 3.12: a PreCompact capture whose transcript was rewritten shows as blocked, text-free.
+        self.assertEqual(status["blocked_captures"], {"compact-rewrote": 1})
+        self.assertEqual(worker.hook_status(self.config_path, now=200.0)["blocked_captures"], {"compact-rewrote": 1})
         fix = test_distill.ask("以後 commit 訊息一律用英文", "p2")
         size = self.add(fix)
         fix["cwd"] = str(self.root / "elsewhere")
@@ -605,6 +608,7 @@ class HookStatusTest(SessionBase):
         self.assertEqual([e["file"] for e in report["inbox"]["errors"]], ["broken.md"])
         self.assertEqual([c["subject"] for c in report["unlisted_commits"]], ["Hand-made change"])
         self.assertEqual(report["auto_promotions"], [])
+        self.assertEqual(report["blocked_captures"], {})
         # Text-free: no transcript, prompt or entry text reaches the report.
         text = json.dumps(report, ensure_ascii=False)
         for hidden in ("Fix the export", "Verify exports before reporting", "Run the export check"):

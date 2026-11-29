@@ -344,7 +344,7 @@ def schedule(events):
 
 def _note(state, field, code, now):
     """Text-free counters for hook-status: blocked reason, failures since the last good call, deferred jobs,
-    gate codes, leaks and dropped windows. Line 6a's UserPromptSubmit reads blocked and failures."""
+    gate codes, blocked captures, leaks and dropped windows. Line 6a's UserPromptSubmit reads blocked and failures."""
     path = Path(state) / "status.json"
     data = _read(path, {})
     data = data if isinstance(data, dict) else {}
@@ -521,6 +521,9 @@ def _distill(config, key, job, now, call):
             return "keep"
     if not picked["passed"]:
         _note(state, "gates", picked["code"], now)
+        if picked["code"] == "compact-rewrote":
+            # Design 3.12: compaction rewrote the transcript, so this PreCompact capture is blocked, not done.
+            _note(state, "blocked_captures", picked["code"], now)
         if fingerprint:
             ledger(state, fingerprint, "gate-rejected", now)
         _advance(state, key, cursor, job, picked)
@@ -844,6 +847,7 @@ def hook_status(config_path, now=None):
         "version": {"verified": config.get("verified_version"), "seen": seen,
                     "mismatch": bool(config.get("verified_version") and seen and seen != config["verified_version"])},
         "work": work,
+        "blocked_captures": work.get("blocked_captures") or {},
         "ledger": ledger_states,
         "budget": _budget(config["state"], now),
     }
