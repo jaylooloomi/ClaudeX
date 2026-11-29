@@ -785,18 +785,39 @@ def _last_events(config):
     return events
 
 
+def _check_receipt(item):
+    """distiller-check's receipt (<root>/distiller/check.json) when it is for this exact pinned executable."""
+    if not isinstance(item.get("config_dir"), str) or not isinstance(item.get("exe"), str):
+        return None
+    try:
+        receipt = json.loads((Path(item["config_dir"]).parent / "check.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(receipt, dict) or receipt.get("exe") != item["exe"]
+            or receipt.get("sha256") != str(item.get("sha256", "")).lower()
+            or not isinstance(receipt.get("checks"), dict)):
+        return None
+    return receipt
+
+
 def _distiller(config, blocked):
-    """The pinned distiller: present, same sha256, its config folder; login is known only from the worker's
-    blocked state (distiller-check proves it)."""
+    """The pinned distiller: present, same sha256, its config folder; login from the worker's blocked state,
+    or else from the last distiller-check receipt for this executable."""
     item = config.get("distiller") if isinstance(config.get("distiller"), dict) else {}
     exe = Path(item["exe"]) if isinstance(item.get("exe"), str) else None
     present = bool(exe and exe.is_file())
     login = blocked if blocked in ("not-logged-in", "distiller-missing", "distiller-changed") else "unknown"
-    return {"exe": str(exe) if exe else None, "present": present,
-            "sha256_match": present and distill._sha256(exe) == str(item.get("sha256", "")).lower(),
-            "version": item.get("version"),
-            "config_dir": isinstance(item.get("config_dir"), str) and Path(item["config_dir"]).is_dir(),
-            "login": login}
+    report = {"exe": str(exe) if exe else None, "present": present,
+              "sha256_match": present and distill._sha256(exe) == str(item.get("sha256", "")).lower(),
+              "version": item.get("version"),
+              "config_dir": isinstance(item.get("config_dir"), str) and Path(item["config_dir"]).is_dir(),
+              "login": login}
+    receipt = _check_receipt(item)
+    if receipt is not None:
+        report["check"] = {"at": receipt.get("at"), "ok": receipt.get("ok") is True}
+        if login == "unknown":
+            report["login"] = "logged-in" if receipt["checks"].get("login") is True else "not-logged-in"
+    return report
 
 
 def hook_status(config_path, now=None):

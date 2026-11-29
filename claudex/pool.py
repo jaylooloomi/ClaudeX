@@ -304,9 +304,14 @@ def _diff(before, after):
 
 
 def _target(repo, path):
-    target = repo / path
-    require(not target.parent.is_symlink() and not target.is_symlink() and target.resolve().is_relative_to(repo), "unsafe topic path")
+    """A working-tree path whose every folder is a real one: no link or junction anywhere below the pool."""
+    target, current = repo / path, repo
+    for part in Path(path).parts:
+        current = current / part
+        require(not current.is_symlink() and not current.is_junction(), "unsafe topic path")
+    require(target.resolve().is_relative_to(repo.resolve()), "unsafe topic path")
     return target
+
 def _entries(repo, version, path):
     if path not in _files(repo, version):
         return []
@@ -702,8 +707,9 @@ def _undo_feedback(repo, context, args):
         return _public(undo)
     # Support undo on a fresh clone without a private event file.
     found = None
-    for name in _files(repo, _version(repo)):
-        for entry in parse_topic(_blob(repo, _version(repo), name)):
+    version = _version(repo)
+    for _, text in _texts(repo, version, _files(repo, version)):
+        for entry in parse_topic(text):
             if entry["scope"] in context.get("scopes", []) and any(f["event_id"] == target for f in entry.get("feedback", [])):
                 require(found is None, "ambiguous feedback event; review Git history")
                 found = _content(entry)
@@ -891,8 +897,8 @@ def dispatch(action, repo, context, args):
         if action == "feedback-list":
             records = []
             version = _version(repo)
-            for name in _files(repo, version):
-                for entry in parse_topic(_blob(repo, version, name)):
+            for _, text in _texts(repo, version, _files(repo, version)):
+                for entry in parse_topic(text):
                     if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
                         records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
             return {"version": version, "feedback": records}

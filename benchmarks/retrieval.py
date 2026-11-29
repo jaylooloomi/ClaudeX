@@ -73,7 +73,7 @@ def measure(repo, size, token_count):
 
     def query(q):
         return search.dispatch("search", repo, GRANT, {"query": q})
-    cache = repository.private_dir(repo) / "search-v1.sqlite3"
+    cache = repository.private_dir(repo) / search.INDEX_FILE
     cold = []
     for _ in range(3):
         cache.unlink(missing_ok=True)  # this measurement's disposable database only

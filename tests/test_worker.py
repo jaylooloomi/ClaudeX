@@ -533,6 +533,32 @@ class HookStatusTest(SessionBase):
             for record in records:
                 stream.write(json.dumps(record) + "\n")
 
+    def test_distiller_login_comes_from_the_last_distiller_check(self):
+        exe = self.root / "distiller-bin" / "claude.exe"
+        exe.parent.mkdir()
+        exe.write_bytes(b"synthetic executable")
+        config_dir = self.root / "claudex-root" / "distiller" / "config"
+        config_dir.mkdir(parents=True)
+        sha = worker.distill._sha256(exe)
+        item = {"exe": str(exe), "sha256": sha, "version": "2.1.322", "config_dir": str(config_dir)}
+        receipt = config_dir.parent / "check.json"
+        self.assertEqual(worker._distiller({"distiller": item}, None)["login"], "unknown")
+        for logged_in, expected in ((True, "logged-in"), (False, "not-logged-in")):
+            receipt.write_text(json.dumps({"exe": str(exe), "sha256": sha, "at": "2026-11-30T01:00:00+00:00",
+                                           "ok": logged_in, "checks": {"login": logged_in}}), encoding="utf-8")
+            report = worker._distiller({"distiller": item}, None)
+            self.assertEqual((report["login"], report["check"]), (expected, {"at": "2026-11-30T01:00:00+00:00",
+                                                                             "ok": logged_in}))
+        # The worker's own blocked reason is newer evidence than the receipt.
+        self.assertEqual(worker._distiller({"distiller": item}, "not-logged-in")["login"], "not-logged-in")
+        # A receipt for another executable or build says nothing about this one.
+        for changed in ({"sha256": "0" * 64}, {"exe": str(self.root / "other.exe")}):
+            receipt.write_text(json.dumps({"exe": str(exe), "sha256": sha, "at": "x", "ok": True,
+                                           "checks": {"login": True}, **changed}), encoding="utf-8")
+            self.assertEqual(worker._distiller({"distiller": item}, None)["login"], "unknown")
+        receipt.write_text("{broken", encoding="utf-8")
+        self.assertEqual(worker._distiller({"distiller": item}, None)["login"], "unknown")
+
     def test_hook_status_reports_every_design_4_6_item_without_text(self):
         import test_inbox
         self.write_config(log_dir=str(self.root / "hooks-log"), verified_version="2.1.309", mcp_scope="user",

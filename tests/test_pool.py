@@ -557,6 +557,24 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(repository.head(self.repo), v1)
         pool.dispatch("feedback", self.repo, owner, dict(report, event_id="plain", why="line\u2028break"))
 
+    @unittest.skipUnless(os.name == "nt", "directory junctions are a Windows feature")
+    def test_a_linked_folder_anywhere_on_the_topic_path_is_refused(self):
+        # experiences/<domain>/<topic>.md has two folders; a junction at experiences/ is refused too,
+        # even when it points back inside the pool.
+        import _winapi
+        parked = self.repo / "parked"
+        parked.mkdir()
+        (self.repo / "experiences").rmdir()  # init leaves the folder empty
+        _winapi.CreateJunction(str(parked), str(self.repo / "experiences"))
+        self.addCleanup(os.rmdir, self.repo / "experiences")
+        head = repository.head(self.repo)
+        self.host_propose("linked", entry(id="linked", topic="windows", type="lesson", domains=["engineering"]))
+        review = self.run_action("preview", event_id="linked")
+        with self.assertRaisesRegex(ValueError, "unsafe topic path"):
+            self.run_action("approve", event_id="linked", digest=review["digest"])
+        self.assertEqual(repository.head(self.repo), head)
+        self.assertEqual(list(parked.iterdir()), [])
+
     def test_distiller_candidate_with_domains_is_accepted(self):
         candidate = {
             "event_id": "cc-" + pool.digest([1, "stop", "synthetic-session", "u-first", "u-last", 0])[:40],

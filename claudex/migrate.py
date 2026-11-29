@@ -61,6 +61,8 @@ def dispatch(action, repo, context, args):
         repository._check_checkout(repo)
         plan, changes = _plan(repo)
         require(args["digest"] == plan["digest"], "stale migration preview; preview again and review the changes")
+        # The v1 search index predates the layout folders and is never opened again; it is disposable.
+        (repository.private_dir(repo, create=False) / "search-v1.sqlite3").unlink(missing_ok=True)
         if not plan["changed"]:
             return {"version": plan["version"], "changed": False}
         moves = "".join(f"{row['id']}: {row['from']} -> {row['to']}\n" for row in plan["entries"])

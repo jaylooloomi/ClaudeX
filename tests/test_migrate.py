@@ -118,6 +118,18 @@ class MigrateTest(unittest.TestCase):
                          (version, False, [], {}))
         self.assertEqual(self.migrate(digest=preview["digest"]), {"version": version, "changed": False})
 
+    def test_apply_removes_the_unused_v1_search_index(self):
+        # search-v1.sqlite3 covered memory/ and rules/ only; search never opens it again.
+        stale = r.private_dir(self.repo) / "search-v1.sqlite3"
+        for legacy in (False, True):
+            if legacy:
+                self.legacy(LEGACY)
+            stale.write_bytes(b"old index")
+            preview = migrate.dispatch("layout-migrate", self.repo, dict(self.owner, read_only=True), {})
+            self.assertTrue(stale.exists())
+            self.migrate(digest=preview["digest"])
+            self.assertFalse(stale.exists())
+
     def test_refusals_leave_the_pool_unchanged(self):
         version = self.legacy(LEGACY)
         preview = self.migrate()
