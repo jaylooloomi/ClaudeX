@@ -391,9 +391,14 @@ def _approve(repo, row, context, review_digest):
     changes = {}
     if source and source[0] != path:
         # Design 2.6: the commit moves the entry out of the file it actually sits in, legacy memory/ included.
+        require(layout.source_allowed(*source),
+                f"{source[0]} does not match the entry's topic and type; move the entry to its topic file before approval")
         remaining = [e for e in _entries(repo, view["base"], source[0]) if e["id"] != item["id"]]
         changes[source[0]] = format_topic(remaining) if remaining else None
     others = [e for e in _entries(repo, view["base"], path) if e["id"] != item["id"]]
+    # CORE-2: the destination's file name and folder agree with the topic, type and domain of every entry in it.
+    require(all(layout.destination(e) == path for e in others),
+            f"{path} holds entries of another topic, type or domain; move them before approval")
     changes[path] = format_topic(others + [item])
     require(item in parse_topic(changes[path]), "topic file would not parse back to the reviewed entry")
     for name in changes:

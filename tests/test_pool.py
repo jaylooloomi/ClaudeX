@@ -583,3 +583,38 @@ class PoolTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate stable ID"):
             self.host_propose("again", dict(stored, body="A third copy."))
         self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+
+    def test_approval_refuses_an_entry_outside_its_topic_file(self):
+        # CORE-2: a topic file renamed by hand must not end with a second copy of the ID.
+        self.approved("first", entry(id="alpha", topic="alpha", type="lesson"))
+        repository.git(self.repo, "mv", "experiences/general/alpha.md", "experiences/general/renamed.md")
+        repository.git(self.repo, "commit", "-qm", "Rename a topic file by hand")
+        self.commit_topic("memory/elsewhere.md", entry(id="beta", topic="beta", type="lesson"))
+        head = repository.head(self.repo)
+        for ident, path in (("alpha", "experiences/general/renamed.md"), ("beta", "memory/elsewhere.md")):
+            self.host_propose("fix-" + ident, entry(id=ident, topic=ident, type="lesson", body="Corrected."))
+            review = self.run_action("preview", event_id="fix-" + ident)
+            with self.assertRaisesRegex(ValueError, path):
+                self.run_action("approve", event_id="fix-" + ident, digest=review["digest"])
+            self.assertEqual(self.locate(ident), path)
+        self.assertEqual(repository.head(self.repo), head)
+        repository.git(self.repo, "mv", "experiences/general/renamed.md", "experiences/general/alpha.md")
+        repository.git(self.repo, "commit", "-qm", "Restore the topic file name")
+        review = self.run_action("preview", event_id="fix-alpha")
+        self.run_action("rebase", event_id="fix-alpha", digest=review["digest"])
+        self.run_action("approve", event_id="fix-alpha", digest=self.run_action("preview", event_id="fix-alpha")["digest"])
+        self.assertEqual(self.locate("alpha"), "experiences/general/alpha.md")
+
+    def test_approval_refuses_a_destination_holding_misplaced_entries(self):
+        # CORE-2: entries in the destination match its file name (topic) and folder (type and primary domain).
+        self.commit_topic("rules/export.md", entry(id="stray", type="lesson"))
+        self.commit_topic("rules/misc.md", entry(id="odd", topic="other"))
+        self.commit_topic("experiences/engineering/notes.md", entry(id="far", topic="notes", type="lesson", domains=["research"]))
+        head = repository.head(self.repo)
+        for event, item in (("rule", entry()), ("misc", entry(id="misc", topic="misc")),
+                            ("lesson", entry(id="win", topic="notes", type="lesson", domains=["engineering"]))):
+            self.host_propose(event, item)
+            review = self.run_action("preview", event_id=event)
+            with self.assertRaisesRegex(ValueError, "holds entries"):
+                self.run_action("approve", event_id=event, digest=review["digest"])
+        self.assertEqual(repository.head(self.repo), head)
