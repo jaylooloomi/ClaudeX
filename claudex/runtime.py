@@ -77,6 +77,23 @@ def default_root(env=None):
     return root / "claudex"
 
 
+def product_roots(product=None):
+    """The running product, plus the checkout that claudex/_origin.json records when it is a runtime snapshot.
+    Checks that keep state, targets and memory out of the product cover every returned folder (design 4.1)."""
+    product = Path(repository.PRODUCT if product is None else product).resolve()
+    origin = product / "claudex" / ORIGIN
+    if not origin.exists() and not origin.is_symlink():
+        return [product]
+    try:
+        data = None if origin.is_symlink() else json.loads(origin.read_bytes())
+    except (OSError, ValueError):
+        data = None
+    require(isinstance(data, dict) and set(data) == {"checkout", "commit"} and isinstance(data["checkout"], str)
+            and os.path.isabs(data["checkout"]) and data["commit"] == product.name,
+            "invalid product origin in claudex/" + ORIGIN + "; reinstall the runtime")
+    return [product, Path(data["checkout"]).resolve()]
+
+
 def _folder(value, name):
     require(isinstance(value, (str, Path)) and Path(value).is_absolute() and ".." not in Path(value).parts,
             f"give the {name} as an absolute folder")
@@ -87,7 +104,7 @@ def _places(args, repo):
     """The checkout and the install root; the root stays apart from the product, checkout and memory, outside Git."""
     checkout = _folder(args.get("checkout", repository.PRODUCT), "checkout")
     root = _folder(args["root"], "root") if "root" in args else default_root()
-    guarded = [checkout, repository.PRODUCT] + ([repo] if repo is not None else [])
+    guarded = [checkout, *product_roots()] + ([repo] if repo is not None else [])
     require(not any(within(root, place) or within(place, root) for place in guarded),
             "keep the runtime root apart from the product, the checkout and the memory repository")
     require(not any((place / ".git").exists() for place in (root, *root.parents)), "keep the runtime root outside Git")
@@ -312,3 +329,10 @@ def runtime_apply(args, repo=None):
             _write(runtime / RECEIPT, receipt)
         plan.update(module=module, receipt=str(runtime / RECEIPT))
         return plan
+
+
+def dispatch(action, repo, context, args):
+    """Owner CLI entry for runtime-plan (read-only) and runtime-apply; repo only joins the overlap check."""
+    require(context.get("actor", "owner") == "owner", "environment management requires the owner CLI")
+    require(action in ("runtime-plan", "runtime-apply"), "unknown runtime action")
+    return (runtime_apply if action == "runtime-apply" else runtime_plan)(args, repo)

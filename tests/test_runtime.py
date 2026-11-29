@@ -228,6 +228,54 @@ class RuntimeTests(unittest.TestCase):
             runtime.runtime_plan(self.args(self.first), repo=self.root.parent)
         self.assertFalse(self.root.parent.exists())
 
+    def test_product_roots_add_the_origin_checkout_inside_a_snapshot(self):
+        self.install(self.first)
+        product = self.root / "product" / self.first
+        self.assertEqual(runtime.product_roots(self.checkout), [self.checkout])
+        self.assertEqual(runtime.product_roots(product), [product, self.checkout])
+        self.assertEqual(runtime.product_roots(), [repository.PRODUCT])
+        origin = product / "claudex" / runtime.ORIGIN
+        for text in ("{", "[]", json.dumps({"checkout": "relative", "commit": self.first}),
+                     json.dumps({"checkout": str(self.checkout), "commit": "0" * 40})):
+            origin.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "product origin", msg=text):
+                runtime.product_roots(product)
+
+    @unittest.skipUnless((repository.PRODUCT / ".git").exists(), "needs the ClaudeX Git checkout")
+    def test_this_checkout_installs_and_runs_from_its_snapshot(self):
+        head = repository.head(repository.PRODUCT)
+        args = {"commit": head, "root": str(self.root)}
+        result = runtime.runtime_apply(dict(args, plan_id=runtime.runtime_plan(args)["plan_id"]))
+        self.assertTrue(result["ok"], result)
+        product = self.root / "product" / head
+        self.assertEqual(Path(result["module"]), product / "claudex" / "__init__.py")
+        self.assertEqual(runtime.product_roots(product), [product, repository.PRODUCT])
+        run = subprocess.run([result["interpreter"], "-I", "-m", "claudex", "--version"], cwd=self.root, env=ENV,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual((run.returncode, run.stdout.split()[:1]), (0, ["claudex"]), run.stderr)
+
+    def test_runtime_root_stays_apart_from_the_origin_checkout(self):
+        # Running from a snapshot, the checkout recorded in _origin.json is product too.
+        origin = self.base / "area" / "origin-checkout"
+        origin.mkdir(parents=True)
+        with mock.patch.object(runtime, "product_roots", return_value=[repository.PRODUCT, origin]):
+            for root in (origin / "state", origin.parent):
+                with self.assertRaisesRegex(ValueError, "apart", msg=root):
+                    runtime.runtime_plan(self.args(self.first, root=str(root)))
+            self.assertTrue(runtime.runtime_plan(self.args(self.first))["ok"])
+
+    def test_dispatch_serves_the_owner_cli_actions(self):
+        owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global"], "read_only": False, "revisions": {}}
+        memory = self.base / "memory"
+        plan = runtime.dispatch("runtime-plan", memory, owner, self.args(self.first))
+        self.assertTrue(runtime.dispatch("runtime-apply", memory, owner, self.args(self.first, plan_id=plan["plan_id"]))["ok"])
+        with self.assertRaisesRegex(ValueError, "owner"):
+            runtime.dispatch("runtime-plan", memory, dict(owner, actor="host"), self.args(self.first))
+        with self.assertRaisesRegex(ValueError, "unknown runtime action"):
+            runtime.dispatch("runtime-remove", memory, owner, self.args(self.first))
+        with self.assertRaisesRegex(ValueError, "apart"):
+            runtime.dispatch("runtime-plan", self.root.parent, owner, self.args(self.first))
+
     @unittest.skipUnless(os.name == "nt", "the default root is %LOCALAPPDATA% on Windows")
     def test_default_root_is_localappdata_claudex(self):
         self.assertEqual(runtime.default_root({"LOCALAPPDATA": "C:\\Users\\Synthetic\\AppData\\Local"}),
