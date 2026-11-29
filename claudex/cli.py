@@ -36,6 +36,8 @@ RUNTIME = {"runtime-plan", "runtime-apply"}
 FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "root": RUNTIME,
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
+# With the hooks configuration, MCP resolves the project on every call (design 3.10).
+CONFIGURED = {"mcp"}
 
 
 def dispatch(action, repo, context, args):
@@ -145,7 +147,10 @@ def main(argv=None):
     parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
     parser.add_argument("--root", help="runtime-plan/apply: the install root (default: %%LOCALAPPDATA%%/claudex)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
+    parser.add_argument("--config", type=Path, help="mcp, hook-status: the Claude Code hooks.json")
     opts = parser.parse_args(argv)
+    if opts.config is not None and opts.action not in CONFIGURED:
+        parser.error(f"--config applies to {', '.join(sorted(CONFIGURED))} only")
     if opts.repo is None and opts.action not in RUNTIME:
         parser.error("the following arguments are required: --repo")
     if os.environ.get("CLAUDECODE") and opts.action not in UNGUARDED:
@@ -169,7 +174,7 @@ def main(argv=None):
         repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
         if opts.action == "mcp":
             from .mcp import serve
-            serve(repo, context, opts.read_only)
+            serve(repo, context, opts.read_only, opts.config)
             return 0
         if interactive and not _terminal():
             raise ValueError("review needs the decisions with --file or --json, or a terminal for interactive review")
