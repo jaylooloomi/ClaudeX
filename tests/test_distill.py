@@ -379,5 +379,105 @@ class CallTest(unittest.TestCase):
         kernel.CloseHandle(handle)
 
 
+METHOD = {k: f"{k} for the export workflow" for k in ("goal", "prerequisites", "inputs", "steps", "decisions", "details",
+                                                       "human", "outputs", "acceptance", "exceptions")}
+LONG_PATH = "src/alpha/beta/gamma/delta/epsilon/zeta/eta/theta/iota/kappa/lambda/export.py"
+EXCERPT = ("<untrusted_transcript_excerpt>\n[owner] please always run the full export check before you tell me that "
+           "the job is finished today\n[owner] 以後每次交付前都要先完整執行匯出檢查並確認欄位數量與範例檔完全一致才回報完成\n"
+           f"[tool] Read {LONG_PATH}\n</untrusted_transcript_excerpt>")
+
+
+def candidate(**changes):
+    return dict(dict(target_id=None, slug="export-check", type="lesson", domains=["engineering"], topic="export",
+                     title="Verify exports before reporting", body="Run the export check, then report the result.",
+                     why="An unchecked export shipped with a missing column.", applies="CSV exports", excludes="drafts",
+                     evidence_note="The check passed after the fix.", ambiguous=False, method=None, related_ids=[]),
+                **changes)
+
+
+class ValidateTest(unittest.TestCase):
+    facts = {"kind": "stop", "files": [LONG_PATH], "checks": [{"pattern": "unittest", "status": "passed"}],
+             "trigger": None, "version": "2.1.309"}
+
+    def check(self, kind, *candidates, passed="g1", known=(), related=()):
+        output = {"decision": "propose", "reason": "lesson", "candidates": list(candidates)}
+        return distill.check(output, kind, passed, EXCERPT, self.facts, set(known), set(related))
+
+    def test_check_keeps_valid_candidates_within_the_window_budget(self):
+        self.assertEqual(distill.check({"decision": "none", "reason": "routine", "candidates": []}, "stop", "g1",
+                                       EXCERPT, self.facts, set(), set()), ([], []))
+        kept, rejected = self.check("stop", candidate(), candidate(slug="second"))
+        self.assertEqual((kept, rejected), ([candidate()], []))
+        kept, _ = self.check("handoff", candidate(type="decision"), candidate(slug="second"), passed="g2")
+        self.assertEqual([c["slug"] for c in kept], ["export-check", "second"])
+        self.assertEqual(distill.LIMITS, {"stop": 1, "handoff": 2, "correction": 1})
+
+    def test_type_whitelists_and_method_completeness(self):
+        self.assertEqual(self.check("correction", candidate(type="method", method=METHOD), passed="g3")[1],
+                         [{"index": 0, "fields": ["type"]}])
+        self.assertEqual(self.check("stop", candidate(type="progress"))[1], [{"index": 0, "fields": ["type"]}])
+        kept, _ = self.check("stop", candidate(type="method", method=METHOD))
+        self.assertEqual((kept[0]["type"], kept[0]["method"]), ("method", METHOD))
+        partial = dict(METHOD, human="")
+        kept, _ = self.check("handoff", candidate(type="method", method=partial), passed="g2")
+        self.assertEqual((kept[0]["type"], kept[0]["method"]), ("lesson", None))
+        kept, _ = self.check("stop", candidate(type="method", method=None))
+        self.assertEqual(kept[0]["type"], "lesson")
+        self.assertEqual(self.check("stop", candidate(type="template"), passed="g3")[1], [{"index": 0, "fields": ["type"]}])
+        kept, _ = self.check("stop", candidate(type="acceptance", method=METHOD))
+        self.assertIsNone(kept[0]["method"])
+
+    def test_verbatim_guard_covers_every_text_field(self):
+        copied = "please always run the full export check before you tell me that the job"
+        cjk = "每次交付前都要先完整執行匯出檢查並確認欄位數量與範例檔完全一致"
+        cases = [(candidate(body=f"Note: {copied}."), ["body"]), (candidate(why=cjk), ["why"]),
+                 (candidate(body=f"Use `{copied}` here."), ["body"]),
+                 (candidate(type="method", method=dict(METHOD, steps=copied)), ["method.steps"]),
+                 (candidate(body=f"Read {LONG_PATH} first."), ["body"])]
+        for item, fields in cases:
+            self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], fields)
+        kept, _ = self.check("stop", candidate(body=f"Read `{LONG_PATH}` first."))
+        self.assertEqual(kept[0]["body"], f"Read `{LONG_PATH}` first.")
+        kept, _ = self.check("stop", candidate(body="please always run tests"))
+        self.assertEqual(len(kept), 1)
+
+    def test_blobs_separators_reserved_names_and_redaction(self):
+        b64 = "QmFzZTY0IGVuY29kZWQgdGV4dCB0aGF0IGlzIGxvbmc9PQ1x"
+        for item, fields in ((candidate(body="key " + b64), ["body"]), (candidate(applies="sha " + "a1" * 20), ["applies"]),
+                             (candidate(title="zero" + chr(0x200B) + "width"), ["title"]),
+                             (candidate(topic="con"), ["topic"]), (candidate(topic="cc-auto"), ["topic"]),
+                             (candidate(topic="Bad Topic"), ["topic"]), (candidate(domains=["nul"]), ["domains"]),
+                             (candidate(domains=["cc-x"]), ["domains"]), (candidate(domains=["a", "a"]), ["domains"]),
+                             (candidate(title="x" * 81), ["title"]), (candidate(slug="Bad"), ["slug"]),
+                             ({k: v for k, v in candidate().items() if k != "why"}, ["fields"]),
+                             (candidate(target_id="unknown"), ["target_id"])):
+            self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], item)
+        kept, _ = self.check("stop", candidate(body="one" + chr(0x2028) + "two" + chr(0x85) + "three\r\nfour",
+                                               why="mail owner@example.com", excludes="see C:/Users/User/proj/x.md",
+                                               applies="src/claudex/worker/tests/fixtures/data/output/files"))
+        self.assertEqual(kept[0]["body"], "onetwothree\nfour")
+        self.assertEqual((kept[0]["why"], kept[0]["excludes"]), ("mail [email]", "see ~/proj/x.md"))
+        kept, _ = self.check("stop", candidate(domains=[], target_id="known", related_ids=["rel", "ghost", "known"]),
+                             known={"known"}, related={"rel", "known"})
+        self.assertEqual((kept[0]["domains"], kept[0]["target_id"], kept[0]["related_ids"]), ([], "known", ["rel", "known"]))
+        self.assertEqual(self.check("stop", "not an object")[1], [{"index": 0, "fields": ["fields"]}])
+
+    def test_facts_and_prompt(self):
+        window = {"version": "2.1.309"}
+        found = {"files": ["C:/Users/User/proj/export.py"], "checks": [{"pattern": "unittest", "status": "passed"}]}
+        facts = distill.facts("handoff", found, window, "manual")
+        self.assertEqual(facts, {"kind": "handoff", "files": ["~/proj/export.py"], "checks": found["checks"],
+                                 "trigger": "manual", "version": "2.1.309"})
+        text = distill.prompt(facts, EXCERPT, [{"id": "a", "title": "T", "type": "lesson", "scope": "global",
+                                                "body": "b" * 900}], ["export"], [("x-1", "Earlier")])
+        self.assertTrue(text.startswith("Job kind: handoff\n"))
+        self.assertIn('"files":["~/proj/export.py"]', text)
+        self.assertIn('"body":"' + "b" * 400 + '"', text)
+        self.assertNotIn("b" * 401, text)
+        self.assertIn('Existing topics: ["export"]', text)
+        self.assertIn('[["x-1","Earlier"]]', text)
+        self.assertTrue(text.endswith(EXCERPT))
+
+
 if __name__ == "__main__":
     unittest.main()

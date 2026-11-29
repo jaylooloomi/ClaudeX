@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from . import pool
+from . import layout, pool
 
 
 MAX_LINE = 1 << 20
@@ -516,3 +516,128 @@ def call(config, text, base, run_id, timeout=None):
         return {"state": "retry", "error": "output-unparsable"}
     return {"state": "ok", "output": reply["structured_output"], "cost": reply.get("total_cost_usd"),
             "usage": reply.get("usage"), "leak": leak}
+
+
+LIMITS = {"stop": 1, "handoff": 2, "correction": 1}
+ALLOWED = {"stop": {"lesson", "method", "template", "acceptance", "decision"},
+           "handoff": {"decision", "project-context", "lesson", "method", "template"},
+           "correction": {"preference", "collaboration-rule", "judgment-principle", "acceptance", "lesson"}}
+TEXTS = {"title": 80, "body": 1500, "why": 300, "applies": 200, "excludes": 200, "evidence_note": 300}
+SEPARATORS = {0x2028: None, 0x2029: None, 0x85: None}
+WORDS = re.compile(r"[A-Za-z0-9]+")
+CJK_RUN = re.compile(CJK.pattern + "+")
+BACKTICKS = re.compile(r"`([^`\n]+)`")
+BLOB = re.compile(r"[A-Za-z0-9+/_-]{40,}")
+HEX = re.compile(r"[0-9a-fA-F]{40,}")
+COPY_WORDS, COPY_CJK = 12, 24
+
+
+def facts(kind, found, window, trigger=None):
+    """Python-computed, redacted facts: changed files, verification patterns with their status, trigger, version."""
+    return {"kind": kind, "files": [redact(path) for path in found["files"]], "checks": found["checks"],
+            "trigger": trigger, "version": window.get("version")}
+
+
+def prompt(facts, excerpt, entries, topics, submitted):
+    """The distiller's stdin: facts, up to 5 related entries, up to 20 topics, this session's submissions, excerpt."""
+    related = [{k: entry[k][:400] if k == "body" else entry[k] for k in ("id", "type", "scope", "title", "body")}
+               for entry in entries[:5]]
+    return (f"Job kind: {facts['kind']}\nFacts: {pool.canonical(facts)}\n"
+            f"Related approved entries: {pool.canonical(related)}\nExisting topics: {pool.canonical(list(topics)[:20])}\n"
+            f"Already submitted this session: {pool.canonical([list(s) for s in submitted])}\n{excerpt}")
+
+
+def _grams(text):
+    words = WORDS.findall(text.lower())
+    grams = {tuple(words[n:n + COPY_WORDS]) for n in range(len(words) - COPY_WORDS + 1)}
+    for run in CJK_RUN.findall(text):
+        grams |= {run[n:n + COPY_CJK] for n in range(len(run) - COPY_CJK + 1)}
+    return grams
+
+
+def _blob(text):
+    return bool(HEX.search(text)) or any(re.search(r"\d", m) and re.search(r"[a-z]", m) and re.search(r"[A-Z]", m)
+                                          for m in BLOB.findall(text))
+
+
+def _shape(item):
+    """Schema check of one candidate; returns the failing field names."""
+    if not isinstance(item, dict) or set(item) != set(CANDIDATE["properties"]):
+        return ["fields"]
+    bad = [k for k, n in TEXTS.items() if not isinstance(item[k], str) or len(item[k]) > n]
+    bad += [] if isinstance(item["slug"], str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,72}", item["slug"]) else ["slug"]
+    bad += [] if isinstance(item["type"], str) else ["type"]
+    bad += [] if isinstance(item["topic"], str) else ["topic"]
+    bad += [] if isinstance(item["domains"], list) and len(item["domains"]) <= 5 else ["domains"]
+    bad += [] if type(item["ambiguous"]) is bool else ["ambiguous"]
+    bad += [] if item["target_id"] is None or isinstance(item["target_id"], str) else ["target_id"]
+    bad += [] if isinstance(item["related_ids"], list) and all(isinstance(x, str) for x in item["related_ids"]) else ["related_ids"]
+    method = item["method"]
+    bad += [] if method is None or (isinstance(method, dict) and all(isinstance(v, str) and len(v) <= 600
+                                                                      for v in method.values())) else ["method"]
+    return bad
+
+
+def _name(value):
+    return isinstance(value, str) and pool.SLUG.fullmatch(value) and not layout.reserved_name(value) \
+        and not value.startswith("cc-")
+
+
+def _candidate(item, kind, passed, excerpt, exact, known, related):
+    """One candidate cleaned in design 3.7 order, or the names of the fields that fail."""
+    bad = _shape(item)
+    if bad:
+        return None, bad
+    item = dict(item)
+    clean = lambda text: re.sub(r"\r\n?", "\n", text.translate(SEPARATORS)).strip()
+    for key in TEXTS:
+        item[key] = clean(item[key])
+    if item["method"] is not None:
+        item["method"] = {k: clean(v) for k, v in item["method"].items()}
+    fields = {k: item[k] for k in TEXTS} | {f"method.{k}": v for k, v in (item["method"] or {}).items()}
+    bad = [k for k, v in fields.items() if pool.INVISIBLE.search(v)]
+    if bad:
+        return None, bad
+    if item["type"] not in ALLOWED[kind] or (item["type"] in {"method", "template"} and passed not in {"g1", "g2"}):
+        return None, ["type"]
+    if item["type"] != "method":
+        item["method"] = None
+    elif not (isinstance(item["method"], dict) and set(item["method"]) == pool.METHOD and all(item["method"].values())):
+        item["type"], item["method"] = "lesson", None
+    fields = {k: item[k] for k in TEXTS} | {f"method.{k}": v for k, v in (item["method"] or {}).items()}
+    domains = item["domains"]
+    bad = ([] if _name(item["topic"]) else ["topic"]) + (
+        [] if all(_name(d) for d in domains) and len(set(domains)) == len(domains) else ["domains"])
+    if bad:
+        return None, bad
+    seen = _grams(excerpt)
+    bad = [k for k, v in fields.items() if _grams(BACKTICKS.sub(lambda m: " " if m.group(1) in exact else m.group(0), v)) & seen
+           or _blob(v)]
+    if bad:
+        return None, bad
+    if item["target_id"] is not None and item["target_id"] not in known:
+        return None, ["target_id"]
+    for key in TEXTS:
+        item[key] = redact(item[key])
+    if item["method"]:
+        item["method"] = {k: redact(v) for k, v in item["method"].items()}
+    item["related_ids"] = [x for x in dict.fromkeys(item["related_ids"]) if x in related]
+    return item, []
+
+
+def check(output, kind, passed, excerpt, facts, known, related):
+    """Validate the distiller's answer: (cleaned candidates within the window budget, [{index, fields}] rejected).
+
+    known holds the HEAD entry IDs inside the capture scope (target_id); related holds the IDs given to the model.
+    """
+    if not isinstance(output, dict) or output.get("decision") != "propose" or not isinstance(output.get("candidates"), list):
+        return [], []
+    exact = set(facts.get("files", [])) | {c["pattern"] for c in facts.get("checks", [])}
+    kept, rejected = [], []
+    for index, item in enumerate(output["candidates"][:LIMITS[kind]]):
+        cleaned, bad = _candidate(item, kind, passed, excerpt, exact, known, related)
+        if bad:
+            rejected.append({"index": index, "fields": bad})
+        else:
+            kept.append(cleaned)
+    return kept, rejected
