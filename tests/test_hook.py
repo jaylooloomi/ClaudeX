@@ -599,10 +599,10 @@ class HookTest(unittest.TestCase):
         self.prompt("請把輸出檔名改成小寫")
         self.worker.spawn.assert_not_called()
         # A worker that already runs is told apart from a fresh start in the hook log.
-        self.worker.spawn.return_value, self.worker.running = False, Mock(return_value=True)
+        self.worker.spawn.return_value = None
         self.call("SessionEnd", self.payload("SessionEnd", reason="other"))
         self.assertEqual(self.records()[-1]["codes"], ["worker-running"])
-        self.worker.running.return_value = False
+        self.worker.spawn.return_value = False
         self.call("SessionEnd", self.payload("SessionEnd", reason="other"))
         self.assertEqual(self.records()[-1]["codes"], ["worker-not-started"])
 

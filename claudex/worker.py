@@ -65,13 +65,13 @@ def load(config_path):
 
 def spawn(config_path):
     """Start the detached, windowless worker from the runtime's pythonw.exe as `-m claudex.hook --worker`
-    (design 3.6); False when it cannot start or a worker already runs."""
+    (design 3.6); None when a worker already runs, False when it cannot start."""
     try:
         config = load(config_path)
         state = Path(config["state"])
         state.mkdir(parents=True, exist_ok=True)
         if running(state):
-            return False
+            return None
         exe = (Path(config["runtime"]) / "Scripts" / "pythonw.exe" if config.get("runtime")
                else Path(sys.executable).with_name("pythonw.exe"))  # the hook runs as <runtime>/Scripts/python.exe
         subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.hook", "--worker", "--config", str(config_path)],

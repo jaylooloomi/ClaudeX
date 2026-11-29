@@ -61,9 +61,9 @@ class SpawnTest(Base):
         self.assertNotIn("CLAUDECODE", options["env"])
         self.assertTrue(self.state.is_dir())
         with patch.object(worker.subprocess, "Popen", side_effect=OSError("missing")):
-            self.assertFalse(worker.spawn(self.config_path))
+            self.assertIs(worker.spawn(self.config_path), False)
         self.config_path.write_text("{broken", encoding="utf-8")
-        self.assertFalse(worker.spawn(self.config_path))
+        self.assertIs(worker.spawn(self.config_path), False)
 
 
 class ConfigTest(Base):
@@ -97,7 +97,7 @@ class LockTest(Base):
                 self.assertFalse(other)
             self.assertTrue(worker.running(self.state))
             with patch.object(worker.subprocess, "Popen") as popen:
-                self.assertFalse(worker.spawn(self.config_path))
+                self.assertIsNone(worker.spawn(self.config_path))
             popen.assert_not_called()
             self.assertEqual(worker.status(self.config, now=1000.0 + 899)["worker"], "running")
             self.assertEqual(worker.status(self.config, now=1000.0 + 901)["worker"], "worker-stuck")

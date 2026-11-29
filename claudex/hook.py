@@ -288,13 +288,12 @@ def _spool(run, session, kind, record):
 
 def _spawn(run):
     """Line 6b's worker.spawn starts the single background worker; a failure is noted, never raised.
-    spawn answers False both when a worker already runs and when none could start: the log tells them apart."""
+    spawn's own answer tells a running worker (None) from one that could not start (False); probing the lock again
+    here could make a worker that is just starting give up as busy."""
     try:
         from . import worker
-        if worker.spawn(run.config_path):
-            run.codes.append("worker-spawn")
-        else:
-            run.codes.append("worker-running" if run.state and worker.running(run.state) else "worker-not-started")
+        started = worker.spawn(run.config_path)
+        run.codes.append("worker-spawn" if started else "worker-running" if started is None else "worker-not-started")
     except Exception as exc:
         run.codes.append("worker-" + type(exc).__name__)
 
