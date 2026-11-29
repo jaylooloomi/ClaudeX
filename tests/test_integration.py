@@ -30,7 +30,7 @@ class IntegrationTest(unittest.TestCase):
         return repository.dispatch(action, repo, OWNER, args)
 
     def approve(self, repo, item):
-        pool.dispatch("propose", repo, dict(OWNER, actor="host"), {"event_id": item["id"], "entry": item})
+        pool.dispatch("propose", repo, dict(OWNER, actor="host", channel="mcp"), {"event_id": item["id"], "entry": item})
         review = pool.dispatch("preview", repo, OWNER, {"event_id": item["id"]})
         return pool.dispatch("approve", repo, OWNER, {"event_id": item["id"], "digest": review["digest"]})
 

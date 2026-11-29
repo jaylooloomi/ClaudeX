@@ -19,7 +19,7 @@ from claudex import pool
 for n in range(5):
     item = dict(id=f"w{sys.argv[2]}-{n}", topic="export", type="lesson", scope="global", title="t", body="b",
                 source_ref="s", why="w", applies="a", excludes="", evidence="e")
-    pool.dispatch("propose", Path(sys.argv[1]), {"actor": "host", "scopes": ["global"], "lock_wait": 30},
+    pool.dispatch("propose", Path(sys.argv[1]), {"actor": "host", "channel": "mcp", "scopes": ["global"], "lock_wait": 30},
                   {"event_id": item["id"], "entry": item})
 print("done")
 """
@@ -38,7 +38,7 @@ class PoolTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name) / "memory"
         self.owner = {"actor": "owner", "scopes": ["global", "project:demo"]}
-        self.host = dict(self.owner, actor="host")
+        self.host = dict(self.owner, actor="host", channel="mcp")
         repository.dispatch("init", self.repo, self.owner, {})
 
     def run_action(self, action, **args):
@@ -377,7 +377,7 @@ class PoolTest(unittest.TestCase):
 
     def test_hidden_id_answers_like_absent_and_needs_new_id(self):
         self.approved("seed", entry(scope="project:demo"))
-        host = {"actor": "host", "scopes": ["global"]}
+        host = {"actor": "host", "channel": "mcp", "scopes": ["global"]}
         hidden = pool.dispatch("propose", self.repo, host, {"event_id": "probe", "entry": entry()})
         self.assertEqual(hidden, {"event_id": "probe", "id": "delivery", "status": "pending"})
         review = self.run_action("preview", event_id="probe")
@@ -412,13 +412,15 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(self.host_propose("routine", revised, intent="long-term")["status"], "approved")
 
     def test_reserved_event_prefixes_follow_the_write_channel(self):
-        contexts = {None: self.host, "owner-cli": dict(self.owner, channel="owner-cli"),
+        # undo- belongs to no write channel: only feedback-revert derives such a key, without this check.
+        self.assertIsNone(pool.RESERVED_EVENT_PREFIXES["undo-"])
+        contexts = {None: self.owner, "owner-cli": dict(self.owner, channel="owner-cli"),
                     **{name: dict(self.host, channel=name) for name in ("mcp", "inbox", "claude-code-hook")}}
         accepted = []
         for channel, context in contexts.items():
             for prefix, owner in pool.RESERVED_EVENT_PREFIXES.items():
                 proposal = {"event_id": prefix + (channel or "unnamed"), "entry": entry(body=prefix + str(channel))}
-                if channel == owner:
+                if owner is not None and channel == owner:
                     self.assertEqual(pool.dispatch("propose", self.repo, context, proposal)["status"], "pending")
                     accepted.append("event-" + proposal["event_id"] + ".json")
                 else:
@@ -426,19 +428,29 @@ class PoolTest(unittest.TestCase):
                         pool.dispatch("propose", self.repo, context, proposal)
         self.assertEqual(sorted(p.name for p in repository.private_dir(self.repo).glob("pool/event-*.json")), sorted(accepted))
 
+    def test_host_writes_need_a_named_string_channel(self):
+        bare = {key: value for key, value in self.host.items() if key != "channel"}
+        for context in (bare, dict(self.host, channel=None), dict(self.host, channel=["mcp"]),
+                        dict(self.host, channel=1), dict(self.host, channel={"mcp": 1})):
+            with self.assertRaisesRegex(ValueError, "channel", msg=repr(context.get("channel"))):
+                pool.dispatch("propose", self.repo, context, {"event_id": "probe", "entry": entry()})
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+        self.assertEqual(self.host_propose("probe", entry())["status"], "pending")
+
     def test_owner_feedback_keeps_its_undo_namespace(self):
         # CORE-12: a host cannot claim the event ID the owner's feedback revert derives.
         v1 = self.approved("a", entry())["version"]
         owner = dict(self.owner, channel="owner-cli")
         report = dict(id="delivery", version=v1, outcome="pass", attributable=True, evidence="fixture proof",
                       why="passed", context="export")
-        for event in ("cc-obs", "ib-obs"):
+        for event in ("cc-obs", "ib-obs", "undo-obs"):
             with self.assertRaisesRegex(ValueError, "reserved"):
                 pool.dispatch("feedback", self.repo, owner, dict(report, event_id=event))
         pool.dispatch("feedback", self.repo, owner, dict(report, event_id="obs"))
         squat = {"event_id": "undo-" + pool.digest("obs")[:40], "entry": entry(body="squatted")}
-        with self.assertRaisesRegex(ValueError, "reserved"):
-            pool.dispatch("propose", self.repo, dict(self.host, channel="mcp"), squat)
+        for context in (dict(self.host, channel="mcp"), owner):
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                pool.dispatch("propose", self.repo, context, squat)
         undo = pool.dispatch("feedback-revert", self.repo, owner, {"event_id": "obs", "why": "measurement invalid"})
         self.assertEqual((undo["event_id"], undo["status"]), (squat["event_id"], "approved"))
         self.assertEqual(self.run_action("feedback-list")["feedback"], [])
@@ -516,6 +528,35 @@ class PoolTest(unittest.TestCase):
                 self.run_action("reject", event_id=event, why="this channel waits for the owner")
         self.assertNotEqual(repository.head(self.repo), first)
 
+    def test_an_inbox_row_replayed_through_another_channel_still_waits(self):
+        # _auto reads the stored row's channel too: a replay through MCP cannot promote an inbox candidate.
+        first = self.approved("a", entry())["version"]
+        receipt = Path(self.temp.name) / "verified.json"
+        revised = entry(body="Confirm the file length is four bytes.", evidence="byte count: 4")
+        receipt.write_text(json.dumps(dict(id="delivery", scope="global", base=first, passed=True,
+                                           entry_digest=pool.digest(pool.validate(revised)),
+                                           evidence="four bytes present")))
+        self.run_action("authorize", id="delivery", receipt_file=str(receipt))
+        proposal = {"event_id": "older-inbox", "entry": revised, "intent": "long-term"}
+        self.assertEqual(pool.dispatch("propose", self.repo, dict(self.host, channel="inbox"), proposal)["status"],
+                         "pending")
+        replay = pool.dispatch("propose", self.repo, dict(self.host, channel="mcp"), proposal)
+        self.assertEqual(replay["status"], "pending")
+        self.assertEqual(repository.head(self.repo), first)
+
+    def test_feedback_text_refuses_invisible_characters(self):
+        # Feedback context feeds search exclusions, so it follows the candidate rule (pool.INVISIBLE).
+        v1 = self.approved("a", entry())["version"]
+        owner = dict(self.owner, channel="owner-cli")
+        report = dict(id="delivery", version=v1, outcome="inapplicable", attributable=False, evidence="",
+                      why="not this task", context="export")
+        for key in ("why", "context", "evidence"):
+            with self.assertRaisesRegex(ValueError, "invisible", msg=key):
+                pool.dispatch("feedback", self.repo, owner, dict(report, event_id="hidden-" + key,
+                                                                 **{key: "ex\u200bport"}))
+        self.assertEqual(repository.head(self.repo), v1)
+        pool.dispatch("feedback", self.repo, owner, dict(report, event_id="plain", why="line\u2028break"))
+
     def test_distiller_candidate_with_domains_is_accepted(self):
         candidate = {
             "event_id": "cc-" + pool.digest([1, "stop", "synthetic-session", "u-first", "u-last", 0])[:40],
@@ -540,9 +581,14 @@ class PoolTest(unittest.TestCase):
 
     def test_bad_domains_and_cc_topics_are_refused(self):
         for domains in ("engineering", [], ["Engineering"], ["con"], ["cc-hooks"], ["research", "research"],
-                        [f"area-{n}" for n in range(6)], [1], ["x" * 81]):
+                        [f"area-{n}" for n in range(6)], [1], ["x" * 81], ["x" * 33]):
             with self.assertRaisesRegex(ValueError, "domain", msg=repr(domains)):
                 pool.validate(entry(domains=domains))
+        # The cap keeps new paths short; a committed entry with a longer domain still reads.
+        self.assertEqual(pool.validate(entry(domains=["x" * 32]))["domains"], ["x" * 32])
+        self.assertEqual(pool.validate(dict(entry(domains=["x" * 40]), status="active",
+                                            approved_at="2026-11-28T20:00:00Z",
+                                            proposed_at="2026-11-28T19:59:00Z"), stored=True)["domains"], ["x" * 40])
         schema = mcp.TOOLS["propose"]["inputSchema"]
         for domains in ("engineering", [1]):
             with self.assertRaisesRegex(ValueError, "domains"):
@@ -633,8 +679,8 @@ class PoolTest(unittest.TestCase):
                                    title="Quote\n  paths", domains=["engineering", "research"]))
         self.approved("rule", entry())
         self.assertEqual(self.index(), layout.INDEX_HEADER
-                         + "\n## preferences/\n\n- `tone` Plain tone (global, General)\n"
-                         + "\n## rules/\n\n- `delivery` 檢查輸出 (global, General)\n"
+                         + "\n## preferences/\n\n- `tone` Plain tone (global)\n"
+                         + "\n## rules/\n\n- `delivery` 檢查輸出 (global)\n"
                          + "\n## workflows/\n\nNo active entries.\n"
                          + "\n## experiences/\n\n- `win` Quote paths (project:demo, Engineering)\n"
                          + "\n## memory/ (legacy)\n\n- `old` Legacy note (global, Operations)\n")

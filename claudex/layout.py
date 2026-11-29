@@ -1,5 +1,8 @@
 """Memory repository layout shared by the pool, search, restore and repository modules."""
+import os
+from pathlib import Path
 import re
+import tempfile
 
 # Device names Windows reserves in every directory, with or without an extension.
 WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"{p}{n}" for p in ("COM", "LPT") for n in range(10))})
@@ -18,6 +21,8 @@ GENERATED = ("MEMORY.md",)
 START_DOMAINS = ("engineering", "research", "product", "market", "business", "management", "operations")
 DEFAULT_DOMAIN = "general"
 DOMAIN_NAMES = {name: name.title() for name in (*START_DOMAINS, DEFAULT_DOMAIN)}
+# experiences/<domain>/<topic>.md stays well under MAX_PATH with core.longpaths off.
+MAX_DOMAIN = 32
 _NAME = r"[a-z0-9][a-z0-9_-]{0,79}"
 # Topic files: preferences|rules|workflows/<topic>.md, experiences/<domain>/<topic>.md, legacy memory/<topic>.md.
 TOPIC_PATH = re.compile(rf"(?:(?P<folder>preferences|rules|workflows|memory)|experiences/(?P<domain>{_NAME}))/(?P<topic>{_NAME})\.md\Z")
@@ -32,7 +37,16 @@ def reserved_name(name):
 
 def is_topic_path(path):
     match = TOPIC_PATH.fullmatch(path)
-    return bool(match) and not any(reserved_name(part or "") for part in match.group("domain", "topic"))
+    if not match or (match.group("domain") or "").startswith("cc-"):
+        return False  # cc- names belong to Claude Code capture; legacy cc- topics stay readable.
+    return not any(reserved_name(part or "") for part in match.group("domain", "topic"))
+
+
+def _component_ok(part):
+    """A path component Git and Windows both store as written."""
+    return not (part in ("", ".", "..") or part.casefold() == ".git" or "\\" in part or ":" in part
+                or any(ord(c) < 32 for c in part) or part[-1] in ". "
+                or reserved_name(part.split(".", 1)[0]))
 
 
 def primary_domain(item):
@@ -65,12 +79,15 @@ def build_tree(repo, base, changes):
     Directories appear as needed and disappear when empty. Only the object store is written;
     the index and the working tree stay untouched.
     """
-    from .repository import git  # Imported here so repository may import this module.
+    from . import repository  # Imported here so repository may import this module.
+    git = repository.git
+    if base is not None and not (isinstance(base, str) and base):
+        raise ValueError("tree base must be None or a commit or tree name")
     for path, data in changes.items():
         parts = path.split("/") if isinstance(path, str) else [""]
-        if (any(p in ("", ".", "..") or p.casefold() == ".git" or "\\" in p or any(ord(c) < 32 for c in p) for p in parts)
-                or not (data is None or isinstance(data, str))):
-            raise ValueError("tree changes need relative POSIX paths and text or None")
+        if not all(_component_ok(p) for p in parts) or not (data is None or isinstance(data, str)):
+            raise ValueError("tree changes need relative POSIX paths Windows can store, and text or None")
+    blobs = _hash_blobs(repo, [data for data in changes.values() if data is not None])
 
     def write(tree, edits, keep):
         raw = git(repo, "ls-tree", "-z", tree) if tree else ""
@@ -85,7 +102,7 @@ def build_tree(repo, base, changes):
             elif data is None:
                 members.pop(name, None)
             else:
-                members[name] = "100644 blob " + git(repo, "hash-object", "-w", "--stdin", input_bytes=data.encode())
+                members[name] = "100644 blob " + blobs[data]
         for name, edits_below in nested.items():
             spec = members.get(name)
             if spec is not None and not spec.startswith("040000 tree "):
@@ -103,6 +120,28 @@ def build_tree(repo, base, changes):
     return write(base, changes, True)
 
 
+def _hash_blobs(repo, texts):
+    """{text: blob ID} for every text, written to the object store with one git call."""
+    from . import repository
+    texts = list(dict.fromkeys(texts))
+    if not texts:
+        return {}
+    if len(texts) == 1:
+        return {texts[0]: repository.git(repo, "hash-object", "-w", "--stdin", input_bytes=texts[0].encode())}
+    with tempfile.TemporaryDirectory(prefix="claudex-blobs-") as folder:
+        paths = []
+        for n, text in enumerate(texts):
+            path = Path(folder, f"{n}.blob")
+            path.write_bytes(text.encode())
+            paths.append(str(path))
+        # --no-filters: the bytes are stored as given, like --stdin, whatever core.autocrlf says.
+        ids = repository.git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths",
+                             input_bytes="".join(p + "\n" for p in paths).encode()).split()
+    if len(ids) != len(texts):
+        raise ValueError("git did not store every blob")
+    return dict(zip(texts, ids))
+
+
 def memory_index(entries):
     """MEMORY.md text for (path, entry) pairs: active entries by directory in a stable order, legacy last."""
     sections = {folder: [] for folder in (*MEMORY_DIRS, *LEGACY_DIRS)}
@@ -110,8 +149,12 @@ def memory_index(entries):
         if not is_topic_path(path):
             raise ValueError("the memory index lists topic files only: " + path)
         if item["status"] == "active":
-            domain = primary_domain(item)
-            line = f"- `{item['id']}` {' '.join(item['title'].split())} ({item['scope']}, {DOMAIN_NAMES.get(domain, domain)})"
+            # Preferences, rules and workflows need no domain; experiences/ always has a primary one.
+            label = item["scope"]
+            if item.get("domains") or path.startswith("experiences/"):
+                domain = primary_domain(item)
+                label += ", " + DOMAIN_NAMES.get(domain, domain)
+            line = f"- `{item['id']}` {' '.join(item['title'].split())} ({label})"
             sections[path.split("/")[0]].append((path, item["id"], line))
     text = INDEX_HEADER
     for folder, rows in sections.items():

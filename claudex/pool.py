@@ -31,7 +31,8 @@ SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0
 LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
 # Entry points set context["channel"] in-process; proposal arguments never can (design 2.11).
 CHANNELS = frozenset({"owner-cli", "mcp", "inbox", "claude-code-hook"})
-RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": "owner-cli"}
+# None: no write channel may use the prefix. feedback-revert derives its undo- key without this check.
+RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
 # C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
 INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
@@ -55,6 +56,20 @@ def now():
 
 def label(value, name):
     require(isinstance(value, str) and SLUG.fullmatch(value), f"invalid {name}")
+    return value
+
+
+def domains(value, new=False):
+    """1-5 distinct domain names; the first is the primary one and picks the experiences folder.
+
+    Search filters take the same names. A new entry's domains are capped at layout.MAX_DOMAIN characters.
+    """
+    require(isinstance(value, list) and 1 <= len(value) <= 5, "invalid domains; list 1-5 domain names")
+    for name in value:
+        label(name, "domain")
+        require(not layout.reserved_name(name) and not name.startswith("cc-"), "reserved domain name; choose another domain")
+        require(not new or len(name) <= layout.MAX_DOMAIN, f"domain names are at most {layout.MAX_DOMAIN} characters")
+    require(len(set(value)) == len(value), "invalid domains; list each domain once")
     return value
 
 
@@ -90,13 +105,7 @@ def validate(entry, stored=False):
         require(isinstance(items, list) and len(items) <= 32, f"invalid {key}")
         item[key] = list(dict.fromkeys(string(x, key, maximum=100) for x in items))
     if "domains" in item:
-        # The first domain is the primary one: it picks the experiences folder.
-        domains = item["domains"]
-        require(isinstance(domains, list) and 1 <= len(domains) <= 5, "invalid domains; list 1-5 domain names")
-        for name in domains:
-            label(name, "domain")
-            require(not layout.reserved_name(name) and not name.startswith("cc-"), "reserved domain name; choose another domain")
-        require(len(set(domains)) == len(domains), "invalid domains; list each domain once")
+        domains(item["domains"], new=not stored)
     for key in ("supersedes",):
         if key in item:
             label(item[key], key)
@@ -182,7 +191,8 @@ def _visible(context, scope):
 
 def _channel(context):
     channel = context.get("channel")
-    require(channel is None or channel in CHANNELS, "unknown write channel")
+    require(channel is None or (isinstance(channel, str) and channel in CHANNELS), "unknown write channel")
+    require(channel is not None or context.get("actor") != "host", "host writes need a write channel")
     return channel
 
 
@@ -190,7 +200,7 @@ def _event_id(value, context):
     """CORE-12: a reserved event ID prefix belongs to exactly one write channel."""
     event = label(value, "event_id")
     for prefix, channel in RESERVED_EVENT_PREFIXES.items():
-        require(not event.startswith(prefix) or _channel(context) == channel,
+        require(not event.startswith(prefix) or (channel is not None and _channel(context) == channel),
                 "event ID prefix is reserved for another write channel")
     return event
 
@@ -629,6 +639,8 @@ def _feedback(repo, context, args):
     item = dict(original, feedback=[*original.get("feedback", []), feedback])
     require(len(canonical(item).encode()) <= 65536 and not SECRET.search(canonical(feedback)),
             "feedback exceeds limits or contains sensitive content")
+    # Feedback context becomes a search exclusion label, so it follows the candidate rule.
+    require(not INVISIBLE.search(canonical(feedback)), "invisible or control character in feedback fields")
     return _reviewed_write(repo, context, event, original, item, "feedback", fingerprint) | {"effect": score}
 
 

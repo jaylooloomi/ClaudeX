@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from claudex import layout, pool, repository, restore
 
@@ -69,8 +70,12 @@ class LayoutTest(unittest.TestCase):
         for path in ("MEMORY.md", "RULES.md", "CLAUDE.md", "inbox/x.md", "skills/x.md", "experiences/windows-paths.md",
                      "experiences/a/b/c.md", "preferences/sub/tone.md", "memory/a/b.md", "rules/Export.md",
                      "rules/export.txt", "rules/.md", "/rules/export.md", "rules/con.md",
-                     "experiences/aux/notes.md", "experiences/engineering/nul.md"):
+                     "experiences/aux/notes.md", "experiences/engineering/nul.md",
+                     "experiences/cc-auto/notes.md"):
             self.assertFalse(layout.is_topic_path(path), path)
+        # Legacy cc- topics stay readable; only a cc- domain folder is refused.
+        for path in ("memory/cc-old.md", "rules/cc-check.md", "experiences/engineering/cc-note.md"):
+            self.assertTrue(layout.is_topic_path(path), path)
         match = layout.TOPIC_PATH.fullmatch("experiences/engineering/windows-paths.md")
         self.assertEqual(match.group("folder", "domain", "topic"), (None, "engineering", "windows-paths"))
         self.assertEqual(layout.TOPIC_PATH.fullmatch("memory/old.md").group("folder", "domain", "topic"),
@@ -89,14 +94,16 @@ class LayoutTest(unittest.TestCase):
             ("workflows/flow.md", item("flow", "method", "flow", status="superseded")),
             ("memory/old.md", item("old", "lesson", "old", domains=["operations"])),
             ("memory/old.md", item("retired", "lesson", "old", status="disabled")),
+            ("memory/old.md", item("plain", "lesson", "old")),
         ]
         expected = (layout.INDEX_HEADER
-                    + "\n## preferences/\n\n- `tone` Title tone (global, General)\n"
-                    + "\n## rules/\n\n- `check` Check output twice (project:demo, General)\n"
+                    + "\n## preferences/\n\n- `tone` Title tone (global)\n"
+                    + "\n## rules/\n\n- `check` Check output twice (project:demo)\n"
                     + "\n## workflows/\n\nNo active entries.\n"
                     + "\n## experiences/\n\n- `tools` Title tools (global, custom-area)\n"
                     + "- `win` Title win (global, Engineering)\n- `misc` Title misc (global, General)\n"
-                    + "\n## memory/ (legacy)\n\n- `old` Title old (global, Operations)\n")
+                    + "\n## memory/ (legacy)\n\n- `old` Title old (global, Operations)\n"
+                    + "- `plain` Title plain (global)\n")
         self.assertEqual(layout.memory_index(entries), expected)
         self.assertEqual(layout.memory_index(reversed(entries)), expected)
         self.assertTrue(layout.INDEX_HEADER.startswith("# MEMORY\n\n") and "RULES.md" in layout.INDEX_HEADER)
@@ -148,9 +155,35 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self.files(alone), {"notes.md": ("100644", b"x\n")})
         self.assertEqual(layout.build_tree(self.repo, alone, {"notes.md": None}), "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 
+    def test_build_tree_base_must_be_none_or_an_object_name(self):
+        for base in ("", 0, b"main", ["main"]):
+            with self.assertRaises(ValueError, msg=repr(base)):
+                layout.build_tree(self.repo, base, {"notes.md": "x\n"})
+
+    def test_build_tree_writes_all_blobs_with_one_git_call(self):
+        calls = []
+        real = repository.git
+
+        def git(repo, *args, **kwargs):
+            calls.append(args[0])
+            return real(repo, *args, **kwargs)
+
+        changes = {f"experiences/engineering/t{n}.md": f"lesson {n}\r\n" for n in range(6)}
+        changes["MEMORY.md"] = "# MEMORY\n"
+        with patch.object(repository, "git", git):
+            tree = layout.build_tree(self.repo, self.base, changes)
+        self.assertEqual(calls.count("hash-object"), 1)
+        files = self.files(tree)
+        for path, text in changes.items():
+            self.assertEqual(files[path], ("100644", text.encode()))
+
     def test_build_tree_refuses_unsafe_paths_and_special_files(self):
         for changes in ({"rules/export.md/inner.md": "x\n"}, {"tool.sh": "echo 2\n"}, {"tool.sh": None},
                         {"../escape.md": "x\n"}, {"rules//x.md": "x\n"}, {"/rules/x.md": "x\n"},
-                        {"rules/./x.md": "x\n"}, {".git/config": "x\n"}, {"rules/x.md\n": "x\n"}):
+                        {"rules/./x.md": "x\n"}, {".git/config": "x\n"}, {"rules/x.md\n": "x\n"},
+                        {"rules/x.md.": "x\n"}, {"rules./x.md": "x\n"}, {"rules/x.md ": "x\n"},
+                        {"rules /x.md": "x\n"}, {"rules/x:y.md": "x\n"}, {"rules/x.md:stream": "x\n"},
+                        {"rules/con.md": "x\n"}, {"Aux/x.md": "x\n"}, {"rules/LPT1": "x\n"},
+                        {"rules/nul.tar.gz": "x\n"}):
             with self.assertRaises(ValueError, msg=repr(changes)):
                 layout.build_tree(self.repo, self.base, changes)

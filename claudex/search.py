@@ -183,16 +183,7 @@ def _domains_arg(args):
     """The filter takes what an entry's domains field takes (pool.validate): 1-5 distinct domain names."""
     if "domains" not in args:
         return []
-    domains = args["domains"]
-    if not isinstance(domains, list) or not 1 <= len(domains) <= 5:
-        raise ValueError("invalid domains; list 1-5 domain names")
-    for name in domains:
-        pool.label(name, "domain")
-        if layout.reserved_name(name) or name.startswith("cc-"):
-            raise ValueError("reserved domain name; choose another domain")
-    if len(set(domains)) != len(domains):
-        raise ValueError("invalid domains; list each domain once")
-    return domains
+    return pool.domains(args["domains"])
 
 
 def _excluded(excludes, task):

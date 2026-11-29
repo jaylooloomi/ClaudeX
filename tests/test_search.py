@@ -381,10 +381,11 @@ class SearchTest(unittest.TestCase):
         # Reserved names cannot be checked out on Windows but can arrive in commits made elsewhere.
         strays = ("experiences/stray.md", "experiences/engineering/deep/nested.md", "preferences/sub/tone.md",
                   "workflows/Release.md", "rules/notes.txt", "rules/con.md", "experiences/aux/notes.md",
-                  "inbox/candidate.md", "MEMORY.md")
+                  "inbox/candidate.md", "MEMORY.md", "experiences/cc-auto/notes.md")
         changes = {path: pool.format_topic([record(f"stray-{n}", "stray")]) for n, path in enumerate(strays)}
-        commit = repository.git(self.repo, "commit-tree", layout.build_tree(self.repo, base, changes),
-                                "-p", base, "-m", "Synthetic stray files")
+        with patch.object(layout, "_component_ok", lambda part: part not in ("", ".", "..")):
+            tree = layout.build_tree(self.repo, base, changes)
+        commit = repository.git(self.repo, "commit-tree", tree, "-p", base, "-m", "Synthetic stray files")
         repository.git(self.repo, "update-ref", "HEAD", commit)
         self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery", "limit": 10})["results"]], ["real"])
         self.assertEqual(self.call("reindex", {})["topics"], 1)

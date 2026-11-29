@@ -127,7 +127,7 @@ class MemoryGitTests(unittest.TestCase):
         version = merged["version"]
         self.assertEqual(r.git(self.one, "show", "-s", "--format=%P", version), f"{version_a} {version_b}")
         # A clean merge regenerates the index from the merged topic files as well.
-        self.assertIn("## memory/ (legacy)\n\n- `alpha` alpha (global, General)\n- `beta` beta (global, General)\n",
+        self.assertIn("## memory/ (legacy)\n\n- `alpha` alpha (global)\n- `beta` beta (global)\n",
                       r.git_bytes(self.one, "show", version + ":MEMORY.md").decode())
         self.assertEqual(self.call("sync", self.two)["version"], version)
         self.assertEqual(self.call("sync", push=True, expected_remote=self.remote)["version"], version)
@@ -435,8 +435,10 @@ class MemoryGitTests(unittest.TestCase):
         base = r.head(self.one)
 
         def commit(changes=None, records=None):
-            tree = r.git(self.one, "mktree", "-z", input_bytes=records.encode()) if records else \
-                layout.build_tree(self.one, base, changes)
+            # Reserved names cannot be written by ClaudeX but can arrive in commits made elsewhere.
+            with patch.object(layout, "_component_ok", lambda part: part not in ("", ".", "..")):
+                tree = r.git(self.one, "mktree", "-z", input_bytes=records.encode()) if records else \
+                    layout.build_tree(self.one, base, changes)
             return r.git(self.one, "commit-tree", tree, "-p", base, "-m", "Synthetic tree")
 
         allowed = ["CLAUDE.md", "AGENTS.md", "RULES.md", ".gitignore", "MEMORY.md", "preferences/tone.md",
@@ -446,7 +448,7 @@ class MemoryGitTests(unittest.TestCase):
         r._check_tree(self.one, commit({path: "synthetic\n" for path in allowed}))
         for path in ("inbox/candidate.md", "notes.md", "TASKS.md", "skills", "experiences/windows.md",
                      "preferences/sub/tone.md", "rules/README.md", "memory/notes.txt", "experiences/aux/tools.md",
-                     "rules/con.md", "skills/.hidden/x.md", ".claudex/x.md"):
+                     "rules/con.md", "skills/.hidden/x.md", ".claudex/x.md", "experiences/cc-auto/tools.md"):
             with self.assertRaisesRegex(ValueError, "unapproved paths", msg=path):
                 r._check_tree(self.one, commit({path: "synthetic\n"}))
         target = r.git(self.one, "hash-object", "-w", "--stdin", input_bytes=b"MEMORY.md")

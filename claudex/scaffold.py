@@ -58,7 +58,7 @@ _RULES = """# RULES
 | `inbox/` | 收件匣：沒有 MCP 時寫入候選的唯一位置；列在 `.gitignore`，永不進 Git |
 
 - Markdown 主題檔是唯一真實來源；`MEMORY.md` 與搜尋索引都是可隨時重建的衍生資料。
-- 同一個目錄、同一個主題的條目放在同一個檔案。ID、主題與領域名稱以小寫英數字開頭，之後可用小寫英數字、`-`、`_`，最長 80 個字元。主題與領域名稱不得是 Windows 保留名（`con`、`prn`、`aux`、`nul`、`com0`–`com9`、`lpt0`–`lpt9`），新條目的主題與領域不得以 `cc-` 開頭。
+- 同一個目錄、同一個主題的條目放在同一個檔案。ID、主題與領域名稱以小寫英數字開頭，之後可用小寫英數字、`-`、`_`，最長 80 個字元；新條目的領域名稱最長 32 個字元，讓 `experiences/<領域>/<主題>.md` 在 Windows 未開長路徑時也存得下。主題與領域名稱不得是 Windows 保留名（`con`、`prn`、`aux`、`nul`、`com0`–`com9`、`lpt0`–`lpt9`），新條目的主題與領域不得以 `cc-` 開頭。
 - 主題檔開頭是 YAML 前置區，`entries` 底下每條條目一行 JSON（`body` 除外）；之後每條條目的內容以 `<!-- claudex-entry:<ID> -->` 開頭。`proposed_at` 與 `approved_at` 由 ClaudeX 在核准時寫入。完整範例（`experiences/engineering/windows-paths.md`）：
 
 ```text
@@ -72,6 +72,7 @@ _RULES = """# RULES
 ## 2. 讀取
 
 - 有 ClaudeX MCP 時，用 `search` 找相關條目，再用 `get` 依 ID 讀目前版本；兩者已依範圍過濾。
+- `search` 可加 `domains`（1–5 個領域名稱）只看相關領域：條目的主領域或任一關聯領域符合其中之一就列出；沒有 `domains` 的條目不符合任何領域過濾，`general` 也不代表「沒有領域」。`get` 與 `index` 不接受領域過濾。
 - 沒有 MCP 時，先讀 `MEMORY.md` 找相關主題，再直接讀 `preferences/`、`rules/`、`workflows/`、`experiences/` 與遷移前的 `memory/` 中的主題檔。
 - 只採用專案指引區塊（專案自己的 `CLAUDE.md` 或 `AGENTS.md` 中由 ClaudeX 管理的區塊）列出的範圍加上 `global`；沒有專案指引區塊時只用 `global`。
 - 忽略 `status` 不是 `active` 的條目（`disabled`、`superseded`）。

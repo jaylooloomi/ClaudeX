@@ -65,6 +65,18 @@ class McpScopeTests(unittest.TestCase):
         return session.visible_scopes(allowlist, self.env, sessions=self.home / ".claude" / "sessions",
                                       home=self.home, processes=lambda pid: None, pid=1)
 
+    def test_writes_are_stored_as_mcp_whatever_channel_the_launcher_passed(self):
+        live = mcp.Session(self.repo, {"actor": "host", "channel": "owner-cli", "scopes": ["global"],
+                                       "read_only": False, "revisions": {}}, False)
+        live.receive(INITIALIZE)
+        live.receive(READY)
+        result = self.call(live, "propose", {"event_id": "from-mcp", "entry": entry("from-mcp", "global")})
+        self.assertFalse(result.get("isError"), result)
+        row = json.loads((self.repo / ".git" / "claudex" / "pool" / "event-from-mcp.json").read_text(encoding="utf-8"))
+        self.assertEqual(row["channel"], "mcp")
+        squat = self.call(live, "propose", {"event_id": "undo-" + "0" * 40, "entry": entry("squat", "global")}, 3)
+        self.assertTrue(squat.get("isError"))
+
     def open(self, read_only=False):
         live = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": read_only, "revisions": {}},
                            read_only, config=self.config, resolve=self.resolve)
