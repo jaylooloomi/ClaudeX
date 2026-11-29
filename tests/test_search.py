@@ -1,5 +1,7 @@
+from contextlib import closing
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -7,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from claudex import pool, repository, search
+from claudex import layout, pool, repository, search
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -31,8 +33,9 @@ class SearchTest(unittest.TestCase):
         repository.dispatch("init", self.repo, self.owner, {})
         (self.repo / "memory").mkdir()
 
-    def save(self, topic, entries, commit=True):
-        path = self.repo / "memory" / (topic + ".md")
+    def save(self, topic, entries, commit=True, folder="memory"):
+        path = self.repo / folder / (topic + ".md")
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(pool.format_topic(entries), encoding="utf-8")
         if commit:
             repository.git(self.repo, "add", "--", str(path))
@@ -116,7 +119,7 @@ class SearchTest(unittest.TestCase):
         # A normal writable read builds the reusable cache. A read-only call
         # can use this exact revision without parsing topic files again.
         self.assertEqual(self.call("search", query), cold)
-        cache = private / "search-v1.sqlite3"
+        cache = private / search.INDEX_FILE
         before = (cache.stat().st_mtime_ns, cache.read_bytes())
         with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
             self.assertEqual(self.call("search", query, {**self.owner, "read_only": True}), cold)
@@ -132,7 +135,7 @@ class SearchTest(unittest.TestCase):
     def test_read_only_recovers_from_damaged_disposable_index(self):
         self.save("checks", [record("approved"), record("hidden", scope="project:other")])
         self.call("reindex", {})
-        cache = repository.private_dir(self.repo) / "search-v1.sqlite3"
+        cache = repository.private_dir(self.repo) / search.INDEX_FILE
         damaged = bytes(18) + b"\x01\x01" + bytes(100)
         cache.write_bytes(damaged)
         result = self.call("search", {"query": "delivery"}, {**self.owner, "read_only": True})
@@ -271,3 +274,69 @@ class SearchTest(unittest.TestCase):
         result = self.call("search", {"query": query})
         self.assertEqual(([r["id"] for r in result["results"]], result["truncated_terms"]), (["deliver"], dropped))
         self.assertEqual(self.call("export", {"query": query})["truncated_terms"], dropped)
+
+    def test_topics_in_new_and_legacy_directories_are_indexed(self):
+        # Approvals and layout-migrate write the new directories; legacy memory/ stays readable meanwhile.
+        placed = {"preferences": record("tone", "tone", type="preference"),
+                  "rules": record("check", "export", type="acceptance"),
+                  "workflows": record("release", "release", type="template"),
+                  "experiences/engineering": record("paths", "paths", domains=["engineering"]),
+                  "experiences/general": record("misc", "misc", type="decision"),
+                  "memory": record("legacy", "checks")}
+        for folder, item in placed.items():
+            self.save(item["topic"], [item], folder=folder)
+        paths = {item["id"]: f"{folder}/{item['topic']}.md" for folder, item in placed.items()}
+        found = self.call("search", {"query": "delivery", "limit": 10})["results"]
+        self.assertEqual({r["id"]: r["path"] for r in found}, paths)
+        self.assertEqual(self.call("get", {"id": "paths"})["entry"]["domains"], ["engineering"])
+        self.assertIn("(paths in experiences/engineering/paths.md)", self.call("index", {"limit": 10})["markdown"])
+        self.assertIn("Path: workflows/release.md", self.call("export", {"query": "delivery", "limit": 10})["markdown"])
+        original = repository.head(self.repo)
+        self.save("paths", [dict(placed["experiences/engineering"], title="Changed title")], folder="experiences/engineering")
+        self.assertEqual(self.call("get", {"id": "paths", "version": original})["entry"]["title"], "Delivery file check")
+        report = self.call("reindex", {})
+        self.assertEqual((report["topics"], report["entries"]), (6, 6))
+
+    def test_paths_outside_the_topic_layout_are_ignored(self):
+        self.save("checks", [record("real")])
+        base = repository.head(self.repo)
+        # Reserved names cannot be checked out on Windows but can arrive in commits made elsewhere.
+        strays = ("experiences/stray.md", "experiences/engineering/deep/nested.md", "preferences/sub/tone.md",
+                  "workflows/Release.md", "rules/notes.txt", "rules/con.md", "experiences/aux/notes.md",
+                  "inbox/candidate.md", "MEMORY.md")
+        changes = {path: pool.format_topic([record(f"stray-{n}", "stray")]) for n, path in enumerate(strays)}
+        commit = repository.git(self.repo, "commit-tree", layout.build_tree(self.repo, base, changes),
+                                "-p", base, "-m", "Synthetic stray files")
+        repository.git(self.repo, "update-ref", "HEAD", commit)
+        self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery", "limit": 10})["results"]], ["real"])
+        self.assertEqual(self.call("reindex", {})["topics"], 1)
+
+    def test_moving_a_topic_to_its_new_directory_reparses_one_blob(self):
+        self.save("checks", [record("moved")])
+        self.save("other", [record("stay", "other")])
+        self.call("search", {"query": "delivery"})
+        repository.git(self.repo, "rm", "-q", "--", "memory/checks.md")
+        self.save("checks", [record("moved")], folder="experiences/general")
+        with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
+            found = self.call("search", {"query": "delivery"})["results"]
+            self.assertEqual(parser.call_count, 1)
+        self.assertEqual({r["id"]: r["path"] for r in found},
+                         {"moved": "experiences/general/checks.md", "stay": "memory/other.md"})
+        # As in approvals, one ID in two topic files is refused rather than guessed.
+        self.save("checks", [record("moved")])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.call("search", {"query": "delivery"})
+
+    def test_v1_index_file_is_never_consulted(self):
+        # A v1 index covered memory/ and rules/ only: at the same HEAD it would hide the new directories.
+        self.save("tone", [record("tone", "tone", type="preference")], folder="preferences")
+        stale = repository.private_dir(self.repo) / "search-v1.sqlite3"
+        with closing(sqlite3.connect(stale)) as conn:
+            search._schema(conn)
+            conn.execute("INSERT INTO metadata VALUES('version',?)", (repository.head(self.repo),))
+            conn.commit()
+        before = stale.read_bytes()
+        for context in ({**self.owner, "read_only": True}, self.owner):
+            self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"}, context)["results"]], ["tone"])
+        self.assertEqual(stale.read_bytes(), before)
+        self.assertEqual(search.INDEX_FILE, "search-v2.sqlite3")
