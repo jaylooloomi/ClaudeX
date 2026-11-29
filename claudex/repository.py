@@ -13,6 +13,8 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
+from . import layout
+
 
 MARKER = ".claudex-memory"
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -255,12 +257,14 @@ def _check_tree(repo, rev):
     # A private, explicitly trusted memory remote is still data, not executable
     # installation instructions. Reject links, submodules and Git control files.
     _identity(repo, rev)
+    root = {MARKER, ".gitignore", *layout.ROOT_DOCS, *layout.GENERATED}
     for entry in git(repo, "ls-tree", "-rz", rev).split("\0"):
         if not entry:
             continue
         mode, path = entry.split("\t", 1)
-        allowed = (path in (MARKER, "MEMORY.md", ".gitignore") or
-                   path.split("/", 1)[0] in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
+        folder, nested, _ = path.partition("/")
+        allowed = (path in root or layout.is_topic_path(path) or
+                   bool(nested) and folder in {"skills", "manifests", "adapters", "setup"})
         if (not allowed or mode.split(" ")[0] not in ("100644", "100755") or
                 (path not in (MARKER, ".gitignore") and any(part.startswith(".") for part in path.split("/")))):
             raise ValueError("memory tree contains unapproved paths, links or Git control files")

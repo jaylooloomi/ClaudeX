@@ -302,6 +302,29 @@ class MemoryGitTests(unittest.TestCase):
             r.read_config(self.one)
         self.assertEqual((r.head(self.one), r.clean(self.one)), (version, True))
 
+    def test_tree_allowlist_follows_the_layout(self):
+        base = r.head(self.one)
+
+        def commit(changes=None, records=None):
+            tree = r.git(self.one, "mktree", "-z", input_bytes=records.encode()) if records else \
+                layout.build_tree(self.one, base, changes)
+            return r.git(self.one, "commit-tree", tree, "-p", base, "-m", "Synthetic tree")
+
+        allowed = ["CLAUDE.md", "AGENTS.md", "RULES.md", ".gitignore", "MEMORY.md", "preferences/tone.md",
+                   "rules/export.md", "workflows/release-check.md", "experiences/engineering/windows.md",
+                   "experiences/new-area/tools.md", "memory/old.md", "skills/check/SKILL.md",
+                   "manifests/dependencies.yaml", "adapters/claude-code.json", "setup/notes.md"]
+        r._check_tree(self.one, commit({path: "synthetic\n" for path in allowed}))
+        for path in ("inbox/candidate.md", "notes.md", "TASKS.md", "skills", "experiences/windows.md",
+                     "preferences/sub/tone.md", "rules/README.md", "memory/notes.txt", "experiences/aux/tools.md",
+                     "rules/con.md", "skills/.hidden/x.md", ".claudex/x.md"):
+            with self.assertRaisesRegex(ValueError, "unapproved paths", msg=path):
+                r._check_tree(self.one, commit({path: "synthetic\n"}))
+        target = r.git(self.one, "hash-object", "-w", "--stdin", input_bytes=b"MEMORY.md")
+        link = r.git(self.one, "ls-tree", "-z", base) + f"120000 blob {target}\tRULES.md\0"
+        with self.assertRaisesRegex(ValueError, "links"):
+            r._check_tree(self.one, commit(records=link))
+
 
 class ScaffoldTests(unittest.TestCase):
     def test_rules_cover_layout_classification_and_safe_use(self):
