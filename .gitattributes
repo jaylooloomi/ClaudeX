@@ -1,0 +1,2 @@
+# Restore manifests pin the exact bytes of these example files.
+examples/restore/** text eol=lf

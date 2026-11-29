@@ -52,7 +52,7 @@ class PoolTest(unittest.TestCase):
         self.approved("b", entry(body="確認合成檔案與 SHA。"))
         self.approved("sibling", entry(id="format", body="Check the format"))
         path = "rules/export.md"
-        current = pool.parse_topic((self.repo / path).read_text())
+        current = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))
         self.assertEqual({e["id"] for e in current}, {"delivery", "format"})
         self.assertEqual(pool.parse_topic(repository.git(self.repo, "show", v1 + ":" + path))[0]["body"], entry()["body"])
         self.assertEqual({e["id"]: e["body"] for e in current}["delivery"], "確認合成檔案與 SHA。")
@@ -139,7 +139,8 @@ class PoolTest(unittest.TestCase):
         self.run_action("reject", event_id="study", why="Replaced by a separately verified proposal")
         full = entry(source_kind="external", source_ref="public-guide", source_url="https://example.org/guide", license="CC0", source_version="2026-01")
         self.approved("verified", full)
-        self.assertEqual(pool.parse_topic((self.repo / "rules/export.md").read_text())[0]["source_kind"], "external")
+        saved = (self.repo / "rules/export.md").read_text(encoding="utf-8")
+        self.assertEqual(pool.parse_topic(saved)[0]["source_kind"], "external")
         with self.assertRaises(ValueError):
             self.host_propose("bad", entry(body="Contact synthetic@example.invalid"))
         with self.assertRaises(ValueError):
@@ -206,5 +207,6 @@ class PoolTest(unittest.TestCase):
         review = self.run_action("preview", event_id="incomplete")
         with self.assertRaises(ValueError):
             self.run_action("approve", event_id="incomplete", digest=review["digest"])
-        self.assertEqual(len(pool.parse_topic((self.repo / "memory/export.md").read_text())), 9)
-        self.assertEqual(len(pool.parse_topic((self.repo / "rules/export.md").read_text())), 3)
+        for folder, count in (("memory", 9), ("rules", 3)):
+            saved = (self.repo / folder / "export.md").read_text(encoding="utf-8")
+            self.assertEqual(len(pool.parse_topic(saved)), count)

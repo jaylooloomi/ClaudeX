@@ -60,6 +60,23 @@ class RestoreTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(m))
         self.inputs["revision"] = self.commit()
 
+    def test_restore_accepts_crlf_marker_for_same_identity_only(self):
+        marker = self.repo / ".claudex-memory"
+        identity = marker.read_bytes().rstrip(b"\r\n")
+        self.git("config", "core.autocrlf", "false")
+        marker.write_bytes(identity + b"\r\n")
+
+        # Both a converted checkout and a legacy CRLF commit identify this pool.
+        self.assertTrue(self.cli("restore-plan", self.inputs)["ok"])
+        self.git("add", marker.name)
+        self.git("commit", "-qm", "Legacy CRLF marker")
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])
+
+        marker.write_bytes(b"claudex-memory-v1 " + b"0" * 32 + b"\r\n")
+        self.git("add", marker.name)
+        self.git("commit", "-qm", "Different memory identity")
+        self.assertIn("different memory repository", self.cli("restore-plan", self.inputs, 1))
+
     def test_pin_install_repeat_new_revision_backup(self):
         plan = self.cli("restore-plan", self.inputs)
         self.assertFalse(self.env.exists())
@@ -173,6 +190,39 @@ class RestoreTests(unittest.TestCase):
         self.assertIn("category:work", config["claudex"]["args"])
         self.assertIn("# locally updated", cfg.read_text())
         self.assertIn("# Existing guidance", guide.read_text())
+
+    def test_codex_adapter_can_switch_managed_config_to_read_only(self):
+        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
+        guide.write_text("# Existing guidance\n", encoding="utf-8")
+        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
+        self.assertIn("boolean", self.cli("adapter-plan", dict(args, read_only="false"), 1))
+
+        args["read_only"] = True
+        preview = self.cli("adapter-plan", args)
+        self.assertNotIn("--read-only", cfg.read_text(encoding="utf-8"))
+        self.assertEqual(preview["stdio"]["args"][-2:], ["--read-only", "mcp"])
+        applied = self.cli("adapter-apply", dict(args, plan_id=preview["plan_id"]))
+        self.assertEqual(applied["installed"], ["config", "guide"])
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], [])
+        launch = tomllib.loads(cfg.read_text(encoding="utf-8"))["mcp_servers"]["claudex"]
+        self.assertEqual(launch, preview["stdio"])
+        text = guide.read_text(encoding="utf-8")
+        self.assertIn("# Existing guidance", text)
+        self.assertIn("without submitting", text)
+        self.assertEqual(text.count("<!-- ClaudeX begin -->"), 1)
+
+        del args["read_only"]
+        args["scopes"] = ["category:work"]
+        result = self.plan_apply("adapter", args)
+        self.assertEqual(result["installed"], ["config"])
+        self.assertIn("--read-only", result["stdio"]["args"])
+
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace("category:work", "category:custom"), encoding="utf-8")
+        blocked = self.plan_apply("adapter", dict(args, read_only=False), 1)
+        self.assertEqual([row["status"] for row in blocked["items"]], ["local-changes", "dependency-blocked"])
+        self.assertEqual(blocked["installed"], [])
+        self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
 
 if __name__ == "__main__":

@@ -90,7 +90,7 @@ class SearchTest(unittest.TestCase):
         query = {"query": "delivery", "task": "demo"}
 
         def cli(action, args):
-            return subprocess.check_output([*flags, action, "--json", json.dumps(args)], text=True)
+            return subprocess.check_output([*flags, action, "--json", json.dumps(args)], encoding="utf-8")
 
         topic.touch()  # A status call may otherwise refresh the cached mtime in the Git index.
         index = gitdir / "index"

@@ -45,3 +45,7 @@ Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建
 - 92 項首版仍為 77 通過、1 部分驗證、14 受阻。這次增加了其中數個子步驟的實際證據。乾淨 Windows、指定商用宿主、授權 Git 測試端點、真人使用及完整用量仍影響整列驗收。
 
 [逐項現況與前置條件](docs/recheck-2026-11-28.md) · [注意力比較與限制](acceptance/attention/README.md) · [實際會話交接](acceptance/attention/live-correction.md)
+
+## 2026-11-29 Windows 續驗
+
+修正 Windows LF／CRLF 庫識別與範例雜湊問題，完整回歸 43／43。現有 Windows 上用新建 Python 環境從固定的合成 Git 版本還原兩個檔案，核對雜湊並驗證重跑零安裝。Codex 0.144.6／0.164.0 原生工具通道皆通過提案、核准、同一及新會話讀回。0.164.0 的新模型會話自行讀取指定條目並驗證合成檔，通過 HOST-07，也通過 CASE-05 同一模型回合的新版讀回。本機 SSH／HTTPS 傳輸以及授權自架端點的備份復原通過 GIT-08／09。Codex 已驗證原生 hooks，Antigravity CLI 已驗證 stdio 與工具列舉。首版目前 80 項通過、5 項部分已測、7 項受阻。[Windows 續驗證據](docs/recheck-2026-11-29-windows.md)

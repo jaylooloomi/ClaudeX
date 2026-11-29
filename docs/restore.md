@@ -59,11 +59,14 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
   "config": "/absolute/path/to/config.toml",
   "guide": "/absolute/path/to/project/AGENTS.md",
   "scopes": ["global", "project:demo"],
+  "read_only": true,
   "state": "/absolute/path/to/private-claudex-state"
 }
 ```
 
 將上方資料存為 `host-review.json`，按自己的路徑調整。在 owner CLI 執行 `claudex --repo /absolute/memory adapter-plan --file host-review.json`。核對回傳的 launch command、scopes、目的地及檔案摘要，在同一份 JSON 加入回傳的 `plan_id`，再執行 `adapter-apply`。只管理 `claudex` 這一個 MCP server 與明示的引導區塊，備份既有檔案，偵測到既有自訂值時保留現況。重新開啟宿主後，依 [接入規格](../04-integrations.md) 在會話內實測查詢、提案、重啟及手動回退。
+
+`read_only: true` 讓安裝預覽和套用都使用 `--read-only` 啟動 MCP，且引導檔只建議草擬候選供審查。後續更新若省略此欄位，會維持現有的唯讀模式。新舊模式可對有收據的受管區塊重跑預覽和套用，手動修改的區塊會保留待審。設定套用成功後才會更新引導檔。
 
 ## 已執行驗證
 

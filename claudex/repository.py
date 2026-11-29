@@ -69,11 +69,15 @@ def _separate(repo):
     return repo
 
 
-def _identity(repo, rev="HEAD"):
-    marker = git(repo, "show", f"{rev}:{MARKER}")
-    if not re.fullmatch(r"claudex-memory-v1 [0-9a-f]{32}", marker):
+def _parse_identity(data):
+    marker = re.fullmatch(rb"(claudex-memory-v1 [0-9a-f]{32})\r?\n", data)
+    if not marker:
         raise ValueError("unsupported memory repository marker")
-    return marker
+    return marker[1].decode("ascii")
+
+
+def _identity(repo, rev="HEAD"):
+    return _parse_identity(git_bytes(repo, "show", f"{rev}:{MARKER}"))
 
 
 def require_memory(repo):
@@ -82,7 +86,7 @@ def require_memory(repo):
     if (not gitdir.is_dir() or gitdir.is_symlink() or
             (repo / MARKER).is_symlink() or not (repo / MARKER).is_file()):
         raise ValueError("a standalone ClaudeX memory repository is required")
-    if not (repo / MARKER).read_text(encoding="utf-8") == _identity(repo) + "\n":
+    if _parse_identity((repo / MARKER).read_bytes()) != _identity(repo):
         raise ValueError("memory repository marker changed")
     return repo
 
@@ -238,7 +242,8 @@ def _create(repo, args, connect):
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
             _save_remote(staged, remote, branch)
         else:
-            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n", encoding="utf-8")
+            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n",
+                                         encoding="utf-8", newline="\n")
             (staged / "MEMORY.md").write_text(
                 "# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "
                 "Expand a result by its stable ID and commit.\n", encoding="utf-8")
