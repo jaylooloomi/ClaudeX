@@ -403,6 +403,8 @@ def _window(config, job, cursor, item):
         passed, code = distill.gate("correction", prompt=prompt)
         turn = next((t for t in distill.turns(window["records"]) if t["prompt_id"] == event["prompt_id"]), None)
         records = turn["records"] if passed and turn else []
+        if not all(distill.inside(r["cwd"], item["root"]) for r in records if isinstance(r.get("cwd"), str)):
+            return {"passed": False, "code": "outside-allowlist", "next": None}
         return {"records": records, "window": window, "code": code, "passed": passed, "next": None,
                 "found": distill.features(records)}
     end = max(e["size"] for e in events)

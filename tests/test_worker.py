@@ -403,6 +403,16 @@ class ProcessTest(SessionBase):
         status = json.loads((self.state / "status.json").read_text("utf-8"))
         self.assertEqual((status["dropped"], status["gates"]),
                          ({"outside-allowlist": 1}, {"outside-allowlist": 1, "compact-rewrote": 1}))
+        fix = test_distill.ask("以後 commit 訊息一律用英文", "p2")
+        size = self.add(fix)
+        fix["cwd"] = str(self.root / "elsewhere")
+        self.transcript.write_bytes(test_distill.lines(self.records))
+        self.event("correction", 300.0, size, prompt_id="p2", fingerprint="c" * 64)
+        self.assertEqual(self.run_jobs(500.0, Distiller()), (set(), None))
+        ledger = json.loads((self.state / "ledger" / ("c" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual(ledger["status"], "gate-rejected")
+        status = json.loads((self.state / "status.json").read_text("utf-8"))
+        self.assertEqual(status["gates"]["outside-allowlist"], 2)
 
 
 class Clock:
