@@ -16,6 +16,9 @@ import unicodedata
 from . import pool, repository
 
 
+MAX_BYTES = 64 * 1024  # largest inbox file read
+MAX_FILES = 20  # files read per run
+MAX_PENDING = 20  # inbox candidates awaiting review pause intake
 LOCK_WAIT = 10
 FRONT_MATTER = {"intent", "entry", "event_id"}  # a file's own event_id is read and ignored
 # Validation messages start with "invalid", "missing" or "control character in" and the field, or
@@ -45,8 +48,25 @@ def _linked(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _plain(info):
+    """A regular file with one name; links, hard links and reparse points are never read."""
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not _linked(info)
+
+
 def _signature(info):
     return [info.st_size, info.st_mtime_ns]
+
+
+def _identity(info):
+    return info.st_ino, info.st_dev, info.st_size, info.st_mtime_ns
+
+
+def _same(path, info):
+    """The inbox entry is still the file that was read, not one an agent renamed over it."""
+    try:
+        return _identity(os.lstat(path)) == _identity(info)
+    except FileNotFoundError:
+        return False
 
 
 def _proposal(data, event):
@@ -159,35 +179,110 @@ def _forget(repo, name):
     (_folder(repo, "errors") / _key(name)).unlink(missing_ok=True)
 
 
+def _listing(inbox):
+    """{name: lstat} of the *.md entries; agents write *.tmp and rename it, so these are complete."""
+    found = {}
+    with os.scandir(inbox) as entries:
+        for item in entries:
+            if item.name.lower().endswith(".md"):
+                try:
+                    # Not DirEntry.stat(): on Windows it reports no link count or file ID.
+                    found[item.name] = os.lstat(item.path)
+                except FileNotFoundError:
+                    pass
+    return found
+
+
+def _waiting(repo, scopes):
+    """Event IDs of inbox candidates awaiting review; the ib- prefix belongs to the inbox channel alone."""
+    rows = pool.dispatch("pending", repo, {"actor": "owner", "scopes": scopes, "lock_wait": LOCK_WAIT}, {})
+    return {row["event_id"] for row in rows["candidates"] if row["event_id"].startswith("ib-")}
+
+
+def _take(repo, path, info, scopes):
+    """("ingested", reply), ("error", (field, message)) or ("changed", None), with the stat of what was read."""
+    try:
+        _require(info.st_size <= MAX_BYTES, "size", "the file exceeds 64 KiB")
+        try:
+            with open(path, "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                data = stream.read(MAX_BYTES + 1)
+        except FileNotFoundError:
+            return "changed", None, info
+        except OSError:
+            raise Refused("file", "the file could not be read") from None
+        if _identity(opened)[:2] != _identity(info)[:2] or not _plain(opened):
+            return "changed", None, opened
+        info = opened
+        _require(len(data) <= MAX_BYTES, "size", "the file exceeds 64 KiB")
+        args = _proposal(data, "ib-" + hashlib.sha256(data).hexdigest()[:40])
+        return "ingested", _checked(repo, args, scopes), info
+    except Refused as refused:
+        return "error", (refused.field, str(refused)), info
+
+
+def _drop(path, info):
+    """Delete a taken file unless an agent renamed a new one over it; a failed delete replays harmlessly."""
+    if _same(path, info):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
 def ingest(repo):
-    """Take the inbox files into review; the report names each file, never its content."""
+    """Take inbox files into review; the report names each file, never its content."""
     repo = repository.require_memory(Path(repo))
-    report = {"ingested": [], "errors": []}
+    report = {"ingested": [], "errors": [], "deferred": 0, "paused": False}
     inbox = repo / "inbox"
-    files = []
-    if inbox.is_dir():
-        with os.scandir(inbox) as listing:
-            # Agents write *.tmp and rename it to *.md, so only complete files are read.
-            files = sorted(item.name for item in listing if item.name.lower().endswith(".md") and item.is_file())
+    try:
+        found = os.lstat(inbox)
+    except FileNotFoundError:
+        found = None
+    if found and (_linked(found) or not stat.S_ISDIR(found.st_mode)):
+        return report | {"refused": "the inbox is a link or not a directory; intake refused"}
+    listing = _listing(inbox) if found else {}
     known = {record["file"]: record for record in _records(repo, "errors")}
-    for name in known.keys() - set(files):
-        _forget(repo, name)
+    for name, record in list(known.items()):
+        if name not in listing or record["signature"] != _signature(listing[name]):
+            _forget(repo, name)
+            del known[name]
+    files = []
+    for name, info in listing.items():
+        if _plain(info):
+            files.append((name in known, info.st_mtime_ns, name, info))
+        else:
+            report["errors"].append(_note(repo, known, name, info, "file",
+                                          "only regular files are read; links and reparse points are skipped"))
     if not files:
         return report
+    # Oldest first; a file that failed before and has not changed waits behind new files.
+    files.sort()
     scopes = repository.read_config(repo)["inbox_scopes"]
-    for name in files:
-        path = inbox / name
-        with open(path, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            data = stream.read()
-        try:
-            reply = _checked(repo, _proposal(data, "ib-" + hashlib.sha256(data).hexdigest()[:40]), scopes)
-        except Refused as refused:
-            report["errors"].append(_note(repo, known, name, info, refused.field, str(refused)))
-            continue
-        path.unlink()
-        _forget(repo, name)
-        report["ingested"].append({"file": name, **reply})
+    done = 0
+    try:
+        waiting = _waiting(repo, scopes)
+        for n, (_, _, name, info) in enumerate(files):
+            if n == MAX_FILES or len(waiting) >= MAX_PENDING:
+                report["paused"] = len(waiting) >= MAX_PENDING
+                break
+            kind, value, info = _take(repo, inbox / name, info, scopes)
+            if kind == "ingested":
+                _drop(inbox / name, info)
+                _forget(repo, name)
+                report["ingested"].append({"file": name, **value})
+                if value["status"] == "pending":
+                    waiting.add(value["event_id"])
+            elif kind == "error":
+                report["errors"].append(_note(repo, known, name, info, *value))
+            if kind != "changed":
+                done += 1
+    except (ValueError, OSError) as exc:
+        # The writer lock, Git or the file system: the remaining files wait for a later run.
+        if not (isinstance(exc, OSError) or str(exc).endswith("retry")):
+            raise
+        report["stopped"] = str(exc)
+    report["deferred"] = len(files) - done
     return report
 
 

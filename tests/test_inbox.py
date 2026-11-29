@@ -2,9 +2,11 @@
 import codecs
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from claudex import inbox, pool, repository
 
@@ -51,6 +53,20 @@ class InboxTest(unittest.TestCase):
     def record(self, event):
         path = self.repo / ".git" / "claudex" / "pool" / f"event-{event}.json"
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def put_at(self, name, data, stamp):
+        self.put(name, data)
+        os.utime(self.inbox / name, ns=(stamp, stamp))
+
+    def link_directory(self, target, link):
+        # Junctions need no privilege on Windows; symbolic links do.
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+            self.addCleanup(os.rmdir, link)
+        else:
+            os.symlink(target, link, target_is_directory=True)
+            self.addCleanup(os.unlink, link)
 
     def test_valid_file_enters_review_through_the_inbox_channel(self):
         self.assertEqual(inbox.ingest(self.repo)["ingested"], [])
@@ -140,3 +156,88 @@ class InboxTest(unittest.TestCase):
         pool.dispatch("reject", self.repo, self.owner, {"event_id": reply["event_id"], "why": "control run"})
         control = pool.dispatch("propose", self.repo, host, {"event_id": "control", "entry": revised, "intent": "long-term"})
         self.assertEqual(control["status"], "approved")
+
+    def test_files_over_64_kib_and_links_are_not_read(self):
+        self.assertEqual(inbox.MAX_BYTES, 64 * 1024)
+        padding = "ignored-" + "x" * 300  # a file's event_id is not part of the entry
+        room = inbox.MAX_BYTES - len(document(body="", event_id=padding))
+        exact = self.put("exact.md", document(body="經" * (room // 3) + "x" * (room % 3), event_id=padding))
+        self.assertEqual(len(exact), inbox.MAX_BYTES)
+        self.put("over.md", exact + b" ")
+        outside = Path(self.temp.name) / "outside.md"
+        outside.write_bytes(document(item=entry(id="outside", topic="outside")))
+        os.link(outside, self.inbox / "hard.md")
+        (self.inbox / "folder.md").mkdir()
+        (Path(self.temp.name) / "target").mkdir()
+        self.link_directory(Path(self.temp.name) / "target", self.inbox / "junction.md")
+        links = {"hard.md", "folder.md", "junction.md"}
+        try:
+            os.symlink(outside, self.inbox / "symbolic.md")
+            links.add("symbolic.md")
+        except OSError:  # Windows without Developer Mode cannot create symbolic links
+            pass
+        report = inbox.ingest(self.repo)
+        self.assertEqual([i["file"] for i in report["ingested"]], ["exact.md"])
+        self.assertEqual({e["file"]: e["field"] for e in report["errors"]}, {"over.md": "size", **dict.fromkeys(links, "file")})
+        self.assertEqual(sorted(p.name for p in self.inbox.iterdir()), sorted(links | {"over.md"}))
+        self.assertEqual(outside.read_bytes(), document(item=entry(id="outside", topic="outside")))
+        self.assertEqual([c["id"] for c in self.pending()], ["windows-paths"])
+        self.assertEqual({e["file"] for e in inbox.list_errors(self.repo)["errors"]}, links | {"over.md"})
+
+    def test_linked_inbox_refuses_intake(self):
+        elsewhere = Path(self.temp.name) / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "note.md").write_bytes(document())
+        self.inbox.rmdir()
+        self.link_directory(elsewhere, self.inbox)
+        report = inbox.ingest(self.repo)
+        self.assertEqual((report["refused"], report["ingested"]), ("the inbox is a link or not a directory; intake refused", []))
+        self.assertEqual((sorted(p.name for p in elsewhere.iterdir()), self.pending()), (["note.md"], []))
+
+    def test_twenty_files_per_run_and_twenty_pending_pause_intake(self):
+        self.assertEqual((inbox.MAX_FILES, inbox.MAX_PENDING), (20, 20))
+        stamp = 1_800_000_000 * 10**9
+        without_why = entry()
+        del without_why["why"]
+        for n in range(20):
+            self.put_at(f"broken-{n:02}.md", document(item=without_why, body=f"draft {n}"), stamp + n)
+        self.put_at("late.md", document(), stamp + 100)
+        first = inbox.ingest(self.repo)
+        self.assertEqual((len(first["errors"]), first["ingested"], first["deferred"], first["paused"]), (20, [], 1, False))
+        # New files go before files that failed earlier and did not change.
+        second = inbox.ingest(self.repo)
+        self.assertEqual(([i["file"] for i in second["ingested"]], len(second["errors"]), second["deferred"]), (["late.md"], 19, 1))
+        for n in range(20):
+            (self.inbox / f"broken-{n:02}.md").unlink()
+            self.put_at(f"note-{n:02}.md", document(item=entry(id=f"note-{n:02}", topic=f"note-{n:02}")), stamp + n)
+        third = inbox.ingest(self.repo)
+        self.assertEqual((len(third["ingested"]), third["deferred"], third["paused"]), (19, 1, True))
+        self.assertEqual([p.name for p in self.inbox.iterdir()], ["note-19.md"])
+        fourth = inbox.ingest(self.repo)
+        self.assertEqual((fourth["ingested"], fourth["deferred"], fourth["paused"]), ([], 1, True))
+        pool.dispatch("reject", self.repo, self.owner, {"event_id": third["ingested"][0]["event_id"], "why": "make room"})
+        fifth = inbox.ingest(self.repo)
+        self.assertEqual(([i["file"] for i in fifth["ingested"]], fifth["paused"]), (["note-19.md"], False))
+
+    def test_replaced_files_and_a_held_lock_wait_for_a_later_run(self):
+        self.put("note.md", document())
+        with repository.lock(self.repo), patch.object(inbox, "LOCK_WAIT", 0):
+            report = inbox.ingest(self.repo)
+        self.assertEqual((report["stopped"], report["deferred"], report["ingested"]),
+                         ("another operation holds the memory lock; retry", 1, []))
+        self.assertEqual(inbox.list_errors(self.repo)["errors"], [])
+        replacement = document(item=entry(id="replacement", topic="replacement"))
+        real = pool.dispatch
+
+        def propose_then_replace(action, repo, context, args):
+            result = real(action, repo, context, args)
+            if action == "propose":  # an agent renames a new file over the one being taken
+                (self.inbox / "note.md.tmp").write_bytes(replacement)
+                os.replace(self.inbox / "note.md.tmp", self.inbox / "note.md")
+            return result
+
+        with patch.object(pool, "dispatch", side_effect=propose_then_replace):
+            self.assertEqual([i["id"] for i in inbox.ingest(self.repo)["ingested"]], ["windows-paths"])
+        self.assertEqual((self.inbox / "note.md").read_bytes(), replacement)
+        self.assertEqual([i["id"] for i in inbox.ingest(self.repo)["ingested"]], ["replacement"])
+        self.assertEqual(list(self.inbox.iterdir()), [])
