@@ -44,3 +44,11 @@ description: Classify user-authorized ordinary project and conversation summarie
 - 「競品分析先列需求，再比較價格、功能及限制」：method；Market；流程草案。
 - 「某次匯出漏了欄位，檢查欄數後可避免重犯」：lesson；Engineering；保留原因與實際證據。
 - 「本專案目前完成第二版」：progress；專案限定；引用既有專案進度。
+
+## 易混淆類型的判斷界線（靜態案例核對）
+
+- 明確功能需求保存為 project-context；有可檢查的驗收條件時另以 acceptance 表達。主觀喜好才是 preference，單次專案要求不升格為全域偏好。
+- 專案事實更正歸 project-context 或 decision，標出被取代內容；只有來源能支持可重用原因或改善方法時，才另外提出 lesson。
+- 提案與決策分開：尚未確認的方案記為候選／待確認，不宣稱為已決定、規則或偏好。確認後亦遵守原適用範圍。
+
+六個普通合成例的獨立分類核對：CSV 匯出需求→project-context；喜歡藍色→preference；專案更名→project-context；經驗證的漏欄改善→lesson；未確認月報建議→待確認 decision；已確認的本專案月報→decision（project scope）。六例分類符合預期；僅靜態文件分類核對，不代表正式宿主、記憶寫入或流程測試已通過。
