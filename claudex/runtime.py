@@ -1,0 +1,314 @@
+"""Runtime install from a reviewed commit: product snapshot, dedicated venv and claudex.pth (design 4.1)."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tarfile
+import tempfile
+
+from . import repository
+from .layout import reserved_name
+from .session import within
+
+COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+NAME = re.compile(r'[^\x00-\x1f<>:"\\|?*]*[^\x00-\x1f<>:"\\|?* .]\Z')
+ORIGIN = "_origin.json"
+RECEIPT = "claudex-runtime.json"
+PROBE = "import claudex,sys;sys.stdout.buffer.write(claudex.__file__.encode())"
+READY = ("ready", "upgrade", "satisfied")
+DIFFERS = "the archive differs from git ls-tree -r; check export-ignore and export-subst attributes"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def _digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json(obj):
+    return (json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _read(path):
+    return path.read_bytes() if path.is_file() else None
+
+
+def _write(path, data):
+    """Atomic replace through a temporary file in the same folder."""
+    fd, temp = tempfile.mkstemp(prefix=".claudex-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def _restore(path, data):
+    if data is None:
+        path.unlink(missing_ok=True)
+    else:
+        _write(path, data)
+
+
+def _env():
+    # A venv launcher hands its path to the interpreter through this variable; the children pick their own.
+    return {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
+
+
+def default_root(env=None):
+    """%LOCALAPPDATA%/claudex on Windows (XDG_STATE_HOME or ~/.local/state elsewhere)."""
+    env = os.environ if env is None else env
+    base = env.get("LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME")
+    root = Path(base) if base else Path.home() / ".local" / "state"
+    require(root.is_absolute(), "set LOCALAPPDATA to an absolute folder")
+    return root / "claudex"
+
+
+def _folder(value, name):
+    require(isinstance(value, (str, Path)) and Path(value).is_absolute() and ".." not in Path(value).parts,
+            f"give the {name} as an absolute folder")
+    return Path(value).resolve()
+
+
+def _places(args, repo):
+    """The checkout and the install root; the root stays apart from the product, checkout and memory, outside Git."""
+    checkout = _folder(args.get("checkout", repository.PRODUCT), "checkout")
+    root = _folder(args["root"], "root") if "root" in args else default_root()
+    guarded = [checkout, repository.PRODUCT] + ([repo] if repo is not None else [])
+    require(not any(within(root, place) or within(place, root) for place in guarded),
+            "keep the runtime root apart from the product, the checkout and the memory repository")
+    require(not any((place / ".git").exists() for place in (root, *root.parents)), "keep the runtime root outside Git")
+    return checkout, root
+
+
+def _layout(root, commit):
+    runtime = root / "runtime"
+    purelib = sysconfig.get_path("purelib", "venv", vars={"base": str(runtime), "platbase": str(runtime)})
+    python = runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return root / "product" / commit, runtime, python, Path(purelib) / "claudex.pth"
+
+
+def _portable(path):
+    return all(NAME.match(part) and not reserved_name(part.split(".")[0]) for part in path.split("/"))
+
+
+def _tree(checkout, commit):
+    """{path: (mode, blob ID)} from git ls-tree -r: regular files with names Windows can hold."""
+    files = {}
+    for record in repository.git_bytes(checkout, "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree",
+                                       commit).split(b"\0"):
+        if record:
+            meta, name = record.split(b"\t", 1)
+            mode, kind, oid = meta.decode("ascii").split()
+            path = name.decode("utf-8")
+            require(mode in ("100644", "100755") and kind == "blob", "the reviewed commit may hold regular files only")
+            require(_portable(path), "the reviewed commit has a path Windows cannot hold: " + path)
+            files[path] = (mode, oid)
+    return files
+
+
+def _blob_id(data, oid):
+    """Git's blob ID for data, in the repository's hash (SHA-1 or SHA-256 by ID length)."""
+    return hashlib.new("sha1" if len(oid) == 40 else "sha256", b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _verify(folder, files, origin):
+    """Per-file sha256 when folder holds exactly the commit's files plus claudex/_origin.json, else None.
+    Python writes __pycache__ folders on import; they are not part of the snapshot."""
+    found = {}
+    for top, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in names:
+            path = Path(top, name)
+            found[path.relative_to(folder).as_posix()] = None if path.is_symlink() else path.read_bytes()
+    if found.pop("claudex/" + ORIGIN, None) != origin or found.keys() != files.keys():
+        return None
+    if any(data is None or _blob_id(data, files[path][1]) != files[path][1] for path, data in found.items()):
+        return None
+    return {path: _digest(data) for path, data in found.items()}
+
+
+def _extract(data, staging, files):
+    """Write the archive's regular files; a member outside git ls-tree -r or with other bytes is refused."""
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            require(member.isfile() and member.name in files, DIFFERS)
+            blob = archive.extractfile(member).read()
+            mode, oid = files[member.name]
+            require(_blob_id(blob, oid) == oid, DIFFERS)
+            target = staging.joinpath(*member.name.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(blob)
+            if mode == "100755":
+                target.chmod(0o755)
+
+
+def _snapshot(checkout, commit, files, product, origin):
+    """git archive into a staging folder beside product/<commit>; add _origin.json, verify on disk, rename."""
+    staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=product.parent))
+    try:
+        # Line-ending conversion off, so the files keep the committed bytes.
+        data = repository.git_bytes(checkout, "--no-replace-objects", "-c", "core.autocrlf=false",
+                                    "archive", "--format=tar", commit)
+        _extract(data, staging, files)
+        (staging / "claudex" / ORIGIN).write_bytes(origin)
+        # Read back from disk: a missing file or names that collide on a case-insensitive volume differ here.
+        digests = _verify(staging, files, origin)
+        require(digests is not None, DIFFERS)
+        os.rename(staging, product)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return digests
+
+
+def _venv(runtime, cwd):
+    try:
+        run = subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(runtime)], cwd=cwd,
+                             env=_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+        require(run.returncode == 0, "python -m venv failed; inspect the runtime folder")
+    except BaseException:
+        shutil.rmtree(runtime, ignore_errors=True)  # The plan said ready: the folder was absent or empty.
+        raise
+
+
+def _probe(python, cwd):
+    """Import ClaudeX the way hooks will: isolated mode, from the state folder."""
+    run = subprocess.run([str(python), "-I", "-c", PROBE], cwd=cwd, env=_env(), stdin=subprocess.DEVNULL,
+                         capture_output=True, timeout=60)
+    require(run.returncode == 0 and run.stdout, "the runtime cannot import ClaudeX in isolated mode")
+    return run.stdout.decode("utf-8")
+
+
+@contextlib.contextmanager
+def _locked(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a+b") as stream:
+        if stream.seek(0, os.SEEK_END) == 0:
+            stream.write(b"\0")
+            stream.flush()
+        try:
+            repository._try_lock(stream)
+        except OSError as exc:
+            raise ValueError("another runtime change holds the lock; retry") from exc
+        yield
+
+
+def _receipt(runtime):
+    try:
+        data = json.loads(_read(runtime / RECEIPT) or b"{}")
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _plan(args, repo):
+    commit = args.get("commit")
+    require(isinstance(commit, str) and COMMIT.match(commit), "select the full reviewed commit SHA")
+    checkout, root = _places(args, repo)
+    try:
+        top = repository.git(checkout, "rev-parse", "--show-toplevel")
+    except ValueError as exc:
+        raise ValueError("give the top folder of the ClaudeX checkout") from exc
+    require(within(top, checkout) and within(checkout, top), "give the top folder of the ClaudeX checkout")
+    require(repository.git(checkout, "cat-file", "-t", commit) == "commit", "the SHA must identify a commit")
+    files = _tree(checkout, commit)
+    require("claudex/__init__.py" in files and "claudex/" + ORIGIN not in files,
+            "the reviewed commit must hold the claudex package and no claudex/" + ORIGIN)
+    product, runtime, python, pth = _layout(root, commit)
+    require(not within(sys.executable, runtime), "run runtime-plan with the base Python, not the runtime")
+    origin = _json({"checkout": str(checkout), "commit": commit})
+    digests = _verify(product, files, origin) if product.exists() else None
+    receipt, config = _receipt(runtime), _read(runtime / "pyvenv.cfg")
+    empty = not runtime.exists() or (runtime.is_dir() and not any(runtime.iterdir()))
+    wanted = (str(product) + "\n").encode("utf-8")
+    before = _read(pth)
+    linked = None if before is None else _digest(before)
+    items = [
+        {"id": "product", "destination": str(product),
+         "status": "ready" if not product.exists() else "satisfied" if digests is not None else "local-changes"},
+        {"id": "runtime", "destination": str(runtime), "before": None if config is None else _digest(config),
+         "status": "satisfied" if config is not None and python.is_file() else "ready" if empty else "local-changes"},
+        {"id": "pth", "destination": str(pth), "before": linked, "sha256": _digest(wanted),
+         "requires": ["product", "runtime"],
+         "status": "ready" if linked is None else "satisfied" if linked == _digest(wanted)
+         else "upgrade" if linked in (receipt.get("pth"), receipt.get("pending")) else "local-changes"},
+    ]
+    plan = {"commit": commit, "tree": repository.git(checkout, "rev-parse", commit + "^{tree}"),
+            "checkout": str(checkout), "root": str(root), "python": sys.executable, "interpreter": str(python),
+            "files": len(files), "items": items}
+    plan["plan_id"] = _digest(_json(plan))
+    plan["ok"] = all(item["status"] in READY for item in items)
+    return plan, {"files": files, "origin": origin, "pth": wanted, "digests": digests,
+                  "receipt": receipt, "paths": (checkout, root, product, runtime, python, pth)}
+
+
+def runtime_plan(args, repo=None):
+    """Read-only preview of runtime-apply: the snapshot, the venv and claudex.pth with their statuses."""
+    return _plan(args, repo)[0]
+
+
+def runtime_apply(args, repo=None):
+    """Recheck the reviewed plan under the runtime lock, install what it lists, probe, then write the receipt."""
+    _, root = _places(args, repo)
+    with _locked(root / "product"):
+        plan, work = _plan(args, repo)
+        require(plan["plan_id"] == args.get("plan_id"), "review a fresh plan; inputs or destination changed")
+        if not plan["ok"]:
+            return plan
+        checkout, root, product, runtime, python, pth = work["paths"]
+        rows = {item["id"]: item for item in plan["items"]}
+        kept = (_read(pth), _read(runtime / RECEIPT))
+        digests, stage, plan["installed"] = work["digests"], "product", []
+
+        def done(key):
+            rows[key]["status"] = "installed"
+            plan["installed"].append(key)
+
+        try:
+            if rows["product"]["status"] == "ready":
+                digests = _snapshot(checkout, plan["commit"], work["files"], product, work["origin"])
+                done("product")
+            stage = "runtime"
+            if rows["runtime"]["status"] == "ready":
+                _venv(runtime, root)
+                done("runtime")
+            stage = "pth"  # The probe below checks what claudex.pth now points at.
+            if rows["pth"]["status"] != "satisfied":
+                # Intent first: after a crash before the final receipt, a later plan still knows this digest.
+                _write(runtime / RECEIPT, _json(dict(work["receipt"], pending=rows["pth"]["sha256"])))
+                _write(pth, work["pth"])
+                done("pth")
+            module = _probe(python, root)
+            require(within(module, product), "the runtime imports ClaudeX from outside product/" + plan["commit"])
+        except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
+            if stage == "pth":  # Put the previous claudex.pth and receipt back; the runtime keeps its last snapshot.
+                _restore(pth, kept[0])
+                _restore(runtime / RECEIPT, kept[1])
+                plan["installed"] = [key for key in plan["installed"] if key != "pth"]
+            rows[stage].update(status="failed", reason=str(exc))
+            plan["ok"] = False
+            return plan
+        receipt = _json({"commit": plan["commit"], "tree": plan["tree"], "checkout": plan["checkout"],
+                         "product": str(product), "python": str(python), "base_python": sys.executable,
+                         "module": module, "pth": rows["pth"]["sha256"], "origin": _digest(work["origin"]),
+                         "files": digests})
+        if _read(runtime / RECEIPT) != receipt:
+            _write(runtime / RECEIPT, receipt)
+        plan.update(module=module, receipt=str(runtime / RECEIPT))
+        return plan
