@@ -247,7 +247,8 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(events[1]["due"])
         with patch.object(hook.time, "time", return_value=first["at"] + 595):
             self.call("Stop", self.payload("Stop", background_tasks=[]))
-        self.assertAlmostEqual(self.spool_files()[2][1]["due"], first["at"] + 600, places=3)
+        # The cap counts from the first event's file name stamp, taken just after its "at" (under load, > 1 ms).
+        self.assertAlmostEqual(self.spool_files()[2][1]["due"], int(name[:20]) / 1e9 + 600, places=3)
         self.call("Stop", self.payload("Stop", prompt_id=PROMPT_ID))
         self.assertEqual(self.spool_files()[3][1]["prompt"], PROMPT_ID)
         ends = [r for r in self.records() if r["phase"] == "end"]
