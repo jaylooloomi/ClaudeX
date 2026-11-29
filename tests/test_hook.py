@@ -408,5 +408,81 @@ class HookTest(unittest.TestCase):
         self.assertEqual(sorted(event["kind"] for _, event in self.spool_files()), ["due", "precompact"])
 
 
+class ClassifierTest(unittest.TestCase):
+    def kinds(self, prompt):
+        return [kind for kind, _, _ in hook.classify(prompt)]
+
+    def test_every_design_marker_negative_and_verb(self):
+        self.assertEqual(hook.STRONG, ("從現在起", "從今以後", "今後", "一律", "from now on", "going forward"))
+        self.assertEqual(hook.WEAK, ("以後", "往後", "每次都", "永遠", "always", "every time"))
+        self.assertEqual(hook.ONCE, ("這次", "這一次", "本次", "this time", "just this once"))
+        self.assertEqual(hook.NEGATIVE, ("以後再說", "以後再看", "以後再處理", "這次的", "這次是", "這次有",
+                                         "this time it", "this time we"))
+        self.assertEqual(hook.VERBS[:9], ("不要", "改用", "應該", "必須", "記得", "don't", "should", "must", "instead"))
+        self.assertEqual(hook.REFERENCES, ("這樣", "照上面", "like this"))
+        for word in hook.STRONG:
+            self.assertEqual(self.kinds(f"{word} 回覆一律附上來源"), ["long-term"], word)
+            self.assertEqual(self.kinds(f"{word} 天氣很好"), ["long-term"], word)
+        for word in hook.WEAK:
+            self.assertEqual(self.kinds(f"{word} 不要用 tabs"), ["long-term"], word)
+            self.assertEqual(self.kinds(f"{word} 天氣很好"), [], word)
+        for word in hook.ONCE:
+            self.assertEqual(self.kinds(f"{word} 不要部署"), ["once"], word)
+            self.assertEqual(self.kinds(f"{word} 很順利"), [], word)
+        for word in hook.NEGATIVE:
+            self.assertEqual(self.kinds(f"{word} 不要部署"), [], word)
+        for verb in hook.VERBS[:9]:
+            self.assertEqual(self.kinds(f"以後 {verb} 這個"), ["long-term"], verb)
+        for word in hook.REFERENCES:
+            self.assertEqual(hook.classify(f"以後都{word}"), [("long-term", hook._normal(f"以後都{word}"), True)])
+
+    def test_clauses_markers_carry_and_references(self):
+        cases = {
+            "以後不要用 tabs，這次先改用空格": [("long-term", "以後不要用tabs", False), ("once", "這次先改用空格", False)],
+            "這次和以後都不要用 tabs": [("long-term", "這次和以後都不要用tabs", False), ("once", "這次和以後都不要用tabs", False)],
+            "從現在起：回覆都用中文": [("long-term", "從現在起回覆都用中文", False)],
+            "From now on, reply in English.": [("long-term", "fromnowonreplyinenglish", False)],
+            "以後，記得先跑測試": [("long-term", "以後記得先跑測試", False)],
+            "這次，不要部署": [("once", "這次不要部署", False)],
+            "Just this once, you should skip the tests": [("once", "justthisonceyoushouldskipthetests", False)],
+            "以後：大家好，不要用 tabs": [],
+            "You should always run the tests": [("long-term", "youshouldalwaysrunthetests", False)],
+            "Every time you push you must run the linter": [("long-term", "everytimeyoupushyoumustrunthelinter", False)],
+            "From now on, do it like this": [("long-term", "fromnowondoitlikethis", True)],
+            "照上面的格式，以後都要用": [("long-term", "以後都要用", True)],
+            "以後再說不要急著改": [], "以後再看要不要改用 pnpm": [], "以後再處理不要現在改": [],
+            "這次的報告不要用表格": [], "這次是測試不要部署": [], "這次有改用新版嗎": [],
+            "This time it should work": [], "This time we must ship": [],
+            "我永遠記不住": [], "往後幾天會比較忙": [], "這次很順利": [], "Always the same story": [],
+            "": [], "   ": [],
+        }
+        self.assertEqual({prompt: hook.classify(prompt) for prompt in cases}, cases)
+
+    def test_pasted_quoted_and_code_text_is_ignored_and_variants_normalize(self):
+        for prompt in ("```\n以後不要用 tabs\n```", "~~~text\nFrom now on reply in English\n", "`以後不要用 tabs`",
+                       "> 以後不要用 tabs", "  > From now on reply in English", "[Pasted text #1 +12 lines]",
+                       "<document>\n以後不要用 tabs\n</document>", "[Image #2] 這張圖"):
+            self.assertEqual(hook.classify(prompt), [], prompt)
+        self.assertEqual(hook.classify("> 以後不要用 tabs\n從現在起回覆用中文"), [("long-term", "從現在起回覆用中文", False)])
+        wide = hook.classify("ＦＲＯＭ　ＮＯＷ　ＯＮ，ｒｅｐｌｙ　ｉｎ　Ｅｎｇｌｉｓｈ！")
+        self.assertEqual(wide, hook.classify("From now on, reply in English."))
+        self.assertEqual(hook.classify("以後不要用ｔａｂｓ！"), hook.classify("以後不要用 tabs"))
+        self.assertEqual(self.kinds("Always don’t push to main"), ["long-term"])
+
+    def test_fingerprint_is_a_keyed_hmac_of_kind_scope_and_clause(self):
+        import hmac
+        key, other = b"k" * 32, b"x" * 32
+        value = hook.fingerprint(key, "long-term", "project:m1-demo", "以後不要用tabs")
+        expected = hmac.new(key, json.dumps(["long-term", "project:m1-demo", "以後不要用tabs"], ensure_ascii=False)
+                            .encode("utf-8"), hashlib.sha256).hexdigest()
+        self.assertEqual(value, expected)
+        self.assertRegex(value, r"^[0-9a-f]{64}$")
+        variants = {hook.fingerprint(other, "long-term", "project:m1-demo", "以後不要用tabs"),
+                    hook.fingerprint(key, "once", "project:m1-demo", "以後不要用tabs"),
+                    hook.fingerprint(key, "long-term", "project:other", "以後不要用tabs"),
+                    hook.fingerprint(key, "long-term", "project:m1-demo", "以後不要用spaces")}
+        self.assertEqual(len(variants | {value}), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

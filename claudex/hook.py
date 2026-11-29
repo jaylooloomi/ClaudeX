@@ -19,6 +19,18 @@ WATCHDOG = {"UserPromptSubmit": 2.5, "Stop": 10.0, "PreCompact": 5.0, "SessionEn
 KINDS = {dict: "object", list: "array", str: "string", bool: "boolean", int: "number", float: "number",
          type(None): "null"}
 RETENTION = 90 * 86400
+# Correction markers (design 3.4). Strong markers stand alone; weak and one-off markers need a correction
+# verb in the same clause; a negative that starts where a marker starts cancels that marker.
+STRONG = ("從現在起", "從今以後", "今後", "一律", "from now on", "going forward")
+WEAK = ("以後", "往後", "每次都", "永遠", "always", "every time")
+ONCE = ("這次", "這一次", "本次", "this time", "just this once")
+NEGATIVE = ("以後再說", "以後再看", "以後再處理", "這次的", "這次是", "這次有", "this time it", "this time we")
+VERBS = ("不要", "改用", "應該", "必須", "記得", "don't", "should", "must", "instead",
+         "別再", "不用", "不必", "改成", "換成", "務必", "一定要", "都要", "要先", "要用", "請", "禁止", "不准", "不能",
+         "do not", "never", "remember", "make sure", "please", "use", "avoid", "stop", "prefer")
+REFERENCES = ("這樣", "照上面", "like this")
+_CLAUSE = re.compile(r"[\n\u2028\u2029。、,;:!?]+|\.(?=\s|$)")
+_PATTERNS = {}
 _OUT = threading.RLock()
 _exit = os._exit
 
@@ -292,6 +304,79 @@ def _prune(run):
                     os.remove(path)
             except OSError:
                 continue
+
+
+def _pattern(word):
+    """Latin terms match whole words with any spacing; CJK terms match anywhere."""
+    if word not in _PATTERNS:
+        body = r"\s+".join(map(re.escape, word.split()))
+        _PATTERNS[word] = re.compile(rf"(?<![a-z0-9']){body}(?![a-z0-9])" if word.isascii() else body)
+    return _PATTERNS[word]
+
+
+def _clean(prompt):
+    """NFKC, casefolded prompt without fenced code, quoted lines, inline code, paste placeholders or tagged blocks."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", prompt).casefold().replace("\u2019", "'")
+    kept, fence = [], None
+    for line in text.split("\n"):
+        mark = line.lstrip()[:3]
+        if fence:
+            fence = None if mark == fence else fence
+        elif mark in ("```", "~~~"):
+            fence = mark
+        elif not line.lstrip().startswith(">"):
+            kept.append(line)
+    text = re.sub(r"`[^`\n]*`", " ", "\n".join(kept))
+    text = re.sub(r"\[(?:pasted text|image) #[0-9]+[^\]\n]*\]", " ", text)
+    return re.sub(r"<([a-z][a-z0-9_:-]*)\b[^>]*>.*?</\1\s*>", " ", text, flags=re.S)
+
+
+def _markers(clause):
+    """Marker kinds in a clause and the clause without them; a negative cancels the marker it starts with."""
+    kinds, rest = set(), clause
+    for kind, words in (("strong", STRONG), ("weak", WEAK), ("once", ONCE)):
+        for word in words:
+            for match in _pattern(word).finditer(clause):
+                if not any(_pattern(negative).match(clause, match.start()) for negative in NEGATIVE):
+                    kinds.add(kind)
+                    rest = rest.replace(match.group(), " ")
+    return kinds, rest
+
+
+def _normal(text):
+    """Fingerprint form: the letters, marks and digits of an NFKC, casefolded clause."""
+    import unicodedata
+    return "".join(c for c in text if unicodedata.category(c)[0] in "LMN")
+
+
+def classify(prompt):
+    """Design 3.4: [(kind, normalized clause, reference flag)] for long-term and one-off corrections."""
+    text = _clean(prompt)
+    # "這樣", "照上面" and "like this" point at earlier context the distiller resolves or marks unclear.
+    ref = any(_pattern(word).search(text) for word in REFERENCES)
+    found, carried, before = [], set(), ""
+    for clause in _CLAUSE.split(text):
+        if not clause.strip():
+            continue
+        kinds, rest = _markers(clause)
+        if kinds and not re.search(r"\w", rest):
+            carried, before = carried | kinds, before + clause  # A bare marker applies to the next clause.
+            continue
+        kinds, joined, carried, before = kinds | carried, before + clause, set(), ""
+        verb = any(_pattern(word).search(clause) for word in VERBS + REFERENCES)
+        if "strong" in kinds or ("weak" in kinds and verb):
+            found.append(("long-term", _normal(joined), ref))
+        if "once" in kinds and verb:
+            found.append(("once", _normal(joined), ref))
+    return found
+
+
+def fingerprint(key, kind, scope, text):
+    """HMAC-SHA256 under the machine key of the kind, scope and normalized clause (design 3.4)."""
+    import hashlib
+    import hmac
+    return hmac.new(key, json.dumps([kind, scope, text], ensure_ascii=False).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _stop(run, entry, data):
