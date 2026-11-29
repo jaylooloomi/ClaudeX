@@ -371,3 +371,20 @@ class PoolTest(unittest.TestCase):
         self.assertEqual((result["id"], result["status"]), ("delivery-global", "approved"))
         saved = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))
         self.assertEqual({e["id"]: e["scope"] for e in saved}, {"delivery": "project:demo", "delivery-global": "global"})
+
+    def test_failed_promotion_reports_saved_candidate(self):
+        first = self.approved("a", entry())["version"]
+        revised = entry(body="Confirm file length is positive.", evidence="byte count: 4")
+        receipt = Path(self.temp.name) / "verified.json"
+        receipt.write_text(json.dumps(dict(id="delivery", scope="global", base=first, passed=True,
+                                           entry_digest=pool.digest(pool.validate(revised)),
+                                           evidence="four bytes present")))
+        self.run_action("authorize", id="delivery", receipt_file=str(receipt))
+        (self.repo / "local.txt").write_text("owner edit")
+        for attempt in range(2):
+            result = self.host_propose("routine", revised, intent="long-term")
+            self.assertEqual((result["status"], result["promotion"]), ("pending", "failed"))
+        self.assertEqual(repository.head(self.repo), first)
+        self.assertEqual([c["event_id"] for c in self.run_action("pending")["candidates"]], ["routine"])
+        (self.repo / "local.txt").unlink()
+        self.assertEqual(self.host_propose("routine", revised, intent="long-term")["status"], "approved")

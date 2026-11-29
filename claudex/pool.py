@@ -457,6 +457,15 @@ def _auto(repo, row, context):
     return True
 
 
+def _promote(repo, row, context):
+    """CORE-10: a failed automatic promotion leaves the saved candidate for owner review."""
+    try:
+        _auto(repo, row, context)
+    except (ValueError, OSError):
+        return _public(_load(_record(repo, row["event_id"]))) | {"promotion": "failed"}
+    return _public(row)
+
+
 def _propose(repo, context, args):
     require(isinstance(args, dict) and set(args) <= {"event_id", "entry", "intent", "reviews", "ambiguous", "base"}, "unknown proposal fields")
     event = label(args.get("event_id"), "event_id")
@@ -471,8 +480,8 @@ def _propose(repo, context, args):
     if path.exists():
         row = _event(repo, event, context)
         require(row["fingerprint"] == fingerprint, "event already exists with different contents; use a new event ID")
-        if row["status"] == "pending" and row["base"] == _version(repo) and _auto(repo, row, context):
-            return _public(row)
+        if row["status"] == "pending" and row["base"] == _version(repo):
+            return _promote(repo, row, context)
         return _public(row)
     version = _version(repo)
     base = args.get("base", version)
@@ -518,7 +527,7 @@ def _propose(repo, context, args):
         row["conflict"] = "id-outside-scope"
     _save(path, row)
     if status == "pending" and version == base:
-        _auto(repo, row, context)
+        return _promote(repo, row, context)
     return _public(row)
 def _reviewed_write(repo, context, event, original, item, kind, fingerprint):
     version = _version(repo)
