@@ -94,5 +94,83 @@ class ReaderTest(unittest.TestCase):
             self.assertEqual(distill.read_window(self.path, 0)["records"], [])
 
 
+class GateTest(unittest.TestCase):
+    def edit(self, pid="p1", ok=True):
+        return tool("Edit", {"file_path": ROOT + "/export.py", "old_string": "a", "new_string": "b"}, pid, ok)
+
+    def check(self, command="python -m unittest discover -s tests", pid="p1", ok=True):
+        return tool("Bash", {"command": command}, pid, ok, "OK" if ok else "Exit code 1")
+
+    def test_g1_needs_a_verified_change(self):
+        verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]
+        found = distill.features(verified)
+        self.assertEqual((found["tools"], found["files"], found["verified"]), (2, [ROOT + "/export.py"], True))
+        self.assertEqual(found["checks"], [{"pattern": "unittest", "status": "passed"}])
+        self.assertEqual(distill.gate("stop", found), (True, "g1"))
+        early = [ask("Fix", "p1"), *self.check(), *self.edit(), say("Done")]
+        self.assertEqual(distill.gate("stop", distill.features(early)), (False, "no-outcome"))
+        failed = distill.features([ask("Fix", "p1"), *self.edit(), *self.check(ok=False)])
+        self.assertEqual((failed["verified"], failed["checks"]), (False, [{"pattern": "unittest", "status": "failed"}]))
+        custom = [ask("Fix", "p1"), *self.edit(), *self.check("make ci")]
+        self.assertFalse(distill.features(custom)["verified"])
+        self.assertTrue(distill.features(custom, {**distill.VERIFY, "make-ci": r"\bmake ci\b"})["verified"])
+        todos = {"todos": [{"content": "fix", "status": "completed", "activeForm": "fixing"}]}
+        self.assertTrue(distill.features([ask("Fix", "p1"), *self.edit(), *tool("TodoWrite", todos, "p1")])["verified"])
+        tasks = [*tool("TaskCreate", {"subject": "fix"}, "p1"), *self.edit(),
+                 *tool("TaskUpdate", {"taskId": "1", "status": "completed"}, "p1")]
+        self.assertTrue(distill.features([ask("Fix", "p1"), *tasks])["verified"])
+        interrupted = [*verified, ask("[Request interrupted by user]", "p1")]
+        self.assertEqual(distill.gate("stop", distill.features(interrupted)), (False, "interrupted"))
+        self.assertEqual(distill.gate("stop", distill.features([ask("Fix", "p1"), *self.edit()])), (False, "few-tools"))
+        proposed = [*verified, *tool("mcp__claudex__propose", {"event_id": "e"}, "p1")]
+        self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
+
+    def test_g2_needs_an_owner_and_handoff_value(self):
+        answered = tool("AskUserQuestion", {"questions": []}, "p1", output="answered")
+        cases = {
+            "asked": [ask("Plan the export", "p1"), *answered, *tool("Read", {"file_path": "a"}, "p1")],
+            "planned": [ask("Plan it", "p1"), *tool("Read", {"file_path": "a"}, "p1"), *tool("ExitPlanMode", {}, "p1")],
+            "decided": [ask("We decided to keep CSV instead of XLSX", "p1"), *tool("Read", {"file_path": "a"}, "p1"),
+                        *tool("Grep", {"pattern": "csv"}, "p1"), say("Decision: CSV stays.")],
+            "verified": [ask("Fix it", "p1"), *self.edit(), *self.check()],
+        }
+        for name, records in cases.items():
+            self.assertEqual(distill.gate("handoff", distill.features(records)), (True, "g2"), name)
+        automatic = [ask("<task-notification>done</task-notification>", "p1", human=False), *answered,
+                     *tool("Read", {"file_path": "a"}, "p1")]
+        self.assertEqual(distill.features(automatic)["human"], 0)
+        progress = [ask("Continue", "p1"), *tool("TaskUpdate", {"taskId": "1", "status": "in_progress"}, "p1"),
+                    *tool("TaskUpdate", {"taskId": "2", "status": "completed"}, "p1")]
+        for records in (automatic, progress):
+            self.assertEqual(distill.gate("handoff", distill.features(records)), (False, "no-handoff-value"))
+
+    def test_g3_confirms_the_owner_prompt(self):
+        records = [ask("Earlier", "p1"), say("ok"), ask("以後 commit 訊息一律用英文", "p2"), *tool("Read", {}, "p2"),
+                   ask("<task-notification>x</task-notification>", "p3", human=False)]
+        owner = distill.correction_prompt(records, "p2")
+        self.assertEqual(owner["uuid"], records[2]["uuid"])
+        self.assertEqual(distill.gate("correction", prompt=owner), (True, "g3"))
+        self.assertEqual(distill.gate("correction", prompt=distill.correction_prompt(records, "p3")), (False, "not-human"))
+        self.assertIsNone(distill.correction_prompt(records, "p9"))
+        self.assertEqual(distill.gate("correction", prompt=None), (False, "not-ready"))
+        self.assertTrue(distill.human({"turnOrigin": "human"}))
+
+    def test_turns_and_stop_window_end(self):
+        records = [ask("one", "p1"), *self.edit(), say("one done"), ask("two", "p2"), *self.check(pid="p2"),
+                   say("two done"), ask("three", "p3"), *tool("Read", {"file_path": "x"}, "p3")]
+        groups = distill.turns(records)
+        self.assertEqual([g["prompt_id"] for g in groups], ["p1", "p2", "p3"])
+        self.assertEqual([len(g["records"]) for g in groups], [4, 4, 3])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "t.jsonl"
+        path.write_bytes(lines(records))
+        window = distill.read_window(path, 0)
+        third = window["starts"][8]
+        self.assertEqual(distill.window_end(window, {"p1", "p2"}, 10), third)
+        self.assertEqual(distill.window_end(window, {"p1", "p3"}, 10), window["next"])
+        self.assertEqual(distill.window_end(window, {"p9"}, 10), 10)
+
+
 if __name__ == "__main__":
     unittest.main()
