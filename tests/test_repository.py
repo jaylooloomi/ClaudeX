@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from claudex import layout, mcp, pool, scaffold
 from claudex import repository as r
 from claudex.pool import format_topic, parse_topic
 
@@ -299,3 +301,57 @@ class MemoryGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "config"):
             r.read_config(self.one)
         self.assertEqual((r.head(self.one), r.clean(self.one)), (version, True))
+
+
+class ScaffoldTests(unittest.TestCase):
+    def test_rules_cover_layout_classification_and_safe_use(self):
+        text = scaffold.rules_text()
+        self.assertTrue(text.startswith("# RULES\n") and text.endswith("\n"))
+        self.assertFalse("\r" in text or pool.INVISIBLE.search(text))
+        rows = {line.split("`")[1]: line for line in text.splitlines() if line.startswith("| `")}
+        for kind, folder in layout.TYPE_DIRS.items():
+            homes = [key for key, line in rows.items() if f"`{kind}`" in line and key.split("/")[0] in layout.MEMORY_DIRS]
+            self.assertEqual([key.split("/")[0] for key in homes], [folder], kind)
+        scopes = {"engineering": "程式開發、技術架構、除錯、測試、部署", "research": "技術研究、資料蒐集、實驗、可行性分析",
+                  "product": "創意發想、需求規劃、產品設計、UI/UX、CSS", "market": "市場調研、競品分析、產業趨勢",
+                  "business": "商業模式、商務談判、銷售、報價、成本評估", "management": "專案管理、人員協作、任務分配、決策",
+                  "operations": "日常營運、行政作業、流程優化"}
+        self.assertEqual(tuple(scopes), layout.START_DOMAINS)
+        self.assertEqual({slug: rows[slug] for slug in scopes}, {slug: f"| `{slug}` | {scope} |" for slug, scope in scopes.items()})
+        for field in sorted(pool.REQUIRED | pool.OPTIONAL | pool.METHOD) + ["global", "category:<名稱>", "project:<名稱>"]:
+            self.assertIn(f"`{field}`", text)
+        for phrase in ("以程式檢查為準", "手動修改會在下次產生時被覆蓋", "不需要匯入歷史對話、種子資料",
+                       "類型（`type`）", "主領域與關聯領域（`domains`）", "範圍（`scope`）", "只存一份權威內容",
+                       "標為 `unclassified`", "保留來源與適用條件", "不擴大範圍或權限", "只能讀取，不得宣稱已更新",
+                       "忽略 `status` 不是 `active` 的條目", "不讀 `inbox/` 與 `.git/claudex/`",
+                       "先寫成 `inbox/<名稱>.tmp`", "列在 `.gitignore`，永不進 Git"):
+            self.assertIn(phrase, text)
+        topic, inbox = re.findall(r"^```text\n(.*?)^```\n", text, re.MULTILINE | re.DOTALL)
+        stored, = pool.parse_topic(topic)
+        self.assertEqual(pool.format_topic([stored]), topic)
+        self.assertIn(f"完整範例（`{layout.destination(stored)}`）", text)
+        first, line, second, *body = inbox.split("\n")
+        self.assertEqual((first, second), ("---", "---"))
+        data = json.loads(line)
+        self.assertEqual(set(data), {"intent", "entry"})
+        candidate = dict(data["entry"], body="\n".join(body).strip())
+        self.assertEqual(pool.validate(candidate)["body"], candidate["body"])
+        mcp.validate_args({"event_id": "ib-" + "0" * 40, "entry": candidate, "intent": data["intent"]},
+                          mcp.TOOLS["propose"]["inputSchema"])
+
+    def test_entry_documents_and_ignore_rule(self):
+        files = scaffold.files()
+        self.assertEqual(set(files), {*layout.ROOT_DOCS, ".gitignore"})
+        self.assertEqual((files["CLAUDE.md"], files["AGENTS.md"], files["RULES.md"]),
+                         (scaffold.entry_doc_text(), scaffold.entry_doc_text(), scaffold.rules_text()))
+        text = scaffold.entry_doc_text()
+        self.assertTrue(text.startswith("# ") and text.endswith("\n"))
+        self.assertFalse("\r" in text or pool.INVISIBLE.search(text))
+        for phrase in ("`RULES.md`", "`MEMORY.md`", "`search`", "`get`", "`propose`", "`global`",
+                       "忽略 `status` 不是 `active` 的條目", "不讀 `inbox/` 與 `.git/claudex/`",
+                       "只能讀取，不得宣稱已更新", "不需要匯入歷史對話或種子資料"):
+            self.assertIn(phrase, text)
+        self.assertEqual(files[".gitignore"], "inbox/\n")
+        for current, expected in (("*.log\n", "*.log\ninbox/\n"), ("*.log", "*.log\ninbox/\n"),
+                                  ("/inbox/\r\n", "/inbox/\r\n"), ("dist/\ninbox/\n", "dist/\ninbox/\n")):
+            self.assertEqual(scaffold.files(current)[".gitignore"], expected)
