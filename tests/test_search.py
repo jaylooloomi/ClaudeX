@@ -230,3 +230,15 @@ class SearchTest(unittest.TestCase):
                      {"query": "x", "since": "not-a-date"}, {"query": "x", "since": "2026-11-28"}):
             with self.assertRaises(ValueError):
                 self.call("search", args)
+
+    def test_legacy_topic_with_raw_separator_is_searchable(self):
+        # Older writers left U+2028/U+2029 raw inside the front matter JSON.
+        item = record("legacy", title="Delivery\u2028file check", why="Older\u2029writer")
+        text = pool.format_topic([item]).replace("\\u2028", "\u2028").replace("\\u2029", "\u2029")
+        self.assertIn("\u2028", text.partition("\n---\n")[0])
+        path = self.repo / "memory" / "checks.md"
+        path.write_text(text, encoding="utf-8")
+        repository.git(self.repo, "add", "--", str(path))
+        repository.git(self.repo, "commit", "-qm", "Legacy raw separator")
+        self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"})["results"]], ["legacy"])
+        self.assertEqual(self.call("get", {"id": "legacy"})["entry"]["title"], "Delivery\u2028file check")

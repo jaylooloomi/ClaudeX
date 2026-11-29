@@ -210,3 +210,34 @@ class PoolTest(unittest.TestCase):
         for folder, count in (("memory", 9), ("rules", 3)):
             saved = (self.repo / folder / "export.md").read_text(encoding="utf-8")
             self.assertEqual(len(pool.parse_topic(saved)), count)
+
+    def test_line_separators_round_trip_and_pool_stays_usable(self):
+        texts = {}
+        for n, mark in enumerate(("\u2028", "\u2029")):
+            item = entry(id=f"sep-{n}", title=f"檢查{mark}輸出", why=f"避免{mark}空輸出", body=f"第一段{mark}第二段")
+            self.approved(f"sep-{n}", item)
+            texts[item["id"]] = item
+        saved = {e["id"]: e for e in pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))}
+        for ident, item in texts.items():
+            self.assertEqual([saved[ident][k] for k in ("title", "why", "body")], [item[k] for k in ("title", "why", "body")])
+        self.assertEqual(self.host_propose("after", entry(id="after", topic="misc", body="Later"))["status"], "pending")
+        self.assertEqual(self.run_action("feedback-list")["feedback"], [])
+        self.assertTrue(repository.clean(self.repo))
+
+    def test_format_topic_escapes_separators(self):
+        stored = dict(entry(title="a\u2028b", why="c\u2029d", body="e\u0085f"), proposed_at=pool.now(), approved_at=pool.now())
+        text = pool.format_topic([stored])
+        self.assertFalse(any(mark in text.partition("\n---\n")[0] for mark in "\u2028\u2029\u0085"))
+        parsed = pool.parse_topic(text)[0]
+        self.assertEqual([parsed[k] for k in ("title", "why", "body")], ["a\u2028b", "c\u2029d", "e\u0085f"])
+
+    def test_approval_refuses_topic_that_would_not_parse_back(self):
+        self.host_propose("a", entry())
+        review = self.run_action("preview", event_id="a")
+        old = repository.head(self.repo)
+        real = pool.format_topic
+        with patch.object(pool, "format_topic", side_effect=lambda items: real(items).replace("避免空輸出", "altered")):
+            with self.assertRaisesRegex(ValueError, "parse back"):
+                self.run_action("approve", event_id="a", digest=review["digest"])
+        self.assertEqual(repository.head(self.repo), old)
+        self.assertEqual(self.run_action("pending")["candidates"][0]["status"], "pending")

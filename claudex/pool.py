@@ -25,6 +25,8 @@ REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref"
 OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes"}
 SYSTEM = {"proposed_at", "approved_at"}
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/]+@|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+# Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
+LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
 
 
 def require(ok, message):
@@ -132,14 +134,14 @@ def format_topic(entries):
     front = ["---", "schema_version: 1", "topic: " + canonical(entries[0]["topic"]), "entries:"]
     bodies = []
     for item in entries:
-        front.append("  - " + canonical({k: v for k, v in item.items() if k != "body"}))
+        front.append("  - " + canonical({k: v for k, v in item.items() if k != "body"}).translate(LINE_BREAKS))
         bodies.append("<!-- claudex-entry:" + item["id"] + " -->\n" + item["body"].strip())
     return "\n".join(front + ["---", ""]) + "\n" + "\n\n".join(bodies) + "\n"
 
 
 def parse_topic(text):
     front, sep, body = text.replace("\r\n", "\n").partition("\n---\n")
-    lines = front.splitlines()
+    lines = front.split("\n")
     require(sep and len(lines) >= 5 and lines[:2] == ["---", "schema_version: 1"] and lines[2].startswith("topic: ") and lines[3] == "entries:", "invalid topic header")
     topic = json.loads(lines[2][7:])
     parts = re.split(r"^<!-- claudex-entry:([a-z0-9][a-z0-9_-]{0,79}) -->\n", body, flags=re.MULTILINE)
@@ -232,7 +234,8 @@ def _content(item):
 
 def _diff(before, after):
     def pretty(obj):
-        return (json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n").splitlines(True) if obj else []
+        # Split on "\n" only so text holding U+2028 or U+0085 stays on its line.
+        return [line + "\n" for line in json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True).split("\n")] if obj else []
     return "".join(difflib.unified_diff(pretty(before), pretty(after), "current", "proposal"))
 
 
@@ -365,6 +368,7 @@ def _approve(repo, row, context, review_digest):
         changes[old_path] = format_topic(remaining) if remaining else None
     others = [e for e in _entries(repo, view["base"], path) if e["id"] != item["id"]]
     changes[path] = format_topic(others + [item])
+    require(item in parse_topic(changes[path]), "topic file would not parse back to the reviewed entry")
     tree = _tree(repo, view["base"], changes)
     commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", "Review memory " + row["id"])
     row.update(status="prepared", prepared=commit, review_digest=review_digest)
