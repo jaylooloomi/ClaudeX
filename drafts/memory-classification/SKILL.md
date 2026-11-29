@@ -28,6 +28,8 @@ description: Classify user-authorized ordinary project and conversation summarie
 
 四個呈現群組（Preference／Rule／Experience／Workflow）不取代上述十二種類型：偏好歸 preference；規則歸 collaboration-rule、judgment-principle、acceptance；經驗通常對應 lesson；流程對應 method。其餘維持既有類型。尚無可判斷證據者標 unclassified，不把推測當有效記憶。
 
+呈現群組不決定資料夾（2026-11-29 擁有者依規格差異核對報告 7f 確認）。類型到資料夾的對應以 07 與 docs/m1-design.md 為準：background 依 01 解讀為個人背景，放 preferences/；template 放 workflows/；decision、project-context、progress、resource 放 experiences/<領域>/，以 scope 區分專案；專案資料夾列為後續。
+
 ## 專業領域
 
 初始領域：Engineering（開發、測試、部署）、Research（研究、實驗、可行性）、Product（構思、需求、UI/UX、CSS）、Market（市場、競品、產業）、Business（商務、報價、成本）、Management（專案與團隊管理）、Operations（營運、行政）。以主要目的選一個主領域，確有關聯可加其他領域標籤。個人偏好或全域協作規則不必硬塞專業領域。新增領域可提出建議，不因單一案例建立新類。
