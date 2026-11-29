@@ -103,7 +103,8 @@ def validate_args(arguments, spec):
 class Session:
     def __init__(self, repo, context, read_only):
         self.repo = repo
-        self.context = context
+        # Every write from this server goes through the mcp channel, whatever the launcher passed.
+        self.context = dict(context, channel="mcp")
         self.tools = {k: v for k, v in TOOLS.items() if k != "propose" or not read_only}
         self.state = "new"
 

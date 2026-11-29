@@ -83,6 +83,8 @@ def main(argv=None):
     scopes = list(dict.fromkeys(opts.scope or ["global"]))
     context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
                "scopes": scopes, "revisions": dict(opts.revision or [])}
+    if context["actor"] == "owner":
+        context["channel"] = "owner-cli"
     try:
         repo = opts.repo.expanduser().absolute()
         if opts.action == "mcp":

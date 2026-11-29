@@ -170,3 +170,30 @@ class InterfaceTests(unittest.TestCase):
                         and not {"cwd", "env"} <= {k.arg for k in node.keywords}):
                     loose.append(f"{path.name}:{node.lineno}")
         self.assertEqual(loose, [])
+
+    def test_entry_points_set_their_write_channel(self):
+        self.assertIn("reserved", self.cli("propose", {"event_id": "cc-forged", "entry": ENTRY}, expect=1))
+        self.cli("propose", {"event_id": "owner-note", "entry": ENTRY})
+        private = self.repo / ".git" / "claudex" / "pool"
+
+        def channel(event):
+            return json.loads((private / f"event-{event}.json").read_text(encoding="utf-8"))["channel"]
+
+        self.assertEqual(channel("owner-note"), "owner-cli")
+        session = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}}, False)
+        session.receive(initialize())
+        session.receive(READY)
+
+        def failed(number, arguments):
+            reply = session.receive(request(number, "tools/call", {"name": "propose", "arguments": arguments}))
+            return reply["result"]["isError"]
+
+        other = {**ENTRY, "id": "verify-type", "body": "Confirm the output type."}
+        forged = [{"event_id": "cc-forged", "entry": other}, {"event_id": "undo-forged", "entry": other},
+                  {"event_id": "tagged", "entry": {**other, "tags": ["auto-capture"]}},
+                  {"event_id": "sourced", "entry": {**other, "source_ref": "claude-code:0123456789ab:done:01234567"}},
+                  {"event_id": "steered", "entry": other, "channel": "claude-code-hook"}]
+        self.assertEqual([failed(n, args) for n, args in enumerate(forged, 2)], [True] * len(forged))
+        self.assertFalse(failed(9, {"event_id": "mcp-note", "entry": other}))
+        self.assertEqual(channel("mcp-note"), "mcp")
+        self.assertEqual(sorted(p.name for p in private.glob("event-*.json")), ["event-mcp-note.json", "event-owner-note.json"])

@@ -388,3 +388,108 @@ class PoolTest(unittest.TestCase):
         self.assertEqual([c["event_id"] for c in self.run_action("pending")["candidates"]], ["routine"])
         (self.repo / "local.txt").unlink()
         self.assertEqual(self.host_propose("routine", revised, intent="long-term")["status"], "approved")
+
+    def test_reserved_event_prefixes_follow_the_write_channel(self):
+        contexts = {None: self.host, "owner-cli": dict(self.owner, channel="owner-cli"),
+                    **{name: dict(self.host, channel=name) for name in ("mcp", "inbox", "claude-code-hook")}}
+        accepted = []
+        for channel, context in contexts.items():
+            for prefix, owner in pool.RESERVED_EVENT_PREFIXES.items():
+                proposal = {"event_id": prefix + (channel or "unnamed"), "entry": entry(body=prefix + str(channel))}
+                if channel == owner:
+                    self.assertEqual(pool.dispatch("propose", self.repo, context, proposal)["status"], "pending")
+                    accepted.append("event-" + proposal["event_id"] + ".json")
+                else:
+                    with self.assertRaisesRegex(ValueError, "reserved"):
+                        pool.dispatch("propose", self.repo, context, proposal)
+        self.assertEqual(sorted(p.name for p in repository.private_dir(self.repo).glob("pool/event-*.json")), sorted(accepted))
+
+    def test_owner_feedback_keeps_its_undo_namespace(self):
+        # CORE-12: a host cannot claim the event ID the owner's feedback revert derives.
+        v1 = self.approved("a", entry())["version"]
+        owner = dict(self.owner, channel="owner-cli")
+        report = dict(id="delivery", version=v1, outcome="pass", attributable=True, evidence="fixture proof",
+                      why="passed", context="export")
+        for event in ("cc-obs", "ib-obs"):
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                pool.dispatch("feedback", self.repo, owner, dict(report, event_id=event))
+        pool.dispatch("feedback", self.repo, owner, dict(report, event_id="obs"))
+        squat = {"event_id": "undo-" + pool.digest("obs")[:40], "entry": entry(body="squatted")}
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            pool.dispatch("propose", self.repo, dict(self.host, channel="mcp"), squat)
+        undo = pool.dispatch("feedback-revert", self.repo, owner, {"event_id": "obs", "why": "measurement invalid"})
+        self.assertEqual((undo["event_id"], undo["status"]), (squat["event_id"], "approved"))
+        self.assertEqual(self.run_action("feedback-list")["feedback"], [])
+
+    def test_channel_is_recorded_privately_outside_the_fingerprint(self):
+        mcp_host = dict(self.host, channel="mcp")
+        proposal = {"event_id": "noted", "entry": entry()}
+        first = pool.dispatch("propose", self.repo, mcp_host, proposal)
+        record = repository.private_dir(self.repo) / "pool" / "event-noted.json"
+        row = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual(row["channel"], "mcp")
+        self.assertNotIn("channel", row["entry"])
+        self.assertEqual(row["fingerprint"], pool.digest([pool.validate(entry()), "candidate", [], False, None]))
+        self.assertEqual(pool.dispatch("propose", self.repo, dict(self.host, channel="claude-code-hook"), proposal), first)
+        self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["channel"], "mcp")
+        self.assertEqual(self.run_action("preview", event_id="noted")["channel"], "mcp")
+        for forged in ({**proposal, "channel": "owner-cli"}, {**proposal, "entry": {**entry(), "channel": "owner-cli"}}):
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                pool.dispatch("propose", self.repo, mcp_host, forged)
+        with self.assertRaisesRegex(ValueError, "channel"):
+            pool.dispatch("propose", self.repo, dict(self.host, channel="desktop"), {"event_id": "odd", "entry": entry(id="odd")})
+
+    def test_mcp_and_inbox_refuse_claude_code_provenance(self):
+        forged = [entry(source_ref="claude-code:0123456789ab:done:01234567"), entry(source_ref="Claude-Code:abc"),
+                  entry(tags=["claude-code"]), entry(tags=["review", "Auto-Capture"])]
+        for channel in ("mcp", "inbox"):
+            for n, item in enumerate(forged):
+                with self.assertRaisesRegex(ValueError, "Claude Code"):
+                    pool.dispatch("propose", self.repo, dict(self.host, channel=channel), {"event_id": f"{channel}-{n}", "entry": item})
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+        captured = dict(source_ref="claude-code:0123456789ab:done:01234567", tags=["claude-code", "auto-capture"])
+        hook = pool.dispatch("propose", self.repo, dict(self.host, channel="claude-code-hook"),
+                             {"event_id": "cc-capture", "entry": entry(**captured)})
+        owner = pool.dispatch("propose", self.repo, dict(self.owner, channel="owner-cli"),
+                              {"event_id": "owner-capture", "entry": entry(id="owner-copy", **captured)})
+        self.assertEqual((hook["status"], owner["status"]), ("pending", "pending"))
+
+    def test_new_candidate_fields_refuse_invisible_characters(self):
+        for n, mark in enumerate(("\u0085", "\u009f", "\u200b", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069")):
+            for field in ("title", "body", "why"):
+                with self.assertRaisesRegex(ValueError, "invisible"):
+                    self.host_propose(f"hidden-{n}-{field}", entry(**{field: f"safe{mark}text"}))
+        method = {k: "first\u2066then" if k == "steps" else "synthetic " + k for k in pool.METHOD}
+        reviews = [dict(reviewer="r1", specialty="area", vote="support", why="fine\u202e", evidence="", counterevidence="")]
+        for event, item, opts in (("hidden-tag", entry(tags=["re\u200bview"]), {}),
+                                  ("hidden-method", entry(type="method", method=method), {}),
+                                  ("hidden-review", entry(), {"reviews": reviews})):
+            with self.assertRaisesRegex(ValueError, "invisible"):
+                self.host_propose(event, item, **opts)
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+        stored = dict(entry(body="older\u200bwriter\u0085text"), proposed_at=pool.now(), approved_at=pool.now())
+        self.assertEqual(pool.parse_topic(pool.format_topic([stored]))[0]["body"], stored["body"])
+        self.host_propose("plain", entry())
+        review = self.run_action("preview", event_id="plain")
+        with self.assertRaisesRegex(ValueError, "invisible"):
+            self.run_action("rebase", event_id="plain", digest=review["digest"], entry=entry(body="re\u200bvised"))
+        self.assertEqual(self.host_propose("visible", entry(id="visible", body="line\u2028break"))["status"], "pending")
+
+    def test_inbox_and_no_auto_candidates_wait_for_the_owner(self):
+        first = self.approved("a", entry())["version"]
+        receipt = Path(self.temp.name) / "verified.json"
+        receipt.write_text("{}")
+        self.run_action("authorize", id="delivery", receipt_file=str(receipt))
+        cases = (("ib-routine", dict(self.host, channel="inbox"), "pending"),
+                 ("quiet", dict(self.host, channel="mcp", no_auto=True), "pending"),
+                 ("routine", dict(self.host, channel="mcp"), "approved"))
+        for event, context, status in cases:
+            revised = entry(body="Confirm the file length for " + event, evidence="byte count: 4")
+            receipt.write_text(json.dumps(dict(id="delivery", scope="global", base=first, passed=True,
+                                               entry_digest=pool.digest(pool.validate(revised)),
+                                               evidence="four bytes present")))
+            result = pool.dispatch("propose", self.repo, context, {"event_id": event, "entry": revised, "intent": "long-term"})
+            self.assertEqual(result["status"], status, event)
+            if status == "pending":
+                self.run_action("reject", event_id=event, why="this channel waits for the owner")
+        self.assertNotEqual(repository.head(self.repo), first)

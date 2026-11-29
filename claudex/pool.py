@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import tempfile
+import unicodedata
 from urllib.parse import urlsplit
 
 from . import layout
@@ -28,6 +29,11 @@ SYSTEM = {"proposed_at", "approved_at"}
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/]+@|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 # Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
 LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
+# Entry points set context["channel"] in-process; proposal arguments never can (design 2.11).
+CHANNELS = frozenset({"owner-cli", "mcp", "inbox", "claude-code-hook"})
+RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": "owner-cli"}
+# C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
+INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def require(ok, message):
@@ -167,6 +173,30 @@ def _file(item):
 
 def _visible(context, scope):
     require(scope in context.get("scopes", []), "outside configured scope")
+
+
+def _channel(context):
+    channel = context.get("channel")
+    require(channel is None or channel in CHANNELS, "unknown write channel")
+    return channel
+
+
+def _event_id(value, context):
+    """CORE-12: a reserved event ID prefix belongs to exactly one write channel."""
+    event = label(value, "event_id")
+    for prefix, channel in RESERVED_EVENT_PREFIXES.items():
+        require(not event.startswith(prefix) or _channel(context) == channel,
+                "event ID prefix is reserved for another write channel")
+    return event
+
+
+def _admit(item, reviews, context):
+    """Rules for text arriving through a write channel; committed topic files keep parsing as before."""
+    require(not INVISIBLE.search(canonical([item, reviews])), "invisible or control character in candidate fields")
+    if _channel(context) in {"mcp", "inbox"}:
+        folded = [unicodedata.normalize("NFKC", text).casefold() for text in (item["source_ref"], *item["tags"])]
+        require(not folded[0].startswith("claude-code:") and not {"claude-code", "auto-capture"} & set(folded[1:]),
+                "Claude Code provenance is reserved for its hooks")
 
 
 def _atomic(path, text):
@@ -329,6 +359,8 @@ def _preview(repo, row, context):
     }
     if row.get("conflict"):
         view["conflict"] = row["conflict"]
+    if row.get("channel"):
+        view["channel"] = row["channel"]
     view["digest"] = digest(view)
     return view
 
@@ -410,6 +442,9 @@ def _reviews(items):
 
 def _auto(repo, row, context):
     item, original = row["entry"], row["original"]
+    # Inbox candidates and callers that opt out always wait for the owner's review.
+    if "inbox" in (context.get("channel"), row.get("channel")) or context.get("no_auto"):
+        return False
     if (not original or row["intent"] not in {"long-term", "candidate"} or item["source_kind"] == "external"
             or item["type"] not in {"lesson", "acceptance", "preference", "method"}
             or item["status"] != "active" or row.get("ambiguous")
@@ -468,12 +503,13 @@ def _promote(repo, row, context):
 
 def _propose(repo, context, args):
     require(isinstance(args, dict) and set(args) <= {"event_id", "entry", "intent", "reviews", "ambiguous", "base"}, "unknown proposal fields")
-    event = label(args.get("event_id"), "event_id")
+    event = _event_id(args.get("event_id"), context)
     item = validate(args.get("entry"))
     _visible(context, item["scope"])
     intent = args.get("intent", "candidate")
     require(isinstance(intent, str) and intent in {"candidate", "once", "long-term"}, "invalid intent")
     reviews = _reviews(args.get("reviews", []))
+    _admit(item, reviews, context)
     require(isinstance(args.get("ambiguous", False), bool), "ambiguous must be boolean")
     fingerprint = digest([item, intent, reviews, args.get("ambiguous", False), args.get("base")])
     path = _record(repo, event)
@@ -515,11 +551,13 @@ def _propose(repo, context, args):
                 # Store an event alias to preserve collision/replay checks.
                 _save(path, {"event_id": event, "id": item["id"], "status": "duplicate",
                              "canonical_event": prev["event_id"], "entry": item,
-                             "fingerprint": fingerprint})
+                             "fingerprint": fingerprint, "channel": _channel(context)})
                 return _public(_load(path))
+    # The channel stays outside the entry and the fingerprint; only review shows it.
     row = {"event_id": event, "id": item["id"], "entry": item, "original": original,
            "status": status, "intent": intent, "reviews": reviews, "base": base,
-           "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now()}
+           "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now(),
+           "channel": _channel(context)}
     if status == "duplicate":
         row["version"] = version
     if hidden or hidden_now:
@@ -533,13 +571,13 @@ def _reviewed_write(repo, context, event, original, item, kind, fingerprint):
     version = _version(repo)
     row = {"event_id": event, "id": item["id"], "entry": item, "original": original,
            "status": "pending", "intent": kind, "base": version, "reviews": [],
-           "fingerprint": fingerprint, "proposed_at": now(), "ambiguous": False}
+           "fingerprint": fingerprint, "proposed_at": now(), "ambiguous": False, "channel": _channel(context)}
     _save(_record(repo, event), row)
     return _approve(repo, row, context, _preview(repo, row, context)["digest"])
 
 
 def _feedback(repo, context, args):
-    event = label(args.get("event_id"), "event_id")
+    event = _event_id(args.get("event_id"), context)
     entry_id = label(args.get("id"), "id")
     fingerprint = digest(args)
     if _record(repo, event).exists():
@@ -611,6 +649,7 @@ def _rebase(repo, row, context, args):
     if "entry" in args:
         revised = validate(args["entry"])
         _visible(context, revised["scope"])
+        _admit(revised, [], context)
     effective = preview["effective"]
     if row.get("conflict"):
         # CORE-9: the old ID belongs to an entry the proposer could not see; continue only under a new ID.
