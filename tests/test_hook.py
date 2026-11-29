@@ -243,11 +243,15 @@ class HookTest(unittest.TestCase):
         events = [event for _, event in self.spool_files()]
         self.assertEqual({p: p.read_bytes() for p in saved}, saved)
         self.assertEqual((events[1]["prompt"], events[1]["background"], events[1]["continued"]), ("p-77", True, True))
-        self.assertAlmostEqual(events[1]["due"], first["at"] + 600, places=3)
+        # Design 3.3: a turn with running background tasks is not due until a later Stop without them.
+        self.assertIsNone(events[1]["due"])
+        with patch.object(hook.time, "time", return_value=first["at"] + 595):
+            self.call("Stop", self.payload("Stop", background_tasks=[]))
+        self.assertAlmostEqual(self.spool_files()[2][1]["due"], first["at"] + 600, places=3)
         self.call("Stop", self.payload("Stop", prompt_id=PROMPT_ID))
-        self.assertEqual(self.spool_files()[2][1]["prompt"], PROMPT_ID)
+        self.assertEqual(self.spool_files()[3][1]["prompt"], PROMPT_ID)
         ends = [r for r in self.records() if r["phase"] == "end"]
-        self.assertEqual([r["codes"] for r in ends], [["worker-spawn"]] * 3)
+        self.assertEqual([r["codes"] for r in ends], [["worker-spawn"]] * 4)
         self.assertEqual([r["events"] for r in ends], [[name] for name, _ in self.spool_files()])
 
     def test_spool_files_are_created_only_and_retry_sharing_violations(self):

@@ -697,7 +697,11 @@ def _start(run, entry, data):
 
 
 def _stop(run, entry, data):
-    """Stop: one spool event, due 45 s later but at most 10 minutes after the first unevaluated turn."""
+    """Stop: one spool event, due 45 s later but at most 10 minutes after the first unevaluated turn.
+
+    While background_tasks is non-empty the event has no due time (design 3.3); a later Stop without them
+    makes the session due, and the worker merges every pending stop event of the session then.
+    """
     session = _session(run, data)
     if session is None:
         return None
@@ -708,8 +712,9 @@ def _stop(run, entry, data):
     except (OSError, ValueError):
         first = now
     prompt = _text(data.get("prompt_id")) or _text(_read(_state_file(run, "prompt-state", session)).get("prompt"))
-    _spool(run, session, "stop", dict(_pointer(run, entry, data), at=now, due=min(now + 45, first + 600), prompt=prompt,
-                                      background=bool(data.get("background_tasks")),
+    background = bool(data.get("background_tasks"))
+    due = None if background else min(now + 45, first + 600)
+    _spool(run, session, "stop", dict(_pointer(run, entry, data), at=now, due=due, prompt=prompt, background=background,
                                       continued=data.get("stop_hook_active") is True))
     _spawn(run)
     return None
