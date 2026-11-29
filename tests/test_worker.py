@@ -271,6 +271,10 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual([(j["kind"], j["due"]) for j in jobs], [("stop", 105), ("handoff", 40), ("correction", 60)])
         self.assertEqual(len(jobs[1]["events"]), 2)
         self.assertEqual(worker.schedule([dict(event="correction", at=10, _name="c")])[0]["due"], 130)
+        # A not-ready retry is a floor: a later Stop no longer makes the waiting job due at once.
+        waiting = dict(event="correction", at=10, _name="c", fingerprint="f", not_before=500, not_ready=True)
+        self.assertEqual(worker.schedule([waiting, stop(60)])[1]["due"], 500)
+        self.assertEqual(worker.schedule([stop(100), stop(130, not_before=900, not_ready=True)])[0]["due"], 900)
 
 
 class SessionBase(PoolBase):
@@ -709,6 +713,26 @@ class RunTest(SessionBase):
         self.assertEqual(self.run_worker(clock, Distiller()), "idle")
         self.assertLess(clock.t, 100.0 + worker.IDLE + 2 * worker.POLL)
         self.assertEqual(worker.status(self.config, now=clock.t)["deferred"], {"backlog": 1})
+
+    def test_a_waiting_correction_does_not_hold_back_the_stop(self):
+        size = self.add(*self.verified("p1"))
+        self.spool_event("stop", 0.0, size, prompt_id="p1")
+        self.assertEqual(self.run_worker(Clock(100.0), Distiller(output())), "idle")
+        # The correction's prompt never reaches the transcript; the Stop after it must still be distilled.
+        self.spool_event("correction", 1000.0, None, prompt_id="gone", fingerprint="c" * 64)
+        size = self.add(*self.verified("p2", "Fix the import"))
+        self.spool_event("stop", 1010.0, size, prompt_id="p2")
+        clock, fake = Clock(1010.0), Distiller(output())
+        self.run_worker(clock, fake)
+        self.assertEqual(len(fake.prompts), 1)
+        self.assertIn("Fix the import", fake.prompts[0])
+        self.assertEqual(self.cursor()["stop"], size)
+        report = worker.status(self.config, now=clock.t)
+        self.assertEqual((report["spool"], report["overdue"]), (1, 0))
+        # Retried on its own until READY_WAIT, then the gate rejects it.
+        self.assertEqual(self.run_worker(Clock(1000.0 + worker.READY_WAIT), Distiller()), "idle")
+        ledger = json.loads((self.state / "ledger" / ("c" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual(ledger["state"], "gate-rejected")
 
     def test_a_broken_session_does_not_stop_the_others(self):
         size = self.add(*self.verified("p1"))

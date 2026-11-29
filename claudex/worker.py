@@ -324,7 +324,8 @@ def next_outbox(config):
 def schedule(events):
     """Jobs of one session in processing order: Stop (45 s after the last Stop, at most 10 min after the first;
     not due while the newest Stop reports background tasks), handoff (due at once, merged into one window),
-    then each correction (the next Stop or 120 s)."""
+    then each correction (the next Stop or 120 s). A not-ready retry's not_before is a floor for its job, so a
+    window still waiting for its transcript lines never makes the session due at once."""
     stops = [e for e in events if e["event"] == "stop"]
     handoffs = [e for e in events if e["event"] in HANDOFFS]
     jobs = []
@@ -339,6 +340,10 @@ def schedule(events):
         later = [s["at"] for s in stops if s["at"] >= event["at"]]
         jobs.append({"kind": "correction", "events": [event],
                      "due": min([event.get("not_before", event["at"] + CORRECTION_DELAY)] + later)})
+    for job in jobs:
+        floor = [e["not_before"] for e in job["events"] if e.get("not_ready")]
+        if floor and job["due"] is not None:
+            job["due"] = max(job["due"], *floor)
     return jobs
 
 
@@ -517,7 +522,7 @@ def _distill(config, key, job, now, call):
     picked = _window(config, job, cursor, item)
     if picked["code"] == "not-ready":
         if now - event["at"] < READY_WAIT:
-            event["not_before"] = now + 60
+            event["not_before"], event["not_ready"] = now + 60, True
             return "keep"
     if not picked["passed"]:
         _note(state, "gates", picked["code"], now)
@@ -640,7 +645,7 @@ def _valid(e):
             and (kind != "correction" or (isinstance(e.get("fingerprint"), str) and bool(KEY.fullmatch(e["fingerprint"]))
                                           and isinstance(e.get("prompt_id"), str)))
             and isinstance(e.get("prompt_id", ""), (str, type(None))) and isinstance(e.get("hold", False), bool)
-            and ("not_before" not in e or _number(e["not_before"]))
+            and ("not_before" not in e or _number(e["not_before"])) and isinstance(e.get("not_ready", False), bool)
             and isinstance(e.get("prefix_sha256", ""), (str, type(None))))
 
 
