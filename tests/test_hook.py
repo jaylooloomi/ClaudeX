@@ -653,6 +653,45 @@ class HookTest(unittest.TestCase):
         self.assertIn(hook.NOTICE_LONG, context)
         self.assertIn("第三版", context)
 
+    def start(self, source):
+        code, out = self.call("SessionStart", self.payload("SessionStart", source=source))
+        self.assertEqual(code, 0)
+        return out.decode("utf-8")
+
+    def test_session_start_compact_repeats_notified_entries_still_active_and_visible(self):
+        self.commit({"rules/export.md": [self.entry("tone")]})
+        self.prompt("hi")
+        self.assertEqual(self.start("compact"), "")
+        second = self.commit({"rules/export.md": [self.entry("tone", body="T" * 2000), self.entry("lint")],
+                              "preferences/reply.md": [self.entry("reply", topic="reply", type="preference")]})
+        self.prompt("hi")
+        self.assertEqual(set(self.prompt_state()["notified"]), {"tone", "lint", "reply"})
+        third = self.commit({"rules/export.md": [self.entry("tone", body="T" * 2000), self.entry("lint", scope="project:other")],
+                             "preferences/reply.md": [self.entry("reply", topic="reply", type="preference", body="新版回覆。")]})
+        text = self.start("compact")
+        self.assertLessEqual(len(text), 1500)
+        self.assertTrue(text.startswith("ClaudeX"), text)
+        self.assertIn(f"- reply（global，版本 {third[:12]}）Title reply\n新版回覆。", text)
+        self.assertIn("- tone（global，版本", text)
+        self.assertNotIn("lint", text)
+        self.assertNotIn("hookSpecificOutput", text)
+        # Compact re-check moves nothing: the next prompt still reports the third commit.
+        self.assertEqual(self.prompt_state()["seen_head"], second)
+        self.assertIn("lint 已不再適用", self.context(self.prompt("hi")))
+        for source in ("startup", "clear", "other"):
+            self.assertEqual(self.start(source), "")
+
+    def test_session_start_resume_runs_the_freshness_check(self):
+        self.commit({"rules/export.md": [self.entry("tone")]})
+        self.assertEqual(self.start("resume"), "")
+        self.assertIn("seen_head", self.prompt_state())
+        head = self.commit({"rules/export.md": [self.entry("tone", body="恢復後的新版。")]})
+        text = self.start("resume")
+        self.assertIn("恢復後的新版。", text)
+        self.assertEqual(self.prompt_state()["seen_head"], head)
+        self.assertIsNone(self.prompt("hi"))
+        self.assertEqual([r["status"] for r in self.records() if r["phase"] == "end"], ["ok"] * 3)
+
 
 class ClassifierTest(unittest.TestCase):
     def kinds(self, prompt):

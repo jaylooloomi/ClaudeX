@@ -662,6 +662,38 @@ def _prompt(run, entry, data):
     return text, after
 
 
+def _recheck(run, entry, saved):
+    """After compaction: the HEAD versions of entries this session was told about, if still active and visible."""
+    notified = {k: v for k, v in (saved.get("notified") or {}).items()
+                if isinstance(v, dict) and isinstance(v.get("path"), str)}
+    head = _head(run.config["repo"])
+    if not notified or head is None:
+        return None
+    from . import layout
+    paths = sorted({v["path"] for v in notified.values() if layout.is_topic_path(v["path"])})
+    blobs = _blobs(run, [f"{head}:{path}" for path in paths])
+    visible, lines = {"global", entry["scope"]}, ["ClaudeX：壓縮前通知過的條目，以下是目前仍適用的版本。"]
+    for path in paths:
+        for item in _entries(run, blobs, f"{head}:{path}"):
+            if item["id"] in notified and item["status"] == "active" and item["scope"] in visible:
+                lines.append(_block(item, head))
+    text = "\n".join(lines)[:1500]
+    return text if len(lines) > 1 else None
+
+
+def _start(run, entry, data):
+    """SessionStart: compact repeats still-valid notified entries; resume runs the freshness check."""
+    session = _session(run, data)
+    if session is None or data.get("source") not in ("compact", "resume"):
+        return None
+    path = _state_file(run, "prompt-state", session)
+    saved = _read(path)
+    if data["source"] == "compact":
+        return _recheck(run, entry, saved), None
+    notes, update = _fresh(run, entry, saved)
+    return "\n".join(notes) or None, (lambda: _save(path, dict(saved, v=1, **update), run.deadline)) if update else None
+
+
 def _stop(run, entry, data):
     """Stop: one spool event, due 45 s later but at most 10 minutes after the first unevaluated turn."""
     session = _session(run, data)
@@ -709,7 +741,7 @@ def _end(run, entry, data):
     return None
 
 
-HANDLERS = {"UserPromptSubmit": _prompt, "Stop": _stop, "PreCompact": _compact, "SessionEnd": _end}
+HANDLERS = {"UserPromptSubmit": _prompt, "SessionStart": _start, "Stop": _stop, "PreCompact": _compact, "SessionEnd": _end}
 
 
 def _worker(config_path):
