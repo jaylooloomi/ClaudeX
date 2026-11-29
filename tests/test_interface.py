@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import mcp
+from claudex import mcp, pool, repository
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -197,3 +197,38 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(failed(9, {"event_id": "mcp-note", "entry": other}))
         self.assertEqual(channel("mcp-note"), "mcp")
         self.assertEqual(sorted(p.name for p in private.glob("event-*.json")), ["event-mcp-note.json", "event-owner-note.json"])
+
+    def test_search_tool_cli_search_and_export_share_the_domains_filter(self):
+        # The filter has the entry field's shape and one meaning in all three places.
+        shape = mcp.TOOLS["search"]["inputSchema"]["properties"]["domains"]
+        self.assertEqual(shape, mcp.ENTRY_SCHEMA["properties"]["domains"])
+        stamp = "2026-11-29T12:00:00Z"
+        topics = {"workflows/flow.md": dict(ENTRY, id="flow", topic="flow", type="template", domains=["product", "research"]),
+                  "experiences/engineering/paths.md": dict(ENTRY, id="paths", topic="paths", type="lesson",
+                                                           domains=["engineering"]),
+                  "preferences/tone.md": dict(ENTRY, id="tone", topic="tone", type="preference")}
+        for path, item in topics.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(pool.format_topic([dict(item, proposed_at=stamp, approved_at=stamp)]),
+                                          encoding="utf-8")
+        repository.git(self.repo, "add", "--", *topics)
+        repository.git(self.repo, "commit", "-qm", "Synthetic topics with domains")
+
+        def call(number, **args):
+            return request(number, "tools/call", {"name": "search", "arguments": {"query": "artifact", **args}})
+
+        def ids(results):
+            return sorted(r["id"] for r in results)
+
+        frames = self.wire([initialize(), READY, request(2, "tools/list", {}), call(3), call(4, domains=["research"]),
+                            call(5, domains=["engineering", "product"]), call(6, domains="research"),
+                            call(7, domains=["Research"])])
+        listed = {tool["name"]: tool for tool in frames[1]["result"]["tools"]}
+        self.assertEqual(listed["search"]["inputSchema"]["properties"]["domains"], shape)
+        self.assertEqual([ids(json.loads(f["result"]["content"][0]["text"])["data"]["results"]) for f in frames[2:5]],
+                         [["flow", "paths", "tone"], ["flow"], ["flow", "paths"]])
+        self.assertEqual([f["result"]["isError"] for f in frames[5:]], [True, True])
+        self.assertEqual(ids(self.cli("search", {"query": "artifact", "domains": ["research"]})["results"]), ["flow"])
+        markdown = self.cli("export", {"query": "artifact", "domains": ["engineering"]})
+        self.assertEqual([line for line in markdown.splitlines() if line.startswith(("ID: ", "Domains: "))],
+                         ["ID: paths", "Domains: engineering"])

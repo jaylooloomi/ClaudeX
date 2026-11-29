@@ -9,20 +9,22 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import pool, repository
+from . import layout, pool, repository
 
 _FIELDS = {
-    "search": {"query", "task", "limit", "since", "until"},
+    "search": {"query", "task", "limit", "since", "until", "domains"},
     "get": {"id", "task", "version"},
     "index": {"limit", "task"},
-    "export": {"query", "task", "limit", "since", "until"},
+    "export": {"query", "task", "limit", "since", "until", "domains"},
     "reindex": set(),
 }
 _CJK = r"\u3400-\u9fff\uf900-\ufaff"
 _WORD = re.compile(fr"[{_CJK}]+|[^\W_]+", re.UNICODE)
 _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
-_TOPIC = re.compile(r"(?:memory|rules)/[a-z0-9][a-z0-9_-]{0,79}\.md\Z")
 MAX_QUERY_TERMS = 256
+# The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
+# claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
+INDEX_FILE = "search-v2.sqlite3"
 
 
 def _terms(text):
@@ -57,14 +59,15 @@ def _timestamp(value):
 
 def _topic_blobs(repo, version):
     paths = {}
-    tree = repository.git_bytes(repo, "ls-tree", "-r", "-z", version, "--", "memory", "rules")
+    tree = repository.git_bytes(repo, "ls-tree", "-r", "-z", version, "--",
+                                *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
     for row in tree.split(b"\0"):
         if not row:
             continue
         header, raw_path = row.split(b"\t", 1)
         mode, obj_type, oid = header.split()
         path = raw_path.decode("utf-8")
-        if _TOPIC.fullmatch(path):
+        if layout.is_topic_path(path):
             if mode not in (b"100644", b"100755") or obj_type != b"blob":
                 raise ValueError("memory topic must be a tracked regular file")
             paths[path] = oid.decode("ascii")
@@ -168,6 +171,22 @@ def _text_arg(args, key, max_length, default=None):
     return value.strip()
 
 
+def _domains_arg(args):
+    """The filter takes what an entry's domains field takes (pool.validate): 1-5 distinct domain names."""
+    if "domains" not in args:
+        return []
+    domains = args["domains"]
+    if not isinstance(domains, list) or not 1 <= len(domains) <= 5:
+        raise ValueError("invalid domains; list 1-5 domain names")
+    for name in domains:
+        pool.label(name, "domain")
+        if layout.reserved_name(name) or name.startswith("cc-"):
+            raise ValueError("reserved domain name; choose another domain")
+    if len(set(domains)) != len(domains):
+        raise ValueError("invalid domains; list each domain once")
+    return domains
+
+
 def _excluded(excludes, task):
     # Exclusions are literal context labels or phrases, separated by comma/semicolon.
     # Free-form applicability and why are also returned for host judgement.
@@ -198,6 +217,8 @@ def _freshness(entry, context):
 
 def _summary(entry, path, context, version):
     result = {key: entry[key] for key in ("id", "title", "scope", "type", "source_ref", "source_kind")}
+    if "domains" in entry:
+        result["domains"] = entry["domains"]
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
                    "evidence": entry["evidence"][:160], "applies": entry["applies"][:160],
                    "excludes": entry["excludes"][:160], "path": path, "version": version})
@@ -254,6 +275,12 @@ def _lookup(conn, action, args, context, version):
             params.append(_timestamp(args[key]))
     if "since" in args and "until" in args and _timestamp(args["since"]) > _timestamp(args["until"]):
         raise ValueError("since is after until")
+    domains = _domains_arg(args)
+    if domains:
+        # Primary and related domains match alike; an entry without domains matches no domain filter.
+        marks = ",".join("?" for _ in domains)
+        conditions.append(f"EXISTS (SELECT 1 FROM json_each(e.data,'$.domains') WHERE value IN ({marks}))")
+        params.extend(domains)
     ranked = []
     if terms and scopes:
         terms_sql = ",".join("?" for _ in terms)
@@ -273,7 +300,9 @@ def _lookup(conn, action, args, context, version):
                   conn.execute(sql, [*params, *terms, limit])]
     if action == "export":
         sections = [
-            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}\nSource: {e['source_ref']}"
+            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
+            + (f"\nDomains: {', '.join(e['domains'])}" if "domains" in e else "")
+            + f"\nSource: {e['source_ref']}"
             f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)
@@ -315,7 +344,7 @@ def _historical(repo, context, args):
 
 
 def _cache_path(root, *, create):
-    cache = repository.private_dir(root, create=create) / "search-v1.sqlite3"
+    cache = repository.private_dir(root, create=create) / INDEX_FILE
     if cache.is_symlink() or (cache.exists() and not cache.is_file()):
         raise ValueError("index must be a private regular file")
     return cache
@@ -378,4 +407,4 @@ def dispatch(action: str, repo: Path, context: dict, args: dict):
     except sqlite3.IntegrityError as exc:
         raise ValueError("duplicate entry or inconsistent topic metadata at this revision") from exc
     except sqlite3.DatabaseError as exc:
-        raise ValueError("derived index unavailable; close clients, remove search-v1.sqlite3 and retry") from exc
+        raise ValueError(f"derived index unavailable; close clients, remove {INDEX_FILE} and retry") from exc
