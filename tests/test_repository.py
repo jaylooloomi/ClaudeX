@@ -446,9 +446,13 @@ class MemoryGitTests(unittest.TestCase):
                    "experiences/new-area/tools.md", "memory/old.md", "skills/check/SKILL.md",
                    "manifests/dependencies.yaml", "adapters/claude-code.json", "setup/notes.md"]
         r._check_tree(self.one, commit({path: "synthetic\n" for path in allowed}))
-        for path in ("inbox/candidate.md", "notes.md", "TASKS.md", "skills", "experiences/windows.md",
-                     "preferences/sub/tone.md", "rules/README.md", "memory/notes.txt", "experiences/aux/tools.md",
-                     "rules/con.md", "skills/.hidden/x.md", ".claudex/x.md", "experiences/cc-auto/tools.md"):
+        # The new folders are added to the allowlist; memory/ and rules/ keep accepting what pre-M1 pools held.
+        legacy = ["rules/README.md", "memory/notes.txt", "memory/a/b.md", "rules/Export.md"]
+        r._check_tree(self.one, commit({path: "synthetic\n" for path in legacy}))
+        for path in ("inbox/candidate.md", "notes.md", "TASKS.md", "skills", "memory", "experiences/windows.md",
+                     "preferences/sub/tone.md", "preferences/README.md", "workflows/notes.txt",
+                     "experiences/aux/tools.md", "skills/.hidden/x.md", ".claudex/x.md", "memory/.hidden.md",
+                     "experiences/cc-auto/tools.md"):
             with self.assertRaisesRegex(ValueError, "unapproved paths", msg=path):
                 r._check_tree(self.one, commit({path: "synthetic\n"}))
         target = r.git(self.one, "hash-object", "-w", "--stdin", input_bytes=b"MEMORY.md")

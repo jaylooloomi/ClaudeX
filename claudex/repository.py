@@ -350,8 +350,9 @@ def _check_tree(repo, rev):
             continue
         mode, path = entry.split("\t", 1)
         folder, nested, _ = path.partition("/")
+        # The layout folders are added; memory/ and rules/ keep accepting whatever pre-M1 pools held there.
         allowed = (path in root or layout.is_topic_path(path) or
-                   bool(nested) and folder in {"skills", "manifests", "adapters", "setup"})
+                   bool(nested) and folder in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
         if (not allowed or mode.split(" ")[0] not in ("100644", "100755") or
                 (path not in (MARKER, ".gitignore") and any(part.startswith(".") for part in path.split("/")))):
             raise ValueError("memory tree contains unapproved paths, links or Git control files")
