@@ -1,0 +1,205 @@
+"""Inbox intake (design 2.5): agents without MCP leave Markdown candidates in <pool>/inbox/.
+
+Each file passes the checks an MCP proposal passes and enters review through the inbox channel.
+Reports name files, fields and reasons, never file content.
+"""
+import codecs
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+import unicodedata
+
+from . import pool, repository
+
+
+LOCK_WAIT = 10
+FRONT_MATTER = {"intent", "entry", "event_id"}  # a file's own event_id is read and ignored
+# Validation messages start with "invalid", "missing" or "control character in" and the field, or
+# hold one of these clues. pool and MCP messages name fields; they never quote content.
+CLUES = (("code", "code_ref"), ("topic", "topic"), ("domain", "domains"), ("memory type", "type"),
+         ("status", "status"), ("source kind", "source_kind"), ("body", "body"), ("URL", "source_url"),
+         ("method", "method"), ("scope", "scope"))
+NESTED = {**dict.fromkeys(pool.METHOD, "method"), "domain": "domains",
+          **dict.fromkeys(("repo", "path", "revision", "symbol"), "code_ref")}
+
+
+class Refused(Exception):
+    """The file stays in the inbox, listed by its name, the field and a message without content."""
+
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def _require(ok, field, message):
+    if not ok:
+        raise Refused(field, message)
+
+
+def _linked(info):
+    """Symbolic links and Windows reparse points such as junctions."""
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _signature(info):
+    return [info.st_size, info.st_mtime_ns]
+
+
+def _proposal(data, event):
+    """propose arguments from an inbox file: one line of JSON between two --- lines, then the body."""
+    _require(not data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)), "encoding",
+             "UTF-16 is not accepted; save the file as UTF-8")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Refused("encoding", "invalid UTF-8") from None
+    lines = text.replace("\r\n", "\n").split("\n", 3)
+    _require(len(lines) >= 3 and lines[0] == lines[2] == "---", "front-matter",
+             "start with a --- line, one line of JSON and a closing --- line")
+    try:
+        front = json.loads(lines[1])
+    except (ValueError, RecursionError):
+        front = None
+    _require(isinstance(front, dict), "front-matter", "the front matter line must hold one JSON object")
+    unknown = sorted(set(front) - FRONT_MATTER)
+    if unknown:
+        raise Refused(unknown[0], "unknown front matter field")
+    _require(isinstance(front.get("entry"), dict), "entry", "entry must be a JSON object")
+    _require("body" not in front["entry"], "body", "write the body after the front matter")
+    # The event ID always comes from the file bytes, so a replayed file never adds a candidate.
+    args = {"event_id": event, "entry": dict(front["entry"], body=lines[3] if len(lines) > 3 else "")}
+    if "intent" in front:
+        args["intent"] = front["intent"]
+    return args
+
+
+def _field(message, entry):
+    """The field a validation message refers to."""
+    if message.startswith("invisible"):
+        return next((key for key in sorted(entry) if pool.INVISIBLE.search(pool.canonical(entry[key]))), "entry")
+    if message.startswith("Claude Code"):
+        source = unicodedata.normalize("NFKC", entry["source_ref"]).casefold()
+        return "source_ref" if source.startswith("claude-code:") else "tags"
+    if message in {"missing required tool arguments", "unknown tool argument"}:
+        return next((key for key in ("method", "code_ref") if key in entry), "entry")
+    named = re.match(r"(?:invalid|missing|control character in) (\w+)(?:;|\Z)", message)
+    if named:
+        return NESTED.get(named[1], named[1])
+    return next((field for clue, field in CLUES if clue in message), "entry")
+
+
+def _checked(repo, args, scopes):
+    """The MCP propose checks, pool.validate and the inbox scopes, then a proposal through the inbox channel."""
+    from . import mcp  # mcp imports cli; importing it here lets cli import this module
+    entry = args["entry"]
+    unknown = sorted(set(entry) - set(mcp.ENTRY_SCHEMA["properties"]))
+    missing = sorted(set(mcp.ENTRY_SCHEMA["required"]) - set(entry))
+    if unknown or missing:
+        raise Refused((unknown or missing)[0], "unknown entry field" if unknown else "missing entry field")
+    context = {"actor": "host", "channel": "inbox", "scopes": scopes, "read_only": False,
+               "revisions": {}, "lock_wait": LOCK_WAIT}
+    try:
+        mcp.validate_args(args, mcp.TOOLS["propose"]["inputSchema"])
+        _require(pool.validate(entry)["scope"] in scopes, "scope", "scope is not in the inbox scopes")
+        return pool.dispatch("propose", repo, context, args)
+    except ValueError as exc:
+        if str(exc).endswith("retry"):  # the writer lock or Git: the file waits for a later run
+            raise
+        raise Refused(_field(str(exc), entry), str(exc)) from None
+
+
+def _folder(repo, kind, create=False):
+    """<pool>/.git/claudex/inbox/<kind>: private records that never enter the memory tree."""
+    folder = repository.private_dir(repo, create=create) / "inbox" / kind
+    for path in (folder.parent, folder):
+        try:
+            pool.require(not _linked(os.lstat(path)), "invalid private inbox directory")
+        except FileNotFoundError:
+            pass
+    if create:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def _write(path, data):
+    fd, tmp = tempfile.mkstemp(prefix=".inbox-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(pool.canonical(data) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _records(repo, kind):
+    folder = _folder(repo, kind)
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))] if folder.is_dir() else []
+
+
+def _key(name):
+    return hashlib.sha256(name.encode("utf-8")).hexdigest()[:40] + ".json"
+
+
+def _note(repo, known, name, info, field, message):
+    """Record why a file stays; list_errors shows it while the file keeps this size and time."""
+    listed = {"file": name, "field": field, "error": message}
+    record = dict(listed, signature=_signature(info))
+    if known.get(name) != record:
+        _write(_folder(repo, "errors", create=True) / _key(name), record)
+    return listed
+
+
+def _forget(repo, name):
+    (_folder(repo, "errors") / _key(name)).unlink(missing_ok=True)
+
+
+def ingest(repo):
+    """Take the inbox files into review; the report names each file, never its content."""
+    repo = repository.require_memory(Path(repo))
+    report = {"ingested": [], "errors": []}
+    inbox = repo / "inbox"
+    files = []
+    if inbox.is_dir():
+        with os.scandir(inbox) as listing:
+            # Agents write *.tmp and rename it to *.md, so only complete files are read.
+            files = sorted(item.name for item in listing if item.name.lower().endswith(".md") and item.is_file())
+    known = {record["file"]: record for record in _records(repo, "errors")}
+    for name in known.keys() - set(files):
+        _forget(repo, name)
+    if not files:
+        return report
+    scopes = repository.read_config(repo)["inbox_scopes"]
+    for name in files:
+        path = inbox / name
+        with open(path, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            data = stream.read()
+        try:
+            reply = _checked(repo, _proposal(data, "ib-" + hashlib.sha256(data).hexdigest()[:40]), scopes)
+        except Refused as refused:
+            report["errors"].append(_note(repo, known, name, info, refused.field, str(refused)))
+            continue
+        path.unlink()
+        _forget(repo, name)
+        report["ingested"].append({"file": name, **reply})
+    return report
+
+
+def list_errors(repo):
+    """Files left in the inbox with the failing field, for pending, review and hook-status."""
+    repo = repository.require_memory(Path(repo))
+    errors = []
+    for record in _records(repo, "errors"):
+        try:
+            info = os.lstat(repo / "inbox" / record["file"])
+        except FileNotFoundError:
+            continue
+        if _signature(info) == record["signature"]:
+            errors.append({k: record[k] for k in ("file", "field", "error")})
+    return {"errors": sorted(errors, key=lambda r: r["file"])}
