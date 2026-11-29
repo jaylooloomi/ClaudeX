@@ -83,6 +83,17 @@ class AllowlistTests(unittest.TestCase):
             self.assertIsNone(hook._allowed(config, path))
             self.assertIsNone(worker._allowed(config, path))
 
+    def test_hooks_and_mcp_share_the_spares_rule(self):
+        from claudex import hook
+        home = self.base / "home"
+        spares = str(home / ".claude" / "spares")
+        self.assertEqual(session.spares_dir(home), spares)
+        self.assertEqual(session.spares_dir(environ={"USERPROFILE": str(home)}), spares)
+        self.assertEqual(session.spares_dir(environ={"HOME": str(home)}), spares)
+        environ = {"USERPROFILE": str(home), "CLAUDE_PROJECT_DIR": spares + "/spare-k9IhQg"}
+        self.assertEqual(hook._project({"cwd": str(self.demo)}, environ), str(self.demo))
+        self.assertFalse(hasattr(hook, "_spares"))
+
 
 class ProjectTests(unittest.TestCase):
     def setUp(self):

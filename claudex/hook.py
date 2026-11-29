@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from .session import allowed as _member, within as _within
+from .session import allowed as _member, spares_dir, within as _within
 
 LIMIT = 1024 * 1024
 GUARDS = ("CLAUDEX_WORKER", "CLAUDEX_DISTILLER")
@@ -46,15 +46,10 @@ def _key(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-def _spares(environ):
-    home = environ.get("USERPROFILE") or environ.get("HOME") or os.path.expanduser("~")
-    return os.path.join(home, ".claude", "spares")
-
-
 def _project(data, environ):
     """CLAUDE_PROJECT_DIR names the project unless it is a spare session folder; then the stdin cwd does."""
     folder = environ.get("CLAUDE_PROJECT_DIR")
-    if folder and not _within(folder, _spares(environ)):
+    if folder and not _within(folder, spares_dir(environ=environ)):
         return folder
     return data.get("cwd") if isinstance(data.get("cwd"), str) else None
 
@@ -139,7 +134,7 @@ class _Run:
     def probe(self, data):
         """Probe mode (design 4.4): field names, value classes and timing only; the pool is not touched."""
         folder = self.environ.get("CLAUDE_PROJECT_DIR")
-        place = ("absent" if not folder else "spares" if _within(folder, _spares(self.environ))
+        place = ("absent" if not folder else "spares" if _within(folder, spares_dir(environ=self.environ))
                  else "allowed" if _allowed(self.config, folder) else "outside")
         self.extra = {"fields": {k: KINDS.get(type(v), "other") for k, v in data.items()},
                       "env": {"CLAUDE_PROJECT_DIR": place, "CLAUDECODE": "CLAUDECODE" in self.environ}}

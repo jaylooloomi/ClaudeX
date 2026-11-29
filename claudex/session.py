@@ -38,6 +38,16 @@ def allowed(path, allowlist):
     return max(hits, key=lambda entry: len(_real(entry["root"])), default=None)
 
 
+def spares_dir(home=None, environ=None):
+    """~/.claude/spares: Claude Code's spare session folders. A project there is unresolved (design 3.3, 3.10).
+
+    Without home, the home folder comes from USERPROFILE or HOME in environ (default os.environ)."""
+    if home is None:
+        environ = os.environ if environ is None else environ
+        home = environ.get("USERPROFILE") or environ.get("HOME") or os.path.expanduser("~")
+    return os.path.join(os.fspath(home), ".claude", "spares")
+
+
 def scopes(entry):
     """An allowlisted project reads global plus its own project scope."""
     return ["global", entry["scope"]]
@@ -158,7 +168,7 @@ def project_dir(env=None, *, sessions=None, processes=None, pid=None, home=None)
         path, step = _real(env.get("CLAUDE_PROJECT_DIR")), "project-dir"
     if not path:
         return None, None
-    return (None if within(path, home / ".claude" / "spares") else path), step
+    return (None if within(path, spares_dir(home)) else path), step
 
 
 def visible_scopes(allowlist, env=None, **sources):
