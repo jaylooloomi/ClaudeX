@@ -1,6 +1,7 @@
 """Subprocess acceptance tests using only temporary synthetic memory, hosts and data."""
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 
 PRODUCT = Path(__file__).resolve().parents[1]
 FIXTURE = PRODUCT / "examples" / "restore"
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
 class RestoreTests(unittest.TestCase):
@@ -35,7 +37,7 @@ class RestoreTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=Synthetic",
             "-c", "user.email=test@synthetic.invalid", "-c", "commit.gpgsign=false",
-            "-C", str(self.repo), *args], text=True).strip()
+            "-C", str(self.repo), *args], text=True, cwd=PRODUCT, env=ENV).strip()
 
     def commit(self):
         self.git("add", "skills", "manifests")
@@ -45,7 +47,7 @@ class RestoreTests(unittest.TestCase):
     def cli(self, action, args, code=0):
         proc = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo),
                                action, "--file", "-"], input=json.dumps(args), text=True,
-                              cwd=PRODUCT, capture_output=True)
+                              cwd=PRODUCT, env=ENV, capture_output=True)
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
         return json.loads(proc.stdout) if proc.stdout else proc.stderr
 

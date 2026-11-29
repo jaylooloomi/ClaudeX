@@ -9,6 +9,9 @@ from claudex import repository as r
 from claudex.pool import format_topic, parse_topic
 
 
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+
+
 class MemoryGitTests(unittest.TestCase):
     def setUp(self):
         self.sandbox = tempfile.TemporaryDirectory()
@@ -196,7 +199,7 @@ class MemoryGitTests(unittest.TestCase):
                 self.call("status")
         probe = "from claudex.repository import lock; from pathlib import Path; import os,sys; " \
                 "handle=lock(Path(sys.argv[1])); handle.__enter__(); os._exit(3)"
-        proc = subprocess.run([os.sys.executable, "-c", probe, str(self.one)], cwd=r.PRODUCT)
+        proc = subprocess.run([os.sys.executable, "-c", probe, str(self.one)], cwd=r.PRODUCT, env=ENV)
         self.assertEqual(proc.returncode, 3)
         self.assertEqual(self.call("status")["version"], signature)
 
@@ -221,7 +224,7 @@ class MemoryGitTests(unittest.TestCase):
         def cli(repo, action, **args):
             invocation = [os.sys.executable, "-B", "-m", "claudex", "--repo", str(repo),
                           action, "--json", json.dumps(args)]
-            result = subprocess.run(invocation, cwd=r.PRODUCT, capture_output=True, text=True)
+            result = subprocess.run(invocation, cwd=r.PRODUCT, env=ENV, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
         source = self.base / "cli-a"

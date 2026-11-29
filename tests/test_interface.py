@@ -1,7 +1,9 @@
 """Synthetic end-to-end checks through the same CLI and stdio entry points hosts use."""
+import ast
 import asyncio
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +12,7 @@ import unittest
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 ENTRY = {
     "id": "verify-output", "topic": "delivery", "type": "acceptance", "scope": "global",
     "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
@@ -40,7 +43,7 @@ class InterfaceTests(unittest.TestCase):
 
     def cli(self, name, args, *flags, expect=0):
         result = subprocess.run([*self.cmd, *flags, name, "--file", "-"], input=json.dumps(args),
-                                cwd=PRODUCT, capture_output=True, text=True, encoding="utf-8", timeout=20)
+                                cwd=PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(result.returncode, expect, result.stderr)
         if expect:
             return result.stderr
@@ -48,7 +51,7 @@ class InterfaceTests(unittest.TestCase):
 
     def wire(self, requests, *flags):
         data = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in requests)
-        result = subprocess.run([*self.cmd, *flags, "mcp"], cwd=PRODUCT, input=data,
+        result = subprocess.run([*self.cmd, *flags, "mcp"], cwd=PRODUCT, env=ENV, input=data,
                                 text=True, encoding="utf-8", capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [json.loads(line) for line in result.stdout.splitlines()]
@@ -116,3 +119,14 @@ class InterfaceTests(unittest.TestCase):
                     self.assertNotEqual(*versions)
 
         asyncio.run(asyncio.wait_for(run(), timeout=45))
+
+    def test_subprocess_launches_pin_directory_and_environment(self):
+        # TEST-1: results must not depend on the caller's working directory or an inherited CLAUDECODE.
+        loose = []
+        for path in sorted(Path(__file__).resolve().parent.glob("test_*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                        and not {"cwd", "env"} <= {k.arg for k in node.keywords}):
+                    loose.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(loose, [])

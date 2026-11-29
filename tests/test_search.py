@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from claudex import pool, repository, search
+
+
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
 def record(ident, topic="checks", **extra):
@@ -90,7 +94,8 @@ class SearchTest(unittest.TestCase):
         query = {"query": "delivery", "task": "demo"}
 
         def cli(action, args):
-            return subprocess.check_output([*flags, action, "--json", json.dumps(args)], encoding="utf-8")
+            return subprocess.check_output([*flags, action, "--json", json.dumps(args)], encoding="utf-8",
+                                           cwd=repository.PRODUCT, env=ENV)
 
         topic.touch()  # A status call may otherwise refresh the cached mtime in the Git index.
         index = gitdir / "index"
@@ -198,13 +203,14 @@ class SearchTest(unittest.TestCase):
         cmd = [sys.executable, "-m", "claudex", "--repo", str(self.repo),
                "--scope", "project:demo", "--revision", f"demo={revised}",
                "get", "--json", json.dumps({"id": "layout"})]
-        result = json.loads(subprocess.check_output(cmd))
+        result = json.loads(subprocess.check_output(cmd, cwd=repository.PRODUCT, env=ENV))
         self.assertEqual(result["entry"]["freshness"], "stale")
         path = result["entry"]["code_ref"]["path"]
         self.assertEqual(repository.git(project, "show", f"{revised}:{path}"), "grid B")
         self.assertNotIn("grid B", json.dumps(result))
         self.save("checks", [record("layout", scope="project:demo", code_ref={**ref, "revision": revised})])
-        self.assertEqual(json.loads(subprocess.check_output(cmd))["entry"]["freshness"], "current")
+        self.assertEqual(json.loads(subprocess.check_output(cmd, cwd=repository.PRODUCT, env=ENV))
+                         ["entry"]["freshness"], "current")
 
     def test_task_switch_reranks_shared_query(self):
         self.save("checks", [record("a-design", applies="prototype"),

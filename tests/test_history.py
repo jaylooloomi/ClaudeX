@@ -1,9 +1,14 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+
+PRODUCT = Path(__file__).resolve().parents[1]
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
 class HistoryTests(unittest.TestCase):
@@ -14,7 +19,7 @@ class HistoryTests(unittest.TestCase):
             def cli(action, **args):
                 cmd = [sys.executable, "-m", "claudex", "--repo", str(repo), action,
                        "--json", json.dumps(args)]
-                return json.loads(subprocess.check_output(cmd))
+                return json.loads(subprocess.check_output(cmd, cwd=PRODUCT, env=ENV))
             initial = cli("init")["version"]
             text = root / "chat.txt"
             text.write_text("Synthetic decision: review the file before delivery.",encoding="utf-8")
@@ -29,7 +34,7 @@ class HistoryTests(unittest.TestCase):
             self.assertIn("Synthetic preference.",second["untrusted_excerpt"])
             self.assertEqual(second["skipped_messages"],1)
             self.assertIsNone(second["next"])
-            fixture = Path(__file__).resolve().parents[1] / "examples/delivery.json"
+            fixture = PRODUCT / "examples/delivery.json"
             entry = json.loads(fixture.read_text())
             entry["entry"]["source_ref"] = first["source_ref"]
             for attempt in range(2):
