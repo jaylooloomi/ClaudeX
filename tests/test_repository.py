@@ -416,6 +416,32 @@ class MemoryGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "links"):
             r._check_tree(self.one, commit(records=link))
 
+    def test_product_checks_cover_the_snapshot_origin_and_git_opens_no_window(self):
+        # Design 4.1: inside a runtime snapshot, the checkout it came from is product too.
+        origin = self.base / "origin-checkout"
+        origin.mkdir()
+        owner = {"actor": "owner", "scopes": ["global"]}
+        item = {k: v for k, v in stored("gate", "acceptance").items()
+                if k not in {"approved_at", "proposed_at", "status", "source_kind", "tags", "links"}}
+        pool.dispatch("propose", self.one, owner, {"event_id": "gate", "entry": item})
+        review = pool.dispatch("preview", self.one, owner, {"event_id": "gate"})
+        pool.dispatch("approve", self.one, owner, {"event_id": "gate", "digest": review["digest"]})
+        receipt = origin / "receipt.json"
+        receipt.write_text("{}", encoding="utf-8")
+        with patch("claudex.runtime.product_roots", return_value=[r.PRODUCT, origin]):
+            with self.assertRaisesRegex(ValueError, "outside the product"):
+                r._separate(origin / "pool")
+            with self.assertRaisesRegex(ValueError, "product cannot be the memory remote"):
+                r._remote(str(origin / "remote.git"))
+            with self.assertRaisesRegex(ValueError, "independent local verifier"):
+                pool.dispatch("authorize", self.one, owner, {"id": "gate", "receipt_file": str(receipt)})
+        self.assertEqual(r._separate(origin / "pool"), origin / "pool")
+        self.assertEqual(pool.dispatch("authorize", self.one, owner, {"id": "gate", "receipt_file": str(receipt)})["status"],
+                         "authorized")
+        with patch.object(r.subprocess, "run", wraps=subprocess.run) as run:
+            r.head(self.one)
+        self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000 if os.name == "nt" else 0)
+
 
 class ScaffoldTests(unittest.TestCase):
     def test_rules_cover_layout_classification_and_safe_use(self):

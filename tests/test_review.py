@@ -1,0 +1,197 @@
+"""Batch review, ClaudeX's own commit log and unlisted commits (design 4.5)."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from claudex import migrate, pool, repository
+
+
+OWNER = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:demo"]}
+HOST = {"actor": "host", "channel": "mcp", "scopes": ["global", "project:demo"]}
+HOOK = dict(HOST, channel="claude-code-hook")
+
+
+def entry(ident, topic, **changes):
+    return dict(dict(id=ident, topic=topic, type="lesson", scope="global", domains=["engineering"],
+                     title="Synthetic " + ident, body="Synthetic body for " + ident + ".", source_ref="fixture",
+                     why="review check", applies="synthetic pools", excludes="", evidence="fixture run"), **changes)
+
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name).resolve() / "memory"
+        repository.dispatch("init", self.repo, OWNER, {})
+
+    def run_action(self, action, **args):
+        return pool.dispatch(action, self.repo, OWNER, args)
+
+    def propose(self, event, item, context=HOST, **opts):
+        return pool.dispatch("propose", self.repo, context, {"event_id": event, "entry": item, **opts})
+
+    def approved(self, event, item):
+        self.propose(event, item)
+        return self.run_action("approve", event_id=event, digest=self.run_action("preview", event_id=event)["digest"])
+
+    def kinds(self):
+        return [(row["commit"], row["kind"]) for row in repository.commit_log(self.repo)]
+
+    def commit_file(self, path, text, message):
+        # A commit made outside ClaudeX, as a manual edit or another tool leaves it.
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--", path)
+        repository.git(self.repo, "commit", "-qm", message)
+        return repository.head(self.repo)
+
+    def cards(self, plan):
+        return {card["event_id"]: card for group in plan["groups"] for card in group["candidates"]}
+
+    def decide(self, plan, event, decision="approve", **extra):
+        return dict(event_id=event, decision=decision, digest=self.cards(plan)[event]["review_digest"], **extra)
+
+    def test_every_commit_claudex_makes_is_logged_and_others_are_unlisted(self):
+        start = repository.head(self.repo)
+        self.assertEqual(self.kinds(), [(start, "init")])
+        approval = self.approved("alpha", entry("alpha", "alpha"))["version"]
+        feedback = self.run_action("feedback", event_id="trial-1", id="alpha", version=approval, outcome="pass",
+                                   attributable=True, evidence="fixture passed", why="synthetic trial",
+                                   context="task-1")["version"]
+        undone = self.run_action("feedback-revert", event_id="trial-1", why="measurement invalid")["version"]
+        receipt = Path(self.temp.name) / "verified.json"
+        receipt.write_text("{}")
+        self.run_action("authorize", id="alpha", receipt_file=str(receipt))
+        revised = entry("alpha", "alpha", body="Synthetic body, verified.")
+        self.propose("auto", revised, intent="long-term")
+        receipt.write_text(json.dumps(dict(id="alpha", scope="global", base=undone, passed=True, evidence="checked",
+                                           entry_digest=pool.digest(self.run_action("preview", event_id="auto")["proposal"]))))
+        promoted = self.propose("auto", revised, intent="long-term")["version"]
+        review = repository.dispatch("revert-preview", self.repo, OWNER, {"version": approval})
+        reverted = repository.dispatch("revert", self.repo, OWNER, review)["version"]
+        legacy = pool.format_topic([dict(pool.validate(entry("old", "legacy", type="method", domains=["research"],
+                                                                 method=dict.fromkeys(pool.METHOD, "step"))),
+                                         proposed_at=pool.now(), approved_at=pool.now())])
+        manual = self.commit_file("memory/legacy.md", legacy, "Manual legacy topic")
+        self.commit_file("RULES.md", "Edited rules\n", "Manual rules edit")
+        moved = migrate.dispatch("layout-migrate", self.repo, OWNER,
+                                 {"digest": migrate.dispatch("layout-migrate", self.repo, OWNER, {})["digest"]})["version"]
+        self.assertEqual(self.kinds(), [(start, "init"), (approval, "approval"), (feedback, "feedback"),
+                                        (undone, "feedback-revert"), (promoted, "auto-promotion"),
+                                        (reverted, "revert"), (moved, "layout-migrate")])
+        self.assertEqual([row["commit"] for row in repository.unlisted_commits(self.repo)], [manual])
+        # A replayed approval lands no new commit and logs nothing twice.
+        self.run_action("approve", event_id="alpha", digest=pool._load(pool._record(self.repo, "alpha"))["review_digest"])
+        self.assertEqual(len(self.kinds()), 7)
+        plan = self.run_action("review-plan")
+        self.assertEqual(([row["commit"] for row in plan["unlisted_commits"]], plan["auto_promotions"][0]["commit"]),
+                         ([manual], promoted))
+
+    def test_sync_logs_merges_and_fetched_commits(self):
+        base = Path(self.temp.name).resolve()
+        other, remote = base / "machine-b", str(base / "synthetic.git")
+        repository.git(base, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, OWNER, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, OWNER, dict(preview, private_confirmed=True))
+        repository.dispatch("sync", self.repo, OWNER, {"push": True, "expected_remote": remote})
+        repository.dispatch("connect", other, OWNER, {"remote": remote, "private_confirmed": True})
+        self.assertEqual([(r["commit"], r["kind"]) for r in repository.commit_log(other)],
+                         [(repository.head(self.repo), "fetched")])
+        mine = self.approved("alpha", entry("alpha", "alpha"))["version"]
+        pool.dispatch("propose", other, HOST, {"event_id": "beta", "entry": entry("beta", "beta")})
+        review = pool.dispatch("preview", other, OWNER, {"event_id": "beta"})
+        theirs = pool.dispatch("approve", other, OWNER, {"event_id": "beta", "digest": review["digest"]})["version"]
+        repository.dispatch("sync", other, OWNER, {"push": True, "expected_remote": remote})
+        merged = repository.dispatch("sync", self.repo, OWNER, {"push": True, "expected_remote": remote})["version"]
+        self.assertEqual(self.kinds()[-3:], [(mine, "approval"), (theirs, "fetched"), (merged, "sync-merge")])
+        repository.dispatch("sync", other, OWNER, {})
+        self.assertEqual([(r["commit"], r["kind"]) for r in repository.commit_log(other)][-2:],
+                         [(mine, "fetched"), (merged, "fetched")])
+        self.assertEqual((repository.unlisted_commits(self.repo), repository.unlisted_commits(other)), ([], []))
+
+    def test_review_plan_groups_candidates_and_escapes_invisible_text(self):
+        hidden = "Committed" + chr(0x200B) + " body"
+        self.commit_file("experiences/engineering/gamma.md", pool.format_topic([dict(
+            pool.validate(entry("gamma", "gamma", body=hidden)), proposed_at=pool.now(), approved_at=pool.now())]),
+            "Manual gamma")
+        self.propose("fix-gamma", entry("gamma", "gamma", body="Fixed" + chr(0x2028) + "body"))
+        self.propose("cc-0123456789abcdef0123456789abcdef01234567",
+                     entry("hooked", "beta", source_ref="claude-code:0123456789ab:done:01234567",
+                           tags=["claude-code", "auto-capture"]), context=HOOK)
+        self.propose("plain", entry("alpha", "alpha"))
+        plan = self.run_action("review-plan")
+        self.assertEqual([(g["session"], g["topic"], g["id"]) for g in plan["groups"]],
+                         [(None, "alpha", "alpha"), (None, "gamma", "gamma"), ("0123456789ab", "beta", "hooked")])
+        cards = self.cards(plan)
+        self.assertEqual(cards["cc-0123456789abcdef0123456789abcdef01234567"]["channel"], "claude-code-hook")
+        self.assertEqual(cards["plain"]["evidence"], "fixture run")
+        text = json.dumps(plan, ensure_ascii=False)
+        self.assertNotIn(chr(0x200B), text)
+        self.assertNotIn(chr(0x2028), text)
+        self.assertIn("\\u200b", cards["fix-gamma"]["diff"])
+        self.assertIn("\\u2028", cards["fix-gamma"]["diff"])
+        self.assertEqual(cards["fix-gamma"]["revise"]["action"], "rebase")
+        self.assertEqual(cards["fix-gamma"]["revise"]["args"]["digest"],
+                         self.run_action("preview", event_id="fix-gamma")["digest"])
+
+    def test_batch_review_auto_rebases_unchanged_entries_and_stops_changed_ones(self):
+        first = self.approved("seed-alpha", entry("alpha", "alpha"))["version"]
+        self.approved("seed-beta", entry("beta", "beta"))
+        self.run_action("feedback", event_id="trial-1", id="beta", version=repository.head(self.repo),
+                        outcome="pass", attributable=True, evidence="fixture passed", why="synthetic trial",
+                        context="task-1")
+        self.approved("seed-gamma", entry("gamma", "gamma"))
+        self.propose("fix-alpha", entry("alpha", "alpha", body="Alpha, revised."))
+        self.propose("fix-beta", entry("beta", "beta", body="Beta, revised."))
+        self.propose("fix-gamma-1", entry("gamma", "gamma", body="Gamma, first revision."))
+        self.propose("fix-gamma-2", entry("gamma", "gamma", body="Gamma, second revision."))
+        plan = self.run_action("review-plan")
+        self.assertNotEqual(first, plan["version"])
+        result = self.run_action("review", decisions=[self.decide(plan, e) for e in
+                                                      ("fix-alpha", "fix-beta", "fix-gamma-1", "fix-gamma-2")])
+        statuses = {row["event_id"]: row["status"] for row in result["results"]}
+        self.assertEqual(statuses, {"fix-alpha": "approved", "fix-beta": "approved", "fix-gamma-1": "approved",
+                                    "fix-gamma-2": "needs-review"})
+        stopped = next(row for row in result["results"] if row["event_id"] == "fix-gamma-2")
+        self.assertEqual((stopped["original"]["body"], stopped["effective"]["body"], stopped["proposal"]["body"]),
+                         ("Synthetic body for gamma.", "Gamma, first revision.", "Gamma, second revision."))
+        self.assertEqual(stopped["revise"]["action"], "rebase")
+        # Each approval is its own commit; the later ones were rebased onto the commits before them.
+        history = repository.git(self.repo, "rev-list", "--reverse", plan["version"] + "..HEAD").splitlines()
+        self.assertEqual(history, [row["version"] for row in result["results"] if row["status"] == "approved"])
+        beta = pool._load(pool._record(self.repo, "fix-beta"))
+        self.assertEqual(len(beta["rebases"]), 1)
+        current = pool._find(self.repo, repository.head(self.repo), "beta", None)[1]
+        self.assertEqual((current["body"], [f["event_id"] for f in current["feedback"]]), ("Beta, revised.", ["trial-1"]))
+        self.assertEqual(pool._load(pool._record(self.repo, "fix-gamma-2"))["status"], "pending")
+        self.assertTrue(result["ok"])
+
+    def test_return_reject_skip_stale_and_refusals(self):
+        for name in ("one", "two", "three", "four"):
+            self.propose(name, entry(name, name))
+        plan = self.run_action("review-plan")
+        self.propose("five", entry("five", "five"))
+        decisions = [self.decide(plan, "one", "return", why="needs a source"),
+                     self.decide(plan, "two", "reject", why="not reusable"),
+                     self.decide(plan, "three", "skip"),
+                     self.decide(plan, "four", "reject"),
+                     dict(event_id="five", decision="approve", digest="0" * 64)]
+        result = self.run_action("review", decisions=decisions)
+        self.assertEqual([(row["event_id"], row["status"]) for row in result["results"]],
+                         [("one", "returned"), ("two", "rejected"), ("three", "skipped"), ("four", "error"),
+                          ("five", "stale")])
+        self.assertFalse(result["ok"])
+        self.assertEqual(pool._load(pool._record(self.repo, "one"))["review_reason"], "needs a source")
+        self.assertEqual(pool._load(pool._record(self.repo, "three"))["status"], "pending")
+        for bad, message in (([decisions[2], decisions[2]], "once"), ([dict(decisions[2], decision="merge")], "decision"),
+                             ("all", "decisions")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.run_action("review", decisions=bad)
+        with self.assertRaisesRegex(ValueError, "owner"):
+            pool.dispatch("review-plan", self.repo, HOST, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

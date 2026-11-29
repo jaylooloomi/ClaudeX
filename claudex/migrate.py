@@ -68,4 +68,5 @@ def dispatch(action, repo, context, args):
         commit = repository.git(repo, "commit-tree", tree, "-p", plan["version"],
                                 input_bytes=f"{TITLE}\n\n{moves}".encode("utf-8"))
         repository.git(repo, "merge", "--ff-only", commit)
+        repository.record_commits(repo, [commit], "layout-migrate")
         return {"version": commit, "changed": True}

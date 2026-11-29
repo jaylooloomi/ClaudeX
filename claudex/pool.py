@@ -377,6 +377,10 @@ def _apply_prepared(repo, row, context):
     row["version"] = version
     row["status"] = "approved"
     _save(_record(repo, row["event_id"]), row)
+    # Design 4.5: ClaudeX's own commits are logged, so commits made around it can be shown.
+    kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
+        "auto-promotion" if row.get("verification") else "approval")
+    gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
     return _public(row)
 
 
@@ -400,7 +404,6 @@ def _approve(repo, row, context, review_digest):
     require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
     item = dict(row["entry"])
     promotable(item)
-    original = row["original"]
     if item.get("supersedes"):
         prior = _find(repo, view["base"], item["supersedes"], "")
         require(prior and prior[1]["scope"] == item["scope"] and prior[1]["status"] != "active",
@@ -706,6 +709,122 @@ def _undo_feedback(repo, context, args):
     return result
 
 
+def _listed(row, context):
+    scopes = context.get("scopes", [])
+    return row["entry"]["scope"] in scopes and (not row.get("original") or row["original"]["scope"] in scopes)
+
+
+def _shown(value):
+    """Review text with invisible characters escaped, so the owner sees what the stored text holds (design 2.11)."""
+    if isinstance(value, str):
+        return "".join(c if c in "\n\t" or unicodedata.category(c) not in {"Cc", "Cf", "Zl", "Zp"}
+                       else "\\" + "u" + format(ord(c), "04x") for c in value)
+    if isinstance(value, list):
+        return [_shown(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _shown(v) for k, v in value.items()}
+    return value
+
+
+def _review_digest(view):
+    """Covers the candidate and the effective entry shown, not HEAD, so other approvals in a batch keep it valid."""
+    return digest({k: v for k, v in view.items() if k not in {"base", "current", "digest"}})
+
+
+def _session(row):
+    """The Claude Code session a hook candidate came from (claude-code:<session>:<mark>:<turn>), else None."""
+    parts = row["entry"]["source_ref"].split(":")
+    if row.get("channel") == "claude-code-hook" and len(parts) == 4 and parts[0] == "claude-code":
+        return parts[1]
+    return None
+
+
+def _revise(view):
+    return {"action": "rebase", "args": {"event_id": view["event_id"], "digest": view["digest"]},
+            "hint": "add the revised entry as entry, then run review-plan again"}
+
+
+def _card(repo, row, context):
+    view = _preview(repo, row, context)
+    card = {"event_id": row["event_id"], "review_digest": _review_digest(view), "status": row["status"],
+            "intent": row["intent"], "channel": row.get("channel"), "scope": view["scope"],
+            "source_ref": view["source_ref"], "evidence": row["entry"]["evidence"], "title": row["entry"]["title"],
+            "reviews": view["reviews"], "diff": view["diff"], "entry_changed": view["effective"] != view["original"],
+            "base_diff": view["base_diff"], "revise": _revise(view)}
+    if row.get("conflict"):
+        card["conflict"] = row["conflict"]
+    return _shown(card)
+
+
+def _review_plan(repo, context):
+    """Pending candidates grouped by session, topic and entry, with the commits made around ClaudeX (design 4.5)."""
+    groups = {}
+    for path in sorted(_private(repo).glob("event-*.json")):
+        row = _load(path)
+        if row["status"] == "pending" and "original" in row and _listed(row, context):
+            groups.setdefault((_session(row), row["entry"]["topic"], row["id"]), []).append(row)
+    order = sorted(groups, key=lambda key: (key[0] is not None, key[0] or "", key[1], key[2]))
+    return {"version": _version(repo),
+            "groups": [{"session": key[0], "topic": key[1], "id": key[2],
+                        "candidates": [_card(repo, row, context) for row in
+                                       sorted(groups[key], key=lambda r: (r["proposed_at"], r["event_id"]))]}
+                       for key in order],
+            "unlisted_commits": gitstore.unlisted_commits(repo),
+            "auto_promotions": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-promotion"]}
+
+
+def _decide(repo, context, decision):
+    event, choice = decision["event_id"], decision["decision"]
+    if choice == "skip":
+        return {"event_id": event, "status": "skipped"}
+    try:
+        row = _event(repo, event, context)
+        require(row["status"] == "pending" and "original" in row, "candidate is not pending")
+        view = _preview(repo, row, context)
+        if choice == "approve" and view["effective"] != row["original"]:
+            # Another change reached this entry: the owner decides on the three-way diff.
+            return {"event_id": event, "status": "needs-review",
+                    "reason": "the entry changed after the candidate's base; review the three-way diff and rebase",
+                    **_shown({"original": row["original"], "effective": view["effective"], "proposal": row["entry"],
+                              "base_diff": view["base_diff"], "diff": view["diff"]}), "revise": _revise(view)}
+        if decision.get("digest") != _review_digest(view):
+            return {"event_id": event, "status": "stale",
+                    "reason": "the candidate changed after review-plan; run review-plan again"}
+        if choice == "approve":
+            rebased = view["base"] != view["current"]
+            if rebased:
+                # The entry is unchanged since the base: rebase (carrying the current feedback) and approve.
+                _rebase(repo, row, context, {"digest": view["digest"]})
+                row["rebases"][-1]["by"] = "review"
+                _save(_record(repo, event), row)
+                view = _preview(repo, row, context)
+            reply = _approve(repo, row, context, view["digest"])
+            return {"event_id": event, "status": reply["status"], "version": reply.get("version"), "rebased": rebased}
+        row.update(status="returned" if choice == "return" else "rejected",
+                   review_reason=string(decision.get("why"), "why"), reviewed_at=now())
+        _save(_record(repo, event), row)
+        return {"event_id": event, "status": row["status"]}
+    except ValueError as exc:
+        return {"event_id": event, "status": "error", "error": str(exc)}
+
+
+def _review(repo, context, args):
+    """Apply the owner's batch decisions in order; each approval is its own commit (design 4.5)."""
+    require(set(args) <= {"decisions"}, "unknown review arguments")
+    decisions = args.get("decisions")
+    require(isinstance(decisions, list) and 0 < len(decisions) <= 1000, "provide decisions as a list of 1-1000 objects")
+    for decision in decisions:
+        require(isinstance(decision, dict) and set(decision) <= {"event_id", "decision", "digest", "why"},
+                "invalid review decision")
+        require(decision.get("decision") in {"approve", "return", "reject", "skip"},
+                "unknown review decision; use approve, return, reject or skip")
+        label(decision.get("event_id"), "event_id")
+    require(len({d["event_id"] for d in decisions}) == len(decisions), "list each candidate once")
+    results = [_decide(repo, context, decision) for decision in decisions]
+    return {"version": _version(repo), "results": results,
+            "ok": all(row["status"] not in {"error", "stale"} for row in results)}
+
+
 def dispatch(action, repo, context, args):
     require(isinstance(args, dict) and isinstance(context, dict), "object required")
     require(context.get("actor") == "owner" or (context.get("actor") == "host" and action == "propose"),
@@ -727,9 +846,13 @@ def dispatch(action, repo, context, args):
                     "coverage": "only the selected, distilled input was available"}
         if action == "pending":
             rows = (_load(p) for p in sorted(_private(repo).glob("event-*.json")))
-            return {"candidates": [_public(r) for r in rows if r["entry"]["scope"] in context.get("scopes", [])
-                                    and (not r.get("original") or r["original"]["scope"] in context.get("scopes", []))
+            return {"candidates": [_public(r) for r in rows if _listed(r, context)
                                     and r["status"] in {"pending", "returned", "prepared"}]}
+        if action == "review-plan":
+            require(not args, "review-plan takes no arguments")
+            return _review_plan(repo, context)
+        if action == "review":
+            return _review(repo, context, args)
         if action == "authorize":
             entry_id = label(args.get("id"), "id")
             found = _find(repo, _version(repo), entry_id, "")
@@ -740,8 +863,9 @@ def dispatch(action, repo, context, args):
                 dest.unlink(missing_ok=True)
                 return {"id": entry_id, "status": "revoked"}
             path = Path(string(args.get("receipt_file"), "receipt_file"))
+            from .runtime import product_roots  # runtime imports repository, which this module imports
             require(path.is_absolute() and path == path.resolve() and path.is_file()
-                    and not path.is_relative_to(repo) and not path.is_relative_to(gitstore.PRODUCT),
+                    and not path.is_relative_to(repo) and not any(path.is_relative_to(p) for p in product_roots()),
                     "select an independent local verifier receipt outside both repositories")
             minimum = args.get("repeat_threshold")
             require(minimum is None or (type(minimum) is int and 2 <= minimum <= 100),

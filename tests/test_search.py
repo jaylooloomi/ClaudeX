@@ -114,7 +114,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(json.loads(cli("get", {"id": "approved"}))["entry"]["body"], item["body"])
         self.assertIn("approved", cli("index", {"task": "demo"}))
         self.assertIn("ID: approved", cli("export", query))
-        self.assertEqual(list(private.iterdir()), [private / "config.json"])
+        self.assertEqual(sorted(private.iterdir()), [private / "commits.jsonl", private / "config.json"])
 
         # A normal writable read builds the reusable cache. A read-only call
         # can use this exact revision without parsing topic files again.
@@ -130,7 +130,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(detail["version"], repository.head(self.repo))
         self.assertNotEqual(detail["version"], version)
         self.assertEqual((cache.stat().st_mtime_ns, cache.read_bytes()), before)
-        self.assertEqual(sorted(private.iterdir()), [private / "config.json", cache])
+        self.assertEqual(sorted(private.iterdir()), [private / "commits.jsonl", private / "config.json", cache])
 
     def test_read_only_recovers_from_damaged_disposable_index(self):
         self.save("checks", [record("approved"), record("hidden", scope="project:other")])
