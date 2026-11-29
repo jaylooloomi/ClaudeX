@@ -479,7 +479,8 @@ def _corrections(run, entry, session, data, prompt):
 
 
 def _due(run):
-    """Whether any spool event is due now; only then does UserPromptSubmit start the worker."""
+    """Whether any spool event is due now; only then does UserPromptSubmit start the worker. An event the worker
+    returned to the spool is in its own form, with not_before in place of due."""
     now, folder = time.time(), os.path.join(run.state, "spool")
     try:
         sessions = os.listdir(folder)
@@ -491,7 +492,8 @@ def _due(run):
         except OSError:
             continue
         for name in names:
-            due = _read(os.path.join(folder, session, name)).get("due")
+            data = _read(os.path.join(folder, session, name))
+            due = data.get("due", data.get("not_before"))
             if isinstance(due, (int, float)) and due <= now:
                 return True
     return False

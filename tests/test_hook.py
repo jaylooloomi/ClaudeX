@@ -586,6 +586,18 @@ class HookTest(unittest.TestCase):
         self.prompt("請把輸出檔名改成小寫")
         self.worker.spawn.assert_called_once_with(str(self.config))
         self.assertIn("worker-spawn", self.records()[-1]["codes"])
+        # A worker that kept an event rewrote it in its own form (not_before, no due): still overdue work.
+        [(name, _)] = self.spool_files()
+        folder = next(self.state().glob("spool/*"))
+        (folder / name).write_text(json.dumps({"event": "session-end", "at": 1.0, "not_before": 61.0}), encoding="utf-8")
+        self.worker.spawn.reset_mock()
+        self.prompt("請把輸出檔名改成小寫")
+        self.worker.spawn.assert_called_once_with(str(self.config))
+        (folder / name).write_text(json.dumps({"event": "stop", "at": 1.0, "not_before": time.time() + 600}),
+                                   encoding="utf-8")
+        self.worker.spawn.reset_mock()
+        self.prompt("請把輸出檔名改成小寫")
+        self.worker.spawn.assert_not_called()
 
     def test_blocked_or_failing_distiller_warns_once_a_day(self):
         self.assertNotIn("systemMessage", self.prompt("以後不要用 tabs"))
