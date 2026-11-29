@@ -86,7 +86,7 @@ M1 分三段，依序施工：
 
 ```text
 ---
-{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["coding"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
+{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
 ---
 條目內容（即 body）
 ```
