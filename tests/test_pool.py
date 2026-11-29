@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import pool, repository
+from claudex import mcp, pool, repository
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -493,3 +493,41 @@ class PoolTest(unittest.TestCase):
             if status == "pending":
                 self.run_action("reject", event_id=event, why="this channel waits for the owner")
         self.assertNotEqual(repository.head(self.repo), first)
+
+    def test_distiller_candidate_with_domains_is_accepted(self):
+        candidate = {
+            "event_id": "cc-" + pool.digest([1, "stop", "synthetic-session", "u-first", "u-last", 0])[:40],
+            "intent": "candidate",
+            "entry": {"id": "windows-paths-" + pool.digest("synthetic-event")[:6], "topic": "windows-paths",
+                      "type": "lesson", "scope": "project:demo", "domains": ["engineering", "operations"],
+                      "title": "Quote Windows paths in Git Bash",
+                      "body": "Pass Windows paths to Git Bash with forward slashes inside single quotes.",
+                      "why": "Backslashes were consumed by the shell in a verified run.",
+                      "applies": "Git Bash commands on Windows", "excludes": "PowerShell scripts",
+                      "evidence": "verification pattern matched; exit 0",
+                      "source_ref": "claude-code:0123456789ab:done:01234567", "source_kind": "joint",
+                      "tags": ["claude-code", "auto-capture"], "links": []}}
+        mcp.validate_args(candidate, mcp.TOOLS["propose"]["inputSchema"])
+        self.assertEqual(pool.validate(candidate["entry"])["domains"], ["engineering", "operations"])
+        hook = dict(self.host, channel="claude-code-hook")
+        self.assertEqual(pool.dispatch("propose", self.repo, hook, candidate)["status"], "pending")
+        review = self.run_action("preview", event_id=candidate["event_id"])
+        self.run_action("approve", event_id=candidate["event_id"], digest=review["digest"])
+        found = pool._find(self.repo, repository.head(self.repo), candidate["entry"]["id"], "")
+        self.assertEqual(found[1]["domains"], ["engineering", "operations"])
+
+    def test_bad_domains_and_cc_topics_are_refused(self):
+        for domains in ("engineering", [], ["Engineering"], ["con"], ["cc-hooks"], ["research", "research"],
+                        [f"area-{n}" for n in range(6)], [1], ["x" * 81]):
+            with self.assertRaisesRegex(ValueError, "domain", msg=repr(domains)):
+                pool.validate(entry(domains=domains))
+        schema = mcp.TOOLS["propose"]["inputSchema"]
+        for domains in ("engineering", [1]):
+            with self.assertRaisesRegex(ValueError, "domains"):
+                mcp.validate_args({"event_id": "e", "entry": entry(domains=domains)}, schema)
+        self.assertEqual(pool.validate(entry(domains=["product", "market"]))["domains"], ["product", "market"])
+        with self.assertRaisesRegex(ValueError, "cc-"):
+            self.host_propose("topic-probe", entry(topic="cc-notes"))
+        self.assertEqual(list(repository.private_dir(self.repo).glob("pool/event-*.json")), [])
+        stored = dict(entry(topic="cc-notes"), proposed_at=pool.now(), approved_at=pool.now())
+        self.assertEqual(pool.parse_topic(pool.format_topic([stored]))[0]["topic"], "cc-notes")

@@ -36,6 +36,7 @@ ENTRY_SCHEMA = {
 ENTRY_SCHEMA["properties"].update({
     "status": {"type": "string", "enum": ["active", "disabled", "superseded"]},
     "tags": {"type": "array", "items": TEXT}, "links": {"type": "array", "items": TEXT},
+    "domains": {"type": "array", "items": TEXT},
     "method": schema({k: TEXT for k in (
         "goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs",
         "acceptance", "exceptions")}, []),

@@ -24,7 +24,7 @@ SCOPE = re.compile(r"(?:global|(?:category|project):[a-z0-9][a-z0-9_-]{0,79})\Z"
 REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
 METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
-OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes"}
+OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains"}
 SYSTEM = {"proposed_at", "approved_at"}
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/]+@|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 # Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
@@ -74,6 +74,8 @@ def validate(entry, stored=False):
     for key in ("id", "topic"):
         label(item[key], key)
     require(not layout.reserved_name(item["topic"]), "reserved topic name on Windows; choose another topic")
+    # Older pools may already hold cc- topics; only new entries are refused.
+    require(stored or not item["topic"].startswith("cc-"), "topic names starting with cc- are reserved; choose another topic")
     require(isinstance(item["type"], str) and item["type"] in TYPES | {"unclassified"}, "unknown memory type")
     require(isinstance(item["scope"], str) and SCOPE.fullmatch(item["scope"]), "invalid scope")
     for key in ("body", "title", "why", "applies", "excludes", "evidence", "source_ref"):
@@ -87,6 +89,14 @@ def validate(entry, stored=False):
         items = item.get(key, [])
         require(isinstance(items, list) and len(items) <= 32, f"invalid {key}")
         item[key] = list(dict.fromkeys(string(x, key, maximum=100) for x in items))
+    if "domains" in item:
+        # The first domain is the primary one: it picks the experiences folder.
+        domains = item["domains"]
+        require(isinstance(domains, list) and 1 <= len(domains) <= 5, "invalid domains; list 1-5 domain names")
+        for name in domains:
+            label(name, "domain")
+            require(not layout.reserved_name(name) and not name.startswith("cc-"), "reserved domain name; choose another domain")
+        require(len(set(domains)) == len(domains), "invalid domains; list each domain once")
     for key in ("supersedes",):
         if key in item:
             label(item[key], key)
