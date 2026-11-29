@@ -468,6 +468,19 @@ class HookTest(unittest.TestCase):
         self.assertEqual(end["events"], [name, hook.correction_event("project:m1-demo", long_fp)])
         self.worker.spawn.assert_not_called()
 
+    def test_a_failing_correction_step_keeps_the_rest_of_the_prompt_answer(self):
+        self.call("SessionEnd", self.payload("SessionEnd", reason="other"))
+        self.worker.spawn.reset_mock()
+        (self.state() / "status.json").write_text(json.dumps({"blocked": "not-logged-in"}), encoding="ascii")
+        with patch.object(hook, "machine_key", side_effect=ValueError("invalid machine key")):
+            answer = self.prompt("以後不要用 tabs")
+        self.assertIn("claudex hook-status", answer["systemMessage"])
+        self.worker.spawn.assert_called_once_with(str(self.config))
+        end = self.records()[-1]
+        self.assertEqual((end["status"], end["error"]), ("ok", None))
+        self.assertEqual(end["codes"], ["correction-ValueError", "worker-spawn"])
+        self.assertEqual(self.prompt_state()["prompt"], PROMPT_ID)
+
     def test_resends_follow_ledger_states(self):
         self.prompt("以後不要用 tabs")
         [fp] = self.ledger()

@@ -636,7 +636,11 @@ def _prompt(run, entry, data):
     if skip:
         run.codes.append(skip)
     else:
-        notes += _corrections(run, entry, session, data, prompt)
+        try:
+            notes += _corrections(run, entry, session, data, prompt)
+        except Exception as exc:
+            # Like freshness: a failed ledger, key or spool write costs only the correction notes.
+            run.codes.append("correction-" + type(exc).__name__)
     path = _state_file(run, "prompt-state", session)
     saved = _read(path)
     try:
