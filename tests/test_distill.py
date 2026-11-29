@@ -1,10 +1,16 @@
+import hashlib
+import io
 import itertools
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from unittest.mock import patch
+import zipfile
 
 from claudex import distill
 
@@ -243,6 +249,134 @@ class ExcerptTest(unittest.TestCase):
         self.assertNotIn("step 000", text)
         single = distill.excerpt([ask("漢" * 900, "p1")], limit=300)
         self.assertEqual(single.splitlines()[1], "漢" * 300)
+
+
+# pip's console-script launcher turns a zipped __main__.py into a real claude.exe stand-in; no model is ever called.
+LAUNCHER = Path(sys.base_prefix) / "Lib" / "site-packages" / "pip" / "_vendor" / "distlib" / "t64.exe"
+FAKE = """
+import json, os, sys, time
+from pathlib import Path
+stdin = sys.stdin.read()
+Path(CAPTURE).write_text(json.dumps({"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(), "env": dict(os.environ)}),
+                         encoding="utf-8")
+"""
+
+
+def fake_claude(folder, body, capture):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("__main__.py", f"CAPTURE = {str(capture)!r}\n" + FAKE + textwrap.dedent(body))
+    exe = Path(folder) / "claude.exe"
+    exe.write_bytes(LAUNCHER.read_bytes() + b'#!"' + sys.executable.encode() + b'" -I\n' + archive.getvalue())
+    return exe
+
+
+def result(**fields):
+    return f"print({json.dumps(json.dumps(fields))})"
+
+
+@unittest.skipUnless(os.name == "nt" and LAUNCHER.is_file(), "needs Windows and pip's script launcher")
+class CallTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.capture = self.root / "capture.json"
+        self.base = {k: v for k, v in ENV.items() if k.upper() in {"SYSTEMROOT", "PATH", "PATHEXT", "USERPROFILE"}}
+        self.base |= {"TEMP": str(self.root / "systemp"), "TMP": str(self.root / "systemp")}
+        (self.root / "systemp").mkdir()
+
+    def configure(self, body):
+        folder = self.root / "bin"
+        folder.mkdir(exist_ok=True)
+        exe = fake_claude(folder, body, self.capture)
+        return {"exe": str(exe), "sha256": hashlib.sha256(exe.read_bytes()).hexdigest(), "version": "2.1.322",
+                "config_dir": str(self.root / "distiller" / "config"), "workdir": str(self.root / "distiller" / "work"),
+                "tmp": str(self.root / "distiller" / "tmp"), "model": "claude-opus-5-5", "effort": "low",
+                "max_budget_usd": 0.25, "timeout": 180}
+
+    def test_command_and_environment_follow_design_3_7(self):
+        config = self.configure("")
+        args = distill.command(config)
+        self.assertEqual(args[:12], [config["exe"], "-p", "--restricted", "--strict-mcp-config", "--tools", "",
+                                     "--disable-slash-commands", "--settings", '{"disableAllHooks":true}',
+                                     "--no-session-persistence", "--permission-prompts", "none"])
+        self.assertEqual(args[12:16], ["--output-format", "json", "--json-schema", distill.pool.canonical(distill.SCHEMA)])
+        self.assertEqual(args[16:], ["--system-prompt", distill.SYSTEM, "--model", "claude-opus-5-5", "--effort", "low",
+                                     "--max-budget-usd", "0.25"])
+        env = distill.environment(self.base, config, "run-1")
+        tmp = str(Path(config["tmp"]) / "run-1")
+        self.assertEqual({k: env[k] for k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "TEMP", "TMP")},
+                         {"CLAUDE_CONFIG_DIR": config["config_dir"], "CLAUDE_CODE_TMPDIR": tmp, "TEMP": tmp, "TMP": tmp})
+        for name in ("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+                     "CLAUDEX_DISTILLER"):
+            self.assertEqual(env[name], "1")
+        self.assertEqual(env["PATH"], self.base["PATH"])
+        inside = dict(config, config_dir=str(Path(self.base["USERPROFILE"]) / ".claude" / "distiller"))
+        with self.assertRaisesRegex(ValueError, "outside ~/.claude"):
+            distill.environment(self.base, inside, "run-1")
+        with self.assertRaisesRegex(ValueError, "run ID"):
+            distill.environment(self.base, config, "../escape")
+
+    def test_call_runs_isolated_and_reads_structured_output(self):
+        output = {"decision": "none", "reason": "routine", "candidates": []}
+        config = self.configure(result(type="result", subtype="success", is_error=False, result="",
+                                       structured_output=output, total_cost_usd=0.01, usage={"input_tokens": 9}))
+        reply = distill.call(config, "excerpt text", self.base, "run-1")
+        self.assertEqual(reply, {"state": "ok", "output": output, "cost": 0.01, "usage": {"input_tokens": 9},
+                                 "leak": False})
+        seen = json.loads(self.capture.read_text(encoding="utf-8"))
+        self.assertEqual(seen["argv"], distill.command(config)[1:])
+        self.assertEqual(seen["stdin"], "excerpt text")
+        self.assertEqual(os.path.normcase(seen["cwd"]), os.path.normcase(config["workdir"]))
+        self.assertEqual(seen["env"]["CLAUDEX_DISTILLER"], "1")
+        self.assertNotIn("CLAUDECODE", seen["env"])
+        self.assertFalse((Path(config["tmp"]) / "run-1").exists())
+        fenced = self.configure(result(type="result", subtype="success", is_error=False,
+                                       result="Here:\n```json\n" + json.dumps(output) + "\n```"))
+        self.assertEqual(distill.call(fenced, "x", self.base, "run-2")["output"], output)
+
+    def test_call_reports_blocked_retry_and_leaks(self):
+        config = self.configure(result(type="result", is_error=True, result="Not logged in. Please run /login"))
+        self.assertEqual(distill.call(dict(config, sha256="0" * 64), "x", self.base, "r")["state"], "blocked")
+        self.assertEqual(distill.call(dict(config, exe=str(self.root / "none.exe")), "x", self.base, "r"),
+                         {"state": "blocked", "error": "distiller-missing"})
+        self.assertEqual(distill.call(config, "x", self.base, "r"), {"state": "blocked", "error": "not-logged-in"})
+        for text, state, error in (("getaddrinfo ENOTFOUND api.anthropic.com", "blocked", "dns"),
+                                   ("API Error: 429 rate limited", "retry", "distiller-error"),
+                                   ("plain words without json", "retry", "output-unparsable")):
+            failed = text != "plain words without json"
+            config = self.configure(result(type="result", is_error=failed, result=text))
+            self.assertEqual(distill.call(config, "x", self.base, "r"), {"state": state, "error": error})
+        leaky = self.configure("""
+            Path(os.environ["TEMP"], "leftover.txt").write_text("x")
+            Path(os.environ["CLAUDE_CONFIG_DIR"], "projects", WORK).mkdir(parents=True)
+            print(json.dumps({"type": "result", "is_error": False, "structured_output": {"decision": "none",
+                              "reason": "", "candidates": []}}))
+        """.replace("WORK", repr(distill.encoded(self.root / "distiller" / "work"))))
+        reply = distill.call(leaky, "x", self.base, "run-3")
+        self.assertTrue(reply["leak"])
+        self.assertFalse((Path(leaky["tmp"]) / "run-3").exists())
+        self.assertFalse((Path(leaky["config_dir"]) / "projects" / distill.encoded(leaky["workdir"])).exists())
+
+    def test_timeout_kills_the_whole_tree(self):
+        marker = self.root / "survived.txt"
+        config = self.configure(f"time.sleep(4)\nPath({str(marker)!r}).write_text('alive')\n")
+        started = time.monotonic()
+        self.assertEqual(distill.call(config, "x", self.base, "run-4", timeout=1),
+                         {"state": "retry", "error": "timeout"})
+        self.assertLess(time.monotonic() - started, 4)
+        time.sleep(5)
+        self.assertFalse(marker.exists())
+        self.assertEqual(distill.TIMEOUT, 180)
+        # pip's launcher keeps its own job, so check ours directly: it must kill the tree when its handle closes.
+        import ctypes
+        kernel, handle = distill._job()
+        info = (ctypes.c_uint32 * 36)()
+        self.assertTrue(ctypes.windll.kernel32.QueryInformationJobObject(
+            ctypes.c_void_p(handle), 9, info, ctypes.sizeof(info), None))
+        self.assertEqual(info[4] & 0x2000, 0x2000)
+        kernel.CloseHandle(handle)
 
 
 if __name__ == "__main__":
