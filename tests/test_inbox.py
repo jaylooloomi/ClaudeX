@@ -37,12 +37,10 @@ class InboxTest(unittest.TestCase):
         self.repo = Path(self.temp.name) / "pool"
         self.owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:demo"]}
         repository.dispatch("init", self.repo, self.owner, {})
-        # Line 3's init lists inbox/ in .gitignore, so inbox files never enter Git.
-        (self.repo / ".gitignore").write_text("inbox/\n", encoding="utf-8")
-        repository.git(self.repo, "add", "--", ".gitignore")
-        repository.git(self.repo, "commit", "-qm", "Ignore the inbox")
+        # init lists inbox/ in .gitignore, so inbox files never enter Git.
+        self.assertIn("inbox/", (self.repo / ".gitignore").read_text(encoding="utf-8").splitlines())
         self.inbox = self.repo / "inbox"
-        self.inbox.mkdir()
+        self.assertEqual(list(self.inbox.iterdir()), [])  # init creates the empty inbox folder.
 
     def put(self, name, data):
         (self.inbox / name).write_bytes(data)
