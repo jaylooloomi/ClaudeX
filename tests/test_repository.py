@@ -19,6 +19,15 @@ HOLDER = ("import sys, time\nfrom pathlib import Path\nfrom claudex.repository i
           "with lock(Path(sys.argv[1])):\n    print('locked', flush=True)\n    time.sleep(float(sys.argv[2]))\n")
 
 
+def stored(ident, kind, **extra):
+    """An approved synthetic entry as parse_topic returns it."""
+    return dict({"topic": ident, "id": ident, "title": "Title " + ident, "type": kind, "scope": "global",
+                 "source_ref": "synthetic", "evidence": "fixture", "why": "Git protocol test", "applies": "fixture",
+                 "excludes": "", "body": "Synthetic " + ident, "status": "active", "source_kind": "joint",
+                 "tags": [], "links": [], "approved_at": "2026-11-28T00:00:00Z",
+                 "proposed_at": "2026-11-28T00:00:00Z"}, **extra)
+
+
 class MemoryGitTests(unittest.TestCase):
     def setUp(self):
         self.sandbox = tempfile.TemporaryDirectory()
@@ -57,6 +66,24 @@ class MemoryGitTests(unittest.TestCase):
         r.git(repo, "add", "--", str(path))
         r.git(repo, "commit", "-qm", "Approve synthetic " + topic)
         return r.head(repo)
+
+    def approve(self, repo, path, item, listed):
+        """Commit one topic file with MEMORY.md regenerated from `listed`, as an M1 approval does."""
+        current = r.head(repo)
+        tree = layout.build_tree(repo, current, {path: format_topic([item]), "MEMORY.md": layout.memory_index(listed)})
+        r.git(repo, "merge", "--ff-only", r.git(repo, "commit-tree", tree, "-p", current, "-m", "Approve " + item["id"]))
+        return r.head(repo)
+
+    def diverge(self):
+        """Two clones approve different entries; both rewrite the same MEMORY.md line."""
+        self.online()
+        self.connect()
+        alpha = ("experiences/engineering/alpha.md", stored("alpha", "lesson", domains=["engineering"]))
+        beta = ("experiences/research/beta.md", stored("beta", "decision", domains=["research", "market"]))
+        local = self.approve(self.one, *alpha, [alpha])
+        remote = self.approve(self.two, *beta, [beta])
+        self.call("sync", self.two, push=True, expected_remote=self.remote)
+        return alpha, beta, local, remote
 
     def test_idempotent_init_health_and_local_mode(self):
         version = r.head(self.one)
@@ -99,6 +126,9 @@ class MemoryGitTests(unittest.TestCase):
         self.assertEqual(merged["status"], "synchronized")
         version = merged["version"]
         self.assertEqual(r.git(self.one, "show", "-s", "--format=%P", version), f"{version_a} {version_b}")
+        # A clean merge regenerates the index from the merged topic files as well.
+        self.assertIn("## memory/ (legacy)\n\n- `alpha` alpha (global, General)\n- `beta` beta (global, General)\n",
+                      r.git_bytes(self.one, "show", version + ":MEMORY.md").decode())
         self.assertEqual(self.call("sync", self.two)["version"], version)
         self.assertEqual(self.call("sync", push=True, expected_remote=self.remote)["version"], version)
         self.assertEqual(self.call("health", self.two, remote=True)["remote_version"], version)
@@ -138,6 +168,49 @@ class MemoryGitTests(unittest.TestCase):
         self.assertEqual(r.head(self.one), local)
         self.assertEqual(r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main"), remote)
         self.assertTrue(r.clean(self.one))
+
+    def test_sync_merge_regenerates_a_conflicting_memory_index(self):
+        alpha, beta, local, remote = self.diverge()
+        r.git(self.one, "fetch", "-q", "--no-tags", self.remote, "main")
+        probe = r._run(self.one, "merge-tree", "--write-tree", "--name-only", "--no-messages", local, remote, check=False)
+        self.assertEqual((probe.returncode, probe.stdout.decode().split("\n")[1:]), (1, ["MEMORY.md", ""]))
+        merged = self.call("sync", push=True, expected_remote=self.remote)
+        version = merged["version"]
+        self.assertEqual(merged["status"], "synchronized")
+        self.assertEqual(r.git(self.one, "show", "-s", "--format=%P", version), f"{local} {remote}")
+        self.assertEqual(r.git(self.one, "rev-list", "--merges", "--count", "HEAD"), "1")
+        index = layout.memory_index([alpha, beta])
+        self.assertEqual(r.git_bytes(self.one, "show", version + ":MEMORY.md").decode(), index)
+
+        def files(rev):
+            return set(r.git(self.one, "ls-tree", "-r", "--name-only", rev).splitlines())
+        self.assertEqual(files(version), files(local) | files(remote))
+        self.assertTrue(r.clean(self.one))
+        self.assertFalse([n for n in ("MERGE_HEAD", "MERGE_MSG", "AUTO_MERGE") if (self.one / ".git" / n).exists()])
+        self.assertEqual((self.one / "MEMORY.md").read_text(encoding="utf-8"), index)
+        self.assertEqual(self.call("sync", self.two)["version"], version)
+        self.assertEqual(r.git_bytes(self.two, "show", "HEAD:MEMORY.md").decode(), index)
+        self.assertEqual(self.call("sync", push=True, expected_remote=self.remote)["version"], version)
+
+    def test_sync_merge_refuses_conflicts_beyond_the_index(self):
+        alpha, beta, local, remote = self.diverge()
+        real = r._run
+
+        def other_conflict(repo, *args, **kwargs):
+            proc = real(repo, *args, **kwargs)
+            if "merge-tree" in args:
+                proc.stdout += alpha[0].encode() + b"\0"
+            return proc
+        with patch.object(r, "_run", other_conflict), self.assertRaisesRegex(ValueError, "merge conflict needs review"):
+            self.call("sync", push=True, expected_remote=self.remote)
+        self.assertEqual(r.head(self.one), local)
+        self.assertTrue(r.clean(self.one))
+        self.assertFalse([n for n in ("MERGE_HEAD", "MERGE_MSG", "AUTO_MERGE") if (self.one / ".git" / n).exists()])
+        self.assertEqual(r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main"), remote)
+        (self.one / "RULES.md").write_text("locally edited rules\n", encoding="utf-8")
+        r.git(self.one, "commit", "-qam", "Edit generated rules by hand")
+        with self.assertRaisesRegex(ValueError, "cross-topic merge needs review"):
+            self.call("sync", push=True, expected_remote=self.remote)
 
     def test_remote_refusal_and_dirty_worktree_keep_local_content(self):
         self.online()

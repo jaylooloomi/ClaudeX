@@ -348,6 +348,52 @@ def _semantic_keys(repo, base, tip, paths):
     return keys
 
 
+def _topics(repo, rev):
+    """(path, text) of every topic file in rev, read with one ls-tree and one cat-file call."""
+    listing = git(repo, "ls-tree", "-r", "-z", rev, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    files = [(spec.split()[2], path) for spec, path in (row.split("\t", 1) for row in listing.split("\0") if row)
+             if spec.split()[0] in ("100644", "100755") and layout.is_topic_path(path)]
+    data = git_bytes(repo, "cat-file", "--batch", data="".join(oid + "\n" for oid, _ in files).encode()) if files else b""
+    texts, pos = [], 0
+    for _, path in files:
+        end = data.index(b"\n", pos)
+        size = int(data[pos:end].split()[2])
+        texts.append((path, data[end + 1:end + 1 + size].decode("utf-8")))
+        pos = end + 2 + size
+    return texts
+
+
+def _index(repo, rev):
+    """MEMORY.md regenerated from every topic file in rev."""
+    from .pool import parse_topic
+    return layout.memory_index((path, item) for path, text in _topics(repo, rev) for item in parse_topic(text))
+
+
+def _merge(repo, base, current, fetched):
+    """One merge commit of independent topic changes; MEMORY.md is regenerated, never merged as text."""
+    left = _changes(repo, base, current) - set(layout.GENERATED)
+    right = _changes(repo, base, fetched) - set(layout.GENERATED)
+    overlap = left & right
+    if overlap:
+        raise ValueError(
+            f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
+            f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
+    # Only independent topical memories qualify for automatic merge.
+    # Other repo-wide changes (policy, manifest, adapters) require review.
+    if not all(layout.is_topic_path(p) for p in left | right):
+        raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
+    if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
+        raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
+    # Rename detection could move one side's new topic into a folder the other side renamed.
+    proc = _run(repo, "-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--name-only",
+                "--no-messages", "--merge-base=" + base, current, fetched, check=False)
+    names = proc.stdout.decode("utf-8").split("\0")
+    if proc.returncode not in (0, 1) or set(filter(None, names[1:])) - {"MEMORY.md"}:
+        raise ValueError(f"merge conflict needs review; base={base} local={current} remote={fetched}")
+    tree = layout.build_tree(repo, names[0], {"MEMORY.md": _index(repo, names[0])})
+    return git(repo, "commit-tree", tree, "-p", current, "-p", fetched, "-m", "Merge remote memory " + fetched)
+
+
 def _sync(repo, args):
     _check_checkout(repo)
     state = _state(repo)
@@ -373,20 +419,8 @@ def _sync(repo, args):
         if current == base:
             git(repo, "merge", "--ff-only", fetched)
         elif fetched != base:
-            left = _changes(repo, base, current)
-            right = _changes(repo, base, fetched)
-            overlap = left & right
-            if overlap:
-                raise ValueError(
-                    f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
-                    f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
-            # Only independent topical memories qualify for automatic merge.
-            # Other repo-wide changes (policy, manifest, adapters) require review.
-            if not all(re.fullmatch(r"(memory|rules)/[A-Za-z0-9_-]+\.md", p) for p in left | right):
-                raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
-            if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
-                raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
-            git(repo, "merge", "--no-edit", "--no-ff", fetched)
+            # Plumbing only: a refused merge leaves HEAD, the index and the working tree as they were.
+            git(repo, "merge", "--ff-only", _merge(repo, base, current, fetched))
     local = head(repo)
     if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
         raise ValueError("remote contains other refs but no approved branch; inspect the destination")
