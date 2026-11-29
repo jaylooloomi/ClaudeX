@@ -214,8 +214,28 @@ def read_config(repo):
     path = private_dir(repo, create=False) / "config.json"
     if path.is_symlink():
         raise ValueError("invalid private config")
-    data = _config(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
-    return {"inbox_scopes": ["global"], **data}
+    data = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=_no_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("invalid private config") from exc
+    return {"inbox_scopes": ["global"], **_config(data)}
+
+
+def _no_constant(name):
+    raise ValueError(f"invalid private config; {name} is not JSON")
+
+
+def _replace(source, target, attempts=20):
+    """os.replace, retried briefly while Windows reports a sharing violation (WinError 5 or 32)."""
+    for attempt in range(attempts):
+        try:
+            return os.replace(source, target)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or attempt == attempts - 1:
+                raise
+            time.sleep(0.025 * (attempt + 1))
 
 
 def write_config(repo, data):
@@ -230,7 +250,7 @@ def write_config(repo, data):
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, directory / "config.json")
+        _replace(tmp, directory / "config.json")
     finally:
         Path(tmp).unlink(missing_ok=True)
 

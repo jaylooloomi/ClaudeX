@@ -393,6 +393,44 @@ class MemoryGitTests(unittest.TestCase):
             r.read_config(self.one)
         self.assertEqual((r.head(self.one), r.clean(self.one)), (version, True))
 
+    def test_private_config_failed_write_keeps_the_old_file(self):
+        private = r.private_dir(self.one)
+        r.write_config(self.one, {"inbox_scopes": ["global", "project:demo"]})
+        before = (private / "config.json").read_bytes()
+        for name in ("replace", "fsync"):
+            with patch.object(r.os, name, side_effect=OSError("synthetic failure")):
+                with self.assertRaises(OSError):
+                    r.write_config(self.one, {"inbox_scopes": ["global"]})
+            self.assertEqual((private / "config.json").read_bytes(), before)
+            self.assertEqual([p.name for p in private.iterdir() if p.name.startswith(".config-")], [])
+
+    def test_private_config_retries_a_busy_replace(self):
+        busy = OSError("sharing violation")
+        busy.winerror = 32
+        real = os.replace
+        calls = []
+
+        def replace(source, target):
+            calls.append(target)
+            if len(calls) < 3:
+                raise busy
+            real(source, target)
+
+        with patch.object(r.os, "replace", replace), patch.object(r.time, "sleep"):
+            r.write_config(self.one, {"inbox_scopes": ["global", "project:demo"]})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(r.read_config(self.one)["inbox_scopes"], ["global", "project:demo"])
+
+    def test_private_config_reading_rules(self):
+        path = r.private_dir(self.one) / "config.json"
+        path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"inbox_scopes": ["global"], "kept": 1}).encode())
+        self.assertEqual(r.read_config(self.one), {"inbox_scopes": ["global"], "kept": 1})
+        for text in ('{"inbox_scopes": ["global"], "n": NaN}', '{"inbox_scopes": ["global"], "n": Infinity}',
+                     '{"inbox_scopes": ["global"], "n": -Infinity}', '{"inbox_scopes": ', "\x00"):
+            path.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "^invalid private config", msg=repr(text)):
+                r.read_config(self.one)
+
     def test_tree_allowlist_follows_the_layout(self):
         base = r.head(self.one)
 
