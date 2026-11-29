@@ -272,3 +272,30 @@ class MemoryGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lock wait"):
             with r.lock(self.one, r.LOCK_WAIT_MAX + 1):
                 pass
+
+    def test_private_config_defaults_atomic_write_and_unknown_keys(self):
+        version = r.head(self.one)
+        private = r.private_dir(self.one)
+        before = sorted(p.name for p in private.iterdir())
+        self.assertEqual(r.read_config(self.one), {"inbox_scopes": ["global"]})
+        self.assertFalse((private / "config.json").exists())
+        settings = {"inbox_scopes": ["global", "project:demo"], "later": {"kept": [1, "two"]}}
+        r.write_config(self.one, settings)
+        self.assertEqual(r.read_config(self.one), settings)
+        self.assertEqual(sorted(p.name for p in private.iterdir()), sorted([*before, "config.json"]))
+        r.write_config(self.one, dict(r.read_config(self.one), inbox_scopes=["global"]))
+        self.assertEqual(json.loads((private / "config.json").read_text(encoding="utf-8")),
+                         {"inbox_scopes": ["global"], "later": {"kept": [1, "two"]}})
+        (private / "config.json").write_text('{"later": true}', encoding="utf-8")
+        self.assertEqual(r.read_config(self.one), {"inbox_scopes": ["global"], "later": True})
+        for bad in ([], {"inbox_scopes": "global"}, {"inbox_scopes": ["Global"]},
+                    {"inbox_scopes": ["global", "global"]}, {"inbox_scopes": [1]}):
+            with self.assertRaisesRegex(ValueError, "config", msg=repr(bad)):
+                r.write_config(self.one, bad)
+        with self.assertRaises(TypeError):
+            r.write_config(self.one, {"inbox_scopes": ["global"], "later": object()})
+        self.assertEqual(sorted(p.name for p in private.iterdir()), sorted([*before, "config.json"]))
+        (private / "config.json").write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "config"):
+            r.read_config(self.one)
+        self.assertEqual((r.head(self.one), r.clean(self.one)), (version, True))

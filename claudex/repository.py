@@ -187,6 +187,41 @@ def _save_remote(repo, remote, branch):
     os.replace(f.name, directory / "remote.json")
 
 
+def _config(data):
+    from .pool import SCOPE  # pool imports this module, so the scope rule is read late.
+    scopes = data.get("inbox_scopes", []) if isinstance(data, dict) else None
+    if not (isinstance(scopes, list) and all(isinstance(s, str) and SCOPE.fullmatch(s) for s in scopes)
+            and len(set(scopes)) == len(scopes)):
+        raise ValueError("invalid private config; inbox_scopes must list distinct scopes")
+    return data
+
+
+def read_config(repo):
+    """Private settings in .git/claudex/config.json; defaults fill missing keys and unknown keys are kept."""
+    path = private_dir(repo, create=False) / "config.json"
+    if path.is_symlink():
+        raise ValueError("invalid private config")
+    data = _config(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
+    return {"inbox_scopes": ["global"], **data}
+
+
+def write_config(repo, data):
+    """Atomically replace the private settings; write back what read_config returned to keep unknown keys."""
+    text = json.dumps(_config(data), ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    directory = private_dir(repo)
+    if (directory / "config.json").is_symlink():
+        raise ValueError("invalid private config")
+    fd, tmp = tempfile.mkstemp(prefix=".config-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, directory / "config.json")
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
 def _status(repo):
     # Obtain the worktree state, branch and commit together. Git otherwise
     # can refresh its index file as a side effect of a status read.
