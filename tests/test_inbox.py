@@ -119,6 +119,10 @@ class InboxTest(unittest.TestCase):
             "forged.md": (document(item=entry(source_ref="claude-code:0123456789ab:done:01234567")), "source_ref"),
             "hidden.md": (document(item=entry(title="Quote" + chr(0x200B) + "paths")), "title"),
             "empty.md": (document(body=""), "body"),
+            # Key names come from the file, so only a short slug is ever quoted back.
+            "escape-key.md": (document(item=entry(**{chr(0x1B) + "[2J" + chr(0x202E) + "pwned" + "z" * 5000: 1})), "entry"),
+            "long-key.md": (document(item=entry(**{"k" * 65: 1})), "entry"),
+            "escape-front.md": (document(**{"x" + chr(0x202E): 1}), "front-matter"),
         }
         for name, (data, _) in bad.items():
             self.put(name, data)
@@ -130,6 +134,7 @@ class InboxTest(unittest.TestCase):
         listed = inbox.list_errors(self.repo)
         self.assertEqual(listed["errors"], sorted(report["errors"], key=lambda e: e["file"]))
         self.assertNotIn("Backslashes", json.dumps(listed))
+        self.assertFalse(any(chr(0x1B) in str(e) or chr(0x202E) in str(e) or "zzzz" in str(e) for e in listed["errors"]))
         self.assertTrue(repository.clean(self.repo))
         # A corrected file is taken in; a removed one is no longer listed.
         self.put("no-why.md", document())

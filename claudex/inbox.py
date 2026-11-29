@@ -106,7 +106,7 @@ def _proposal(data, event):
     _require(isinstance(front, dict), "front-matter", "the front matter line must hold one JSON object")
     unknown = sorted(set(front) - FRONT_MATTER)
     if unknown:
-        raise Refused(unknown[0], "unknown front matter field")
+        raise Refused(_named(unknown[0], "front-matter"), "unknown front matter field")
     _require(isinstance(front.get("entry"), dict), "entry", "entry must be a JSON object")
     _require("body" not in front["entry"], "body", "write the body after the front matter")
     # The event ID always comes from the file bytes, so a replayed file never adds a candidate.
@@ -114,6 +114,11 @@ def _proposal(data, event):
     if "intent" in front:
         args["intent"] = front["intent"]
     return args
+
+
+def _named(key, general):
+    """A key name from the file, quoted back only when it is a short slug; otherwise the general field."""
+    return key if len(key) <= 64 and pool.SLUG.fullmatch(key) else general
 
 
 def _field(message, entry):
@@ -138,7 +143,8 @@ def _checked(repo, args, scopes):
     unknown = sorted(set(entry) - set(mcp.ENTRY_SCHEMA["properties"]))
     missing = sorted(set(mcp.ENTRY_SCHEMA["required"]) - set(entry))
     if unknown or missing:
-        raise Refused((unknown or missing)[0], "unknown entry field" if unknown else "missing entry field")
+        raise Refused(_named(unknown[0], "entry") if unknown else missing[0],
+                      "unknown entry field" if unknown else "missing entry field")
     context = {"actor": "host", "channel": "inbox", "scopes": scopes, "read_only": False,
                "revisions": {}, "lock_wait": LOCK_WAIT}
     try:
