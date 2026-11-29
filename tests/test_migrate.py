@@ -154,7 +154,8 @@ class MigrateTest(unittest.TestCase):
                 ({"memory/a.md": [entry("same", "a", "lesson")], "rules/b.md": [entry("same", "b", "acceptance")]},
                  None, "duplicate stable ID"),
                 ({"rules/c.md": [entry("misplaced", "c", "lesson")]}, None, "does not match its folder"),
-                (LEGACY, {"memory/README.txt": "notes\n"}, "unapproved paths")):
+                # memory/ and rules/ keep pre-M1 extras; the layout folders take topic files only.
+                (LEGACY, {"preferences/README.txt": "notes\n"}, "unapproved paths")):
             current = self.legacy(topics, extra)
             with self.assertRaisesRegex(ValueError, message):
                 self.migrate()
