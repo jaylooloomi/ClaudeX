@@ -352,3 +352,22 @@ class PoolTest(unittest.TestCase):
         self.feedback("first", v1)
         log = self.run_action("feedback-list", id="delivery")["feedback"]
         self.assertEqual(sorted(r["event_id"] for r in log), ["first", "second"])
+
+    def test_hidden_id_answers_like_absent_and_needs_new_id(self):
+        self.approved("seed", entry(scope="project:demo"))
+        host = {"actor": "host", "scopes": ["global"]}
+        hidden = pool.dispatch("propose", self.repo, host, {"event_id": "probe", "entry": entry()})
+        self.assertEqual(hidden, {"event_id": "probe", "id": "delivery", "status": "pending"})
+        review = self.run_action("preview", event_id="probe")
+        self.assertEqual((review["conflict"], review["effective"]), ("id-outside-scope", None))
+        with self.assertRaisesRegex(ValueError, "new ID"):
+            self.run_action("approve", event_id="probe", digest=review["digest"])
+        with self.assertRaisesRegex(ValueError, "new ID"):
+            self.run_action("rebase", event_id="probe", digest=review["digest"])
+        self.run_action("rebase", event_id="probe", digest=review["digest"], entry=entry(id="delivery-global"))
+        pinned = self.run_action("preview", event_id="probe")
+        self.assertNotIn("conflict", pinned)
+        result = self.run_action("approve", event_id="probe", digest=pinned["digest"])
+        self.assertEqual((result["id"], result["status"]), ("delivery-global", "approved"))
+        saved = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))
+        self.assertEqual({e["id"]: e["scope"] for e in saved}, {"delivery": "project:demo", "delivery-global": "global"})

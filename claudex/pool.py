@@ -258,6 +258,14 @@ def _match(repo, version, item, context):
     return found
 
 
+def _scoped_match(repo, version, item, context):
+    """CORE-9: an ID held only outside the caller's scopes reads as absent; report the hidden conflict."""
+    found = _find(repo, version, item["id"], _file(item))
+    if found and found[1]["scope"] not in context.get("scopes", []):
+        return None, True
+    return found, False
+
+
 def _tree(repo, version, changes):
     """Build immutable Git trees; index and working files stay untouched until ff."""
     def treespec(ref):
@@ -308,7 +316,8 @@ def _event(repo, event, context):
 def _preview(repo, row, context):
     current = _version(repo)
     item = row["entry"]
-    found = _match(repo, current, item, context)
+    # CORE-9: a conflicting candidate never shows the entry its proposer could not see.
+    found = None if row.get("conflict") else _match(repo, current, item, context)
     current_item = _content(found[1]) if found else None
     base_item = row["original"]
     view = {
@@ -318,6 +327,8 @@ def _preview(repo, row, context):
         "scope": item["scope"], "source_ref": item["source_ref"],
         "reviews": row.get("reviews", []), "status": row["status"], "review_reason": row.get("review_reason"),
     }
+    if row.get("conflict"):
+        view["conflict"] = row["conflict"]
     view["digest"] = digest(view)
     return view
 
@@ -348,6 +359,7 @@ def _approve(repo, row, context, review_digest):
     require(row["status"] == "pending", "candidate is not pending")
     view = _preview(repo, row, context)
     require(view["digest"] == review_digest, "preview changed; review the current diff")
+    require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
     if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == _file(row["entry"]):
         # CORE-5: nothing would change, so record the decision without an empty commit.
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
@@ -466,12 +478,12 @@ def _propose(repo, context, args):
     base = args.get("base", version)
     require(isinstance(base, str) and REVISION.fullmatch(base)
             and gitstore.git(repo, "merge-base", base, version) == base, "invalid proposal base")
-    found = _match(repo, base, item, context)
+    found, hidden = _scoped_match(repo, base, item, context)
     original = _content(found[1]) if found else None
     if original and original.get("feedback"):
         item["feedback"] = original["feedback"]
     # CORE-5: content identical to HEAD is a duplicate whatever base the proposer saw.
-    current = found if base == version else _match(repo, version, item, context)
+    current, hidden_now = (found, hidden) if base == version else _scoped_match(repo, version, item, context)
     # A corrected classification or scope is high impact and needs a fresh human review.
     status = "task-only" if intent == "once" else "pending"
     if status == "pending" and current:
@@ -501,6 +513,9 @@ def _propose(repo, context, args):
            "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now()}
     if status == "duplicate":
         row["version"] = version
+    if hidden or hidden_now:
+        # Private to the owner's review; the reply stays identical to an absent ID.
+        row["conflict"] = "id-outside-scope"
     _save(path, row)
     if status == "pending" and version == base:
         _auto(repo, row, context)
@@ -586,10 +601,18 @@ def _rebase(repo, row, context, args):
     revised = row["entry"]
     if "entry" in args:
         revised = validate(args["entry"])
-        require(revised["id"] == row["id"], "retain the stable ID when revising")
         _visible(context, revised["scope"])
-    row.update(entry=_carry_feedback(row, revised, preview["effective"]),
-               base=preview["current"], original=preview["effective"], status="pending")
+    effective = preview["effective"]
+    if row.get("conflict"):
+        # CORE-9: the old ID belongs to an entry the proposer could not see; continue only under a new ID.
+        require(revised["id"] != row["id"], "the ID exists in another scope; rebase to a new ID")
+        found = _match(repo, preview["current"], revised, context)
+        effective = _content(found[1]) if found else None
+        del row["conflict"]
+    else:
+        require(revised["id"] == row["id"], "retain the stable ID when revising")
+    row.update(id=revised["id"], entry=_carry_feedback(row, revised, effective),
+               base=preview["current"], original=effective, status="pending")
     _save(_record(repo, row["event_id"]), row)
     return _public(row)
 

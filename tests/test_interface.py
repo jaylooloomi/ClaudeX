@@ -120,6 +120,25 @@ class InterfaceTests(unittest.TestCase):
 
         asyncio.run(asyncio.wait_for(run(), timeout=45))
 
+    def test_hidden_and_absent_ids_get_identical_replies(self):
+        # CORE-9: a host cannot tell that an ID exists in a scope it was not granted.
+        seeded = {**ENTRY, "scope": "project:demo"}
+        self.cli("propose", {"event_id": "seed", "entry": seeded}, "--scope", "project:demo")
+        review = self.cli("preview", {"event_id": "seed"}, "--scope", "project:demo")
+        self.cli("approve", {"event_id": "seed", "digest": review["digest"]}, "--scope", "project:demo")
+        empty = self.repo.parent / "empty-pool"
+        subprocess.run([sys.executable, "-m", "claudex", "--repo", str(empty), "init", "--json", "{}"],
+                       cwd=PRODUCT, env=ENV, check=True, capture_output=True)
+        frames = "".join(json.dumps(f) + "\n" for f in (initialize(), READY, request(2, "tools/call", {
+            "name": "propose", "arguments": {"event_id": "probe", "entry": ENTRY}})))
+        replies = []
+        for repo in (self.repo, empty):
+            run = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(repo), "mcp"], input=frames,
+                                 cwd=PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
+            replies.append(run.stdout.splitlines()[1])
+        self.assertEqual(replies[0], replies[1])
+        self.assertEqual(json.loads(json.loads(replies[0])["result"]["content"][0]["text"])["data"]["status"], "pending")
+
     def test_subprocess_launches_pin_directory_and_environment(self):
         # TEST-1: results must not depend on the caller's working directory or an inherited CLAUDECODE.
         loose = []
