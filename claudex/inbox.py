@@ -4,6 +4,7 @@ Each file passes the checks an MCP proposal passes and enters review through the
 Reports name files, fields and reasons, never file content.
 """
 import codecs
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ from . import pool, repository
 MAX_BYTES = 64 * 1024  # largest inbox file read
 MAX_FILES = 20  # files read per run
 MAX_PENDING = 20  # inbox candidates awaiting review pause intake
+QUARANTINE = timedelta(days=7)  # quarantined files are purged after this
 LOCK_WAIT = 10
 FRONT_MATTER = {"intent", "entry", "event_id"}  # a file's own event_id is read and ignored
 # Validation messages start with "invalid", "missing" or "control character in" and the field, or
@@ -38,9 +40,22 @@ class Refused(Exception):
         self.field = field
 
 
+class Secret(Exception):
+    """The file holds a pattern pool.validate refuses; it moves to the private quarantine."""
+
+
 def _require(ok, field, message):
     if not ok:
         raise Refused(field, message)
+
+
+def _scan(text):
+    """Raise Secret with the reason class of a pool.SECRET match; the match itself is never reported."""
+    match = pool.SECRET.search(text)
+    if match:
+        found = match.group()
+        raise Secret("private-key" if found.startswith("-----") else "url-credentials" if "://" in found
+                     else "email" if "@" in found else "token")
 
 
 def _linked(info):
@@ -71,8 +86,10 @@ def _same(path, info):
 
 def _proposal(data, event):
     """propose arguments from an inbox file: one line of JSON between two --- lines, then the body."""
-    _require(not data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)), "encoding",
-             "UTF-16 is not accepted; save the file as UTF-8")
+    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    # Scan first, so a malformed or misencoded file cannot keep a secret in the inbox.
+    _scan(data.decode("utf-16" if utf16 else "utf-8", "replace"))
+    _require(not utf16, "encoding", "UTF-16 is not accepted; save the file as UTF-8")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -84,6 +101,8 @@ def _proposal(data, event):
         front = json.loads(lines[1])
     except (ValueError, RecursionError):
         front = None
+    # JSON escapes can spell a secret the raw text hides; pool.validate scans the decoded form too.
+    _scan(json.dumps([front, lines[3:]], ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     _require(isinstance(front, dict), "front-matter", "the front matter line must hold one JSON object")
     unknown = sorted(set(front) - FRONT_MATTER)
     if unknown:
@@ -200,7 +219,8 @@ def _waiting(repo, scopes):
 
 
 def _take(repo, path, info, scopes):
-    """("ingested", reply), ("error", (field, message)) or ("changed", None), with the stat of what was read."""
+    """("ingested", reply), ("quarantined", (event, reason)), ("error", (field, message)) or
+    ("changed", None), with the stat of what was read."""
     try:
         _require(info.st_size <= MAX_BYTES, "size", "the file exceeds 64 KiB")
         try:
@@ -215,8 +235,10 @@ def _take(repo, path, info, scopes):
             return "changed", None, opened
         info = opened
         _require(len(data) <= MAX_BYTES, "size", "the file exceeds 64 KiB")
-        args = _proposal(data, "ib-" + hashlib.sha256(data).hexdigest()[:40])
-        return "ingested", _checked(repo, args, scopes), info
+        event = "ib-" + hashlib.sha256(data).hexdigest()[:40]
+        return "ingested", _checked(repo, _proposal(data, event), scopes), info
+    except Secret as secret:
+        return "quarantined", (event, str(secret)), info
     except Refused as refused:
         return "error", (refused.field, str(refused)), info
 
@@ -230,10 +252,46 @@ def _drop(path, info):
             pass
 
 
-def ingest(repo):
-    """Take inbox files into review; the report names each file, never its content."""
+def _quarantine(repo, path, info, event, reason, now):
+    """Move the file into the private quarantine; its record keeps the file name and reason class only."""
+    if not _same(path, info):
+        return False
+    folder = _folder(repo, "quarantine", create=True)
+    try:
+        os.replace(path, folder / (event + ".md"))
+    except FileNotFoundError:
+        return False
+    _write(folder / (event + ".json"), {"file": path.name, "reason": reason, "at": now.isoformat(timespec="seconds")})
+    return True
+
+
+def _purge(repo, now):
+    """Delete quarantined files after seven days, and any file whose record an interrupted move never wrote."""
+    folder = _folder(repo, "quarantine")
+    if not folder.is_dir():
+        return 0
+    purged = 0
+    for record in folder.glob("*.json"):
+        if now - datetime.fromisoformat(json.loads(record.read_text(encoding="utf-8"))["at"]) >= QUARANTINE:
+            record.with_suffix(".md").unlink(missing_ok=True)
+            record.unlink()
+            purged += 1
+    for kept in folder.glob("*.md"):
+        if not kept.with_suffix(".json").exists():
+            kept.unlink()
+            purged += 1
+    return purged
+
+
+def ingest(repo, now=None):
+    """Take inbox files into review; the report names each file, never its content.
+
+    now (an aware datetime, default the current time) dates quarantine records and purges them.
+    """
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     repo = repository.require_memory(Path(repo))
-    report = {"ingested": [], "errors": [], "deferred": 0, "paused": False}
+    report = {"ingested": [], "errors": [], "quarantined": [], "deferred": 0, "paused": False,
+              "purged": _purge(repo, now)}
     inbox = repo / "inbox"
     try:
         found = os.lstat(inbox)
@@ -267,12 +325,17 @@ def ingest(repo):
                 report["paused"] = len(waiting) >= MAX_PENDING
                 break
             kind, value, info = _take(repo, inbox / name, info, scopes)
+            if kind == "quarantined" and not _quarantine(repo, inbox / name, info, *value, now):
+                kind = "changed"
             if kind == "ingested":
                 _drop(inbox / name, info)
                 _forget(repo, name)
                 report["ingested"].append({"file": name, **value})
                 if value["status"] == "pending":
                     waiting.add(value["event_id"])
+            elif kind == "quarantined":
+                _forget(repo, name)
+                report["quarantined"].append({"file": name, "reason": value[1]})
             elif kind == "error":
                 report["errors"].append(_note(repo, known, name, info, *value))
             if kind != "changed":
@@ -287,7 +350,8 @@ def ingest(repo):
 
 
 def list_errors(repo):
-    """Files left in the inbox with the failing field, for pending, review and hook-status."""
+    """Files left in the inbox with the failing field, and quarantined files by name and reason class,
+    for pending, review and hook-status."""
     repo = repository.require_memory(Path(repo))
     errors = []
     for record in _records(repo, "errors"):
@@ -297,4 +361,6 @@ def list_errors(repo):
             continue
         if _signature(info) == record["signature"]:
             errors.append({k: record[k] for k in ("file", "field", "error")})
-    return {"errors": sorted(errors, key=lambda r: r["file"])}
+    quarantined = [{k: record[k] for k in ("file", "reason", "at")} for record in _records(repo, "quarantine")]
+    return {"errors": sorted(errors, key=lambda r: r["file"]),
+            "quarantined": sorted(quarantined, key=lambda r: (r["at"], r["file"]))}

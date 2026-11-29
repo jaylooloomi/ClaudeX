@@ -1,5 +1,6 @@
 """Inbox intake checks with synthetic pools and agent-written files only."""
 import codecs
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -241,3 +242,36 @@ class InboxTest(unittest.TestCase):
         self.assertEqual((self.inbox / "note.md").read_bytes(), replacement)
         self.assertEqual([i["id"] for i in inbox.ingest(self.repo)["ingested"]], ["replacement"])
         self.assertEqual(list(self.inbox.iterdir()), [])
+
+    def test_secret_files_move_to_the_private_quarantine_for_seven_days(self):
+        # Built at run time so no credential-shaped literal sits in the source.
+        token, mail = "sk-" + "x" * 24, "owner" + "@" + "example.com"
+        key, remote = "-----BEGIN " + "PRIVATE KEY-----", "https://user:pw" + "@" + "example.com/repo.git"
+        hidden = "y" * 24  # the JSON escape for "s" hides this token from the raw text
+        cases = {
+            "token.md": (document(body="Use " + token + " for the demo."), "token"),
+            "key.md": ((key + "\nnot even front matter\n").encode(), "private-key"),
+            "contact.md": (document(item=entry(evidence="confirmed by " + mail)), "email"),
+            "remote.md": (document(body="Clone " + remote), "url-credentials"),
+            "utf16.md": (codecs.BOM_UTF16_LE + ("---\n" + token + "\n").encode("utf-16-le"), "token"),
+            "escaped.md": (document().replace(b"Quote Windows", b"\\" + b"u0073k-" + hidden.encode()), "token"),
+        }
+        for name, (data, _) in cases.items():
+            self.put(name, data)
+        now = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+        report = inbox.ingest(self.repo, now=now)
+        expected = sorted(({"file": n, "reason": r} for n, (_, r) in cases.items()), key=lambda q: q["file"])
+        self.assertEqual(sorted(report["quarantined"], key=lambda q: q["file"]), expected)
+        self.assertEqual((report["ingested"], report["errors"], list(self.inbox.iterdir()), self.pending()), ([], [], [], []))
+        listed = inbox.list_errors(self.repo)
+        self.assertEqual(sorted(listed["quarantined"], key=lambda q: q["file"]),
+                         [dict(q, at="2026-11-29T12:00:00+00:00") for q in expected])
+        for secret in (token, mail, key, remote, hidden):
+            self.assertNotIn(secret, json.dumps([report, listed]))
+        quarantine = self.repo / ".git" / "claudex" / "inbox" / "quarantine"
+        for data, _ in cases.values():
+            self.assertEqual((quarantine / f"{event_of(data)}.md").read_bytes(), data)
+        self.assertTrue(repository.clean(self.repo))
+        self.assertEqual(inbox.ingest(self.repo, now=now + timedelta(days=6, hours=23))["purged"], 0)
+        self.assertEqual(inbox.ingest(self.repo, now=now + timedelta(days=7))["purged"], len(cases))
+        self.assertEqual((list(quarantine.iterdir()), inbox.list_errors(self.repo)["quarantined"]), ([], []))
