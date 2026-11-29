@@ -36,6 +36,7 @@ python3 -m unittest discover -s tests -v
 - [04｜Agent 接入與 hooks](04-integrations.md)
 - [05｜Skills 與換機還原](05-skills-and-restore.md)
 - [06｜v1 驗收與未決項](06-v1-acceptance.md)
+- [07｜最終目標與首版完成定義](07-final-goal.md)
 - [Codex 桌面接入、沉澱觸發與驗收](docs/codex-desktop-distillation.md)
 
 規劃日期：2026-11-25（台北）。
