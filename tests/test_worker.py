@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +61,64 @@ class SpawnTest(Base):
             self.assertFalse(worker.spawn(self.config_path))
         self.config_path.write_text("{broken", encoding="utf-8")
         self.assertFalse(worker.spawn(self.config_path))
+
+
+class LockTest(Base):
+    def test_singleton_lock_and_stuck_report(self):
+        self.assertEqual(worker.status(self.config, now=1000.0)["worker"], "idle")
+        with worker.singleton(self.state, now=lambda: 1000.0) as mine:
+            self.assertTrue(mine)
+            info = json.loads((self.state / "worker.json").read_text(encoding="utf-8"))
+            self.assertEqual(info, {"pid": os.getpid(), "started": 1000.0})
+            with worker.singleton(self.state) as other:
+                self.assertFalse(other)
+            self.assertTrue(worker.running(self.state))
+            with patch.object(worker.subprocess, "Popen") as popen:
+                self.assertFalse(worker.spawn(self.config_path))
+            popen.assert_not_called()
+            self.assertEqual(worker.status(self.config, now=1000.0 + 899)["worker"], "running")
+            self.assertEqual(worker.status(self.config, now=1000.0 + 901)["worker"], "worker-stuck")
+        self.assertFalse((self.state / "worker.json").exists())
+        self.assertFalse(worker.running(self.state))
+        self.assertEqual(worker.STUCK, 15 * 60)
+
+
+class ClaimTest(Base):
+    def spool(self, key, *names):
+        folder = self.state / "spool" / key
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (folder / name).write_text("{}", encoding="utf-8")
+        return folder
+
+    def test_claim_renames_the_session_folder_and_release_returns_the_rest(self):
+        self.spool("s1", "a.json", "b.json")
+        self.assertIsNone(worker.claim(self.state, "missing"))
+        work = worker.claim(self.state, "s1")
+        self.assertEqual(work, self.state / "work" / f"s1.{os.getpid()}")
+        self.assertEqual(sorted(p.name for p in work.iterdir()), ["a.json", "b.json"])
+        self.assertFalse((self.state / "spool" / "s1").exists())
+        self.spool("s1", "c.json")
+        worker.release(self.state, "s1", work, keep={"b.json"})
+        self.assertEqual(sorted(p.name for p in (self.state / "spool" / "s1").iterdir()), ["b.json", "c.json"])
+        self.assertFalse(work.exists())
+        with self.assertRaisesRegex(ValueError, "session key"):
+            worker.claim(self.state, "../x")
+
+    @unittest.skipUnless(os.name == "nt", "Windows sharing violations")
+    def test_claim_retries_sharing_violations(self):
+        folder = self.spool("s2", "a.json")
+        stream = open(folder / "a.json", "rb")
+        self.addCleanup(stream.close)
+        self.assertIsNone(worker.claim(self.state, "s2", wait=0.2))
+        self.assertTrue(folder.exists())
+        timer = threading.Timer(0.4, stream.close)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        work = worker.claim(self.state, "s2", wait=10)
+        self.assertGreaterEqual(time.monotonic() - started, 0.3)
+        self.assertTrue((work / "a.json").is_file())
 
 
 if __name__ == "__main__":
