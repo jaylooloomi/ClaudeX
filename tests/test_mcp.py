@@ -124,6 +124,14 @@ class McpScopeTests(unittest.TestCase):
         self.assertFalse(reply["isError"], reply)
         record = json.loads((self.repo / ".git" / "claudex" / "pool" / "event-here.json").read_text(encoding="utf-8"))
         self.assertEqual((record["channel"], record["entry"]["scope"]), ("mcp", "project:m1-demo"))
+        # Design 2.2: domains holds 1-5 names or is left out; an empty list gets a specific answer.
+        for bad in ([], ["a", "b", "c", "d", "e", "f"]):
+            reply = self.call(live, "propose", {"event_id": "empty", "entry": entry("z", "global", domains=bad)})
+            self.assertEqual(reply, {"content": [{"type": "text", "text": mcp.DOMAINS}], "isError": True})
+            self.assertEqual(self.call(live, "search", {"query": "artifact", "domains": bad})["content"][0]["text"],
+                             mcp.DOMAINS)
+        self.assertEqual(mcp.TOOLS["propose"]["inputSchema"]["properties"]["entry"]["properties"]["domains"],
+                         {"type": "array", "items": mcp.TEXT, "minItems": 1, "maxItems": 5})
 
     def test_instructions_follow_mode_blocked_state_and_registration_scope(self):
         _, text = self.open()

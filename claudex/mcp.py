@@ -34,6 +34,8 @@ USER_SCOPE = (
 )
 NOT_ENABLED = "ClaudeX is not enabled for this project (\u6b64\u5c08\u6848\u672a\u555f\u7528 ClaudeX)."
 CAPTURE_OFF = "ClaudeX: automatic capture is currently off (\u81ea\u52d5\u64f7\u53d6\u76ee\u524d\u672a\u555f\u7528)."
+# Design 2.2: domains holds 1-5 names or is left out; the general masked answer would not say which.
+DOMAINS = "Invalid domains: list 1-5 domain names, or leave domains out."
 
 
 def schema(properties, required):
@@ -53,7 +55,7 @@ ENTRY_SCHEMA = {
 ENTRY_SCHEMA["properties"].update({
     "status": {"type": "string", "enum": ["active", "disabled", "superseded"]},
     "tags": {"type": "array", "items": TEXT}, "links": {"type": "array", "items": TEXT},
-    "domains": {"type": "array", "items": TEXT},
+    "domains": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 5},
     "method": schema({k: TEXT for k in (
         "goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs",
         "acceptance", "exceptions")}, []),
@@ -86,6 +88,10 @@ TOOLS = {
 }
 
 
+class InputError(ValueError):
+    """A refusal whose message names no stored content, so the client may see it."""
+
+
 class RpcError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
@@ -110,6 +116,8 @@ def validate_args(arguments, spec):
             validate_args(value, prop)
         if kind == "array" and (not isinstance(value, list) or not all(isinstance(x, str) for x in value)):
             raise ValueError(f"invalid {key}")
+        if kind == "array" and not prop.get("minItems", 0) <= len(value) <= prop.get("maxItems", len(value)):
+            raise InputError(DOMAINS if key == "domains" else f"invalid {key}")
         if kind == "boolean" and type(value) is not bool:
             raise ValueError(f"invalid {key}")
         if kind == "integer" and (type(value) is not int or not prop["minimum"] <= value <= prop["maximum"]):
@@ -230,7 +238,9 @@ class Session:
         except Exception as exc:
             # No tool input may end the server. Git diagnostics can include local
             # paths or content outside a host scope, so details stay masked.
-            if isinstance(exc, ValueError) and type(exc).__module__ == "builtins":
+            if isinstance(exc, InputError):
+                message = str(exc)
+            elif isinstance(exc, ValueError) and type(exc).__module__ == "builtins":
                 message = "Invalid or unavailable request. Check the input, scope and current version."
             else:
                 message = "Memory operation failed. The owner can inspect it using the CLI."
