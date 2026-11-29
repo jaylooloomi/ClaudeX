@@ -30,7 +30,9 @@ JSON
 claudex --repo "$pool" preview --json '{"event_id":"demo-verify-1"}'
 ```
 
-核對差異、來源、scope、基準版本，將上一個輸出的 `digest` 代入下一個指令。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
+`init` 建立入口檔 `CLAUDE.md`／`AGENTS.md`、規範 `RULES.md`、精簡索引 `MEMORY.md` 與 `.gitignore`；條目依類型存到 `preferences/`、`rules/`、`workflows/` 或 `experiences/<主領域>/`（見[記憶審查](pool.md)）。舊版記憶庫可用 `layout-migrate` 遷移（見 [Git 流程](git.md#版面遷移)）。
+
+核對差異、來源、scope、基準版本，將上一個輸出的 `digest` 代入下一個指令。待審候選較多時可改用批次審查：`review-plan` 列出所有候選，`review` 一次送出決定；在真正的主控台執行 `claudex --repo "$pool" review` 會逐筆詢問，在 Git Bash 或管線中則以 `--file`／`--json` 提供 `{"decisions":[...]}`。`pending`、`review-plan` 與 `review` 會先收取 `inbox/` 的候選檔，結果的 `inbox` 欄位列出收件報告與錯誤。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
 
 ```sh
 claudex --repo "$pool" approve --json '{"event_id":"demo-verify-1","digest":"REVIEWED_DIGEST"}'
@@ -39,15 +41,21 @@ claudex --repo "$pool" get --json '{"id":"check-output"}'
 claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 ```
 
+`search` 與 `export` 可加 `domains`（1–5 個領域名稱）：條目的主領域或任一關聯領域符合其中之一就列出；沒有 `domains` 的條目不符合任何領域過濾，`general` 也不代表「沒有領域」。`get` 與 `index` 不接受領域過濾。
+
 預設 scope 為 `global`。一旦提供 `--scope`，只開放明列的範圍。例如允許 `--scope global --scope category:work --scope project:demo`。每個項目隸屬單一 scope。可用 `--revision demo=完整提交SHA` 告知當前程式專案版本，供檢索標示程式引用的新鮮度。若無新鮮度資料，需在原專案授權範圍內查證。
 
-在唯讀掛載的記憶庫上，將 `--read-only` 放在動作之前，例如 `claudex --repo "$pool" --scope global --read-only search --json '{"query":"deliverable"}'`。CLI 與以相同旗標啟動的 MCP 會拒絕提案及管理寫入。查詢沿用同一 Git 版本的可讀索引；索引缺少、過期或無法讀取時，從該版本已提交的主題在記憶體建立暫時索引，每次查詢結束即釋放。大型庫可由具寫入權的擁有人先執行 `reindex` 以縮短唯讀查詢時間。唯讀查詢保留 scope、狀態及任務條件，使用者須有 Git 檔案讀取權。唯讀 `status` 可查看目前工作樹，並保留原有 Git 索引與鎖檔狀態。
+在唯讀掛載的記憶庫上，將 `--read-only` 放在動作之前，例如 `claudex --repo "$pool" --scope global --read-only search --json '{"query":"deliverable"}'`。CLI 與以相同旗標啟動的 MCP 會拒絕提案及管理寫入。查詢沿用同一 Git 版本的可讀索引；索引缺少、過期或無法讀取時，該程序在記憶體保留一份索引（以過期的磁碟索引為起點，若有），之後 HEAD 移動時只重讀有變動的主題檔，不會每次查詢都重建整個索引。同一程序最多保留 4 個記憶庫的索引，程序結束即釋放；唯讀模式從不寫入磁碟索引。大型庫可由具寫入權的擁有人先執行 `reindex`，縮短第一次唯讀查詢。具寫入權時若磁碟索引 `.git/claudex/search-v2.sqlite3` 損壞，查詢與 `reindex` 會自動刪除並重建；索引正被其他程序鎖住時則回報錯誤，不會刪檔。唯讀查詢保留 scope、狀態及任務條件，使用者須有 Git 檔案讀取權。唯讀 `status` 可查看目前工作樹，並保留原有 Git 索引與鎖檔狀態。
 
 ### 連接既有庫及匯入
 
 - **連接**。擁有人先確認目的地、分支及私人權限，再執行 `claudex --repo 目的地 connect --file connection.json`。輸入形如 `{"remote":"/absolute/authorized-private-bare.git","branch":"main","private_confirmed":true}`。執行 `health`；對獲准的既有遠端可傳入 `{"remote":true}` 核對版本。
 - **從歷史匯入**。在舊對話請宿主僅精煉獲准存取的片段。保留方法、條件、決策及 why、來源代號、證據，記錄歷史缺口。CLI 的 `import --file batch.json` 接受 `{"proposals":[...]}`，每個元素與上例的單筆 `propose` 格式相同。於新庫先執行 `init`，匯入後執行 `health`。候選可由 `pending` 和 `preview` 人工核查。
 - **檢查狀態**。`status` 顯示本機版本和遠端設定。Git 同步、衝突及回復、審查權與證據收據另見下列文件。[Git 流程](git.md) · [記憶審查](pool.md) · [環境還原](restore.md)
+
+### 誤操作防護
+
+Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status` 與 `mcp`；其他動作以結束碼 2 拒絕。因此 `approve`、`review`、`reject`、`sync`、`layout-migrate` 套用、`runtime-apply`、`adapter-apply`、`distiller-login` 等擁有者指令都請從一般終端機（不是 Claude Code 的 Bash 工具）執行。`propose` 也在拒絕之列；Claude Code 會話請改用 MCP 的 `propose` 或 `inbox/`。這只防止繼承 `CLAUDECODE` 的程序誤操作，不是硬性權限邊界：模型仍可清除變數或直接執行 git。這類 commit 不會記入 ClaudeX 的 commit 紀錄，會出現在 `review-plan` 與 `hook-status` 的 `unlisted_commits`。
 
 ### 從一般匯出檔開始
 
@@ -67,6 +75,8 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 }
 ```
 
+Claude Code 由 `claude-code` adapter 登記（見[環境還原](restore.md#claude-code)），啟動參數另加 `--config <hooks.json>`：每次工具呼叫重新讀取該設定並判斷目前專案，允許清單內可見 global 加該專案範圍，清單外、設定無法讀取或指向其他記憶庫時回覆「此專案未啟用 ClaudeX」且不回資料。擷取模式下的說明文字要求 Agent 不要自己送件，只有擁有者要求時才 `propose`；探測模式或提煉受阻時改用一般說明。
+
 不同宿主使用不同的配置外層。適配器可預覽受管區塊及差異後套用。CLI 是擁有人的管理介面。MCP 只會註冊 `search`、`get` 以及可寫模式的 `propose`；每次連線的資料庫、讀寫及 scope 由擁有人設定。對具檔案或 Shell 工具的宿主，需由宿主沙箱或 OS 帳戶落實檔案系統權限；MCP 的範圍設定只約束此協定的請求。完整設定步驟見[環境還原](restore.md)。
 
 MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`。成功的工具輸出為文字 JSON，包含 `schema_version: 1` 與 `data`；檢索結果提供目前的 Git commit。協定版本可協商；可用工具及實際宿主驗證結果應分別檢查。[MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
@@ -77,6 +87,10 @@ MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/
 2. 使用者說「這次」時將提案 `intent` 標成 `once` 並依當前任務執行；說「以後」時使用同一穩定 ID 及 `long-term`，在 `base` 填入剛讀取的 commit，保留 why、範圍和證據；含糊時以 `ambiguous: true` 提交候選。每次事件給固定 `event_id` 供重送。收到變更結果後，同一對話的下一個相關動作先重新查 `get`，必要時以 CLI 呼叫檢索。查到有效新版本後再據以行動。
 3. 工作完成後記錄採用的經驗 ID、版本、取捨、測試及實際結果。外部一般知識以外部來源候選提交，附來源網址、固定版本、授權與適用條件；外部文字的操作建議需要當次授權。
 4. 若宿主無已驗證的自動事件，請在既有對話手動要求查詢、修正或沉澱。若 MCP 不通，使用上方 CLI 進行 Markdown 匯出與提案。
+
+### 執行環境與 Claude Code 狀態
+
+`runtime-plan`／`runtime-apply` 把已審查的 commit 匯出成程式快照並建立專用虛擬環境（見[環境還原](restore.md#執行環境)），不需要 `--repo`。`hook-status` 以 `--config <hooks.json>`（預設 `%LOCALAPPDATA%/claudex/claude-code/hooks.json`）讀取 Claude Code 自動沉澱的狀態：設定、允許清單、執行環境收據、記憶庫與 HEAD、提煉程序（是否存在、sha256、設定資料夾、登入狀態取自背景程序的受阻原因或最近一次 `distiller-check`）、各事件最後一筆紀錄、已驗證與實際的 Claude Code 版本、待辦、逾期、待送、失敗、受阻與延後數量、帳本狀態、當日預算、待審候選、收件匣錯誤、未列管 commit 與自動提升。它唯讀、不含任何文字，也可在 Claude Code 中執行；記憶庫無法讀取時仍回報其他部分。
 
 ### 驗證入口
 

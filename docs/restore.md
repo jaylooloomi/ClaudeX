@@ -1,6 +1,6 @@
 # 還原與宿主接入
 
-還原由記憶庫擁有者從 CLI 發起。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
+還原由記憶庫擁有者從 CLI 發起，請在一般終端機執行：Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽，`restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
 
 ## 從 CLI 重現合成範例
 
@@ -51,7 +51,7 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 
 ## 設定宿主
 
-`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力。設定預覽需要 `host`、宿主實際使用的絕對 `config` 路徑與授權的 `scopes`。`scopes` 與 CLI 的 `--scope` 使用同一規則（`global`、`category:名稱`、`project:名稱`，名稱為小寫 slug），重複的範圍只保留一次。請以裝有 ClaudeX 的專用 Python 環境執行：例如以 `python -m venv` 建立虛擬環境，再 `pip install --no-deps <checkout>`，或在其 site-packages 放一個內容為 checkout 絕對路徑的 `.pth` 檔。產生的啟動指令以 `-I -m claudex` 開頭；隔離模式不載入宿主工作目錄中的同名套件，也忽略 `PYTHON*` 環境變數。`adapter-plan` 會從中立的暫存目錄以 `-I` 驗證這個直譯器能匯入 ClaudeX，失敗時拒絕產生計畫，計畫的 `module` 欄位記錄實際匯入的位置。如需手動引導，可指定既有專案的 `guide` 絕對路徑（AGENTS.md／CLAUDE.md）。只有確認宿主確實讀取該檔案時才選用。Claude Desktop、Codex、Antigravity 分別接受 `claude_desktop_config.json`、`config.toml`、`mcp_config.json`。可依宿主 UI／文件選檔。[MCP SDK 的 Desktop 接入說明](https://py.sdk.modelcontextprotocol.io/get-started/real-host/) · [Antigravity MCP 文件](https://antigravity.google/docs/mcp/)
+`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力，不需要 `--repo`。PATH 查找略過目前目錄與相對路徑。Claude Code 的偵測包含 PATH 上的 `claude`、Desktop 的 MSIX 套件、WindowsApps 的 `claude-desktop` 別名，以及 `Claude-Data/claude_*/claude-code/<版本>/<build>/claude.exe` 的每個內建版本（新的在前）；只讀名稱，不執行任何程式。設定預覽需要 `host`、宿主實際使用的絕對 `config` 路徑與授權的 `scopes`。`scopes` 與 CLI 的 `--scope` 使用同一規則（`global`、`category:名稱`、`project:名稱`，名稱為小寫 slug），重複的範圍只保留一次。請以裝有 ClaudeX 的專用 Python 環境執行：例如以 `python -m venv` 建立虛擬環境，再 `pip install --no-deps <checkout>`，或在其 site-packages 放一個內容為 checkout 絕對路徑的 `.pth` 檔。產生的啟動指令以 `-I -m claudex` 開頭；隔離模式不載入宿主工作目錄中的同名套件，也忽略 `PYTHON*` 環境變數。`adapter-plan` 會從中立的暫存目錄以 `-I` 驗證這個直譯器能匯入 ClaudeX，失敗時拒絕產生計畫，計畫的 `module` 欄位記錄實際匯入的位置。如需手動引導，可指定既有專案的 `guide` 絕對路徑（AGENTS.md／CLAUDE.md）。只有確認宿主確實讀取該檔案時才選用。Claude Desktop、Codex、Antigravity 分別接受 `claude_desktop_config.json`、`config.toml`、`mcp_config.json`。可依宿主 UI／文件選檔。[MCP SDK 的 Desktop 接入說明](https://py.sdk.modelcontextprotocol.io/get-started/real-host/) · [Antigravity MCP 文件](https://antigravity.google/docs/mcp/)
 
 ```json
 {
@@ -67,6 +67,54 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 將上方資料存為 `host-review.json`，按自己的路徑調整。在 owner CLI 執行 `claudex --repo /absolute/memory adapter-plan --file host-review.json`。核對回傳的 launch command、scopes、目的地及檔案摘要，在同一份 JSON 加入回傳的 `plan_id`，再執行 `adapter-apply`。只管理 `claudex` 這一個 MCP server 與明示的引導區塊，備份既有檔案，偵測到既有自訂值時保留現況。重新開啟宿主後，依 [接入規格](../04-integrations.md) 在會話內實測查詢、提案、重啟及手動回退。
 
 `read_only: true` 讓安裝預覽和套用都使用 `--read-only` 啟動 MCP，且引導檔只建議草擬候選供審查。後續更新若省略此欄位，會維持現有的唯讀模式。新舊模式可對有收據的受管區塊重跑預覽和套用，手動修改的區塊會保留待審。設定套用成功後才會更新引導檔。
+
+## 執行環境
+
+Claude Code 的 hooks 與 MCP 由專用執行環境啟動，不直接指向開發中的 checkout。先由擁有者在 checkout 中以系統 Python 預覽並套用：
+
+```sh
+python -m claudex runtime-plan --commit FULL_REVIEWED_SHA
+python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PLAN_ID
+```
+
+可加 `--checkout`（預設為目前產品）與 `--root`（預設 `%LOCALAPPDATA%/claudex`）。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。
+
+## Claude Code
+
+`claude-code` 宿主以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；有執行環境收據時，啟動指令必須是收據中的直譯器。沿用上方的 `plan_id`、狀態鎖、備份、意圖與最終收據。
+
+```json
+{
+  "host": "claude-code",
+  "config": "C:/Users/me/.claude/settings.json",
+  "allowlist": [{"root": "D:/claudex-m1/demo", "scope": "project:m1-demo"}],
+  "claude": "C:/absolute/path/to/claude.exe",
+  "mcp_scope": "local"
+}
+```
+
+選填 `root`（預設 `%LOCALAPPDATA%/claudex`）、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+
+| 項目 | 內容 |
+| --- | --- |
+| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄）。 |
+| `inbox-scopes` | 把每個允許清單的專案範圍加入記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`。 |
+| `guide:<scope>` | 在專案的 `CLAUDE.md` 寫入 ClaudeX 區塊（記憶庫路徑、先讀 `<記憶庫>/RULES.md`、專案範圍），其他位元組不變。 |
+| `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。 |
+| `hooks` | 在 `settings.json` 的 SessionStart、UserPromptSubmit、Stop、PreCompact、SessionEnd 各加一組只含 ClaudeX 指令的群組：`'<python>' -I -X utf8 -m claudex.hook --config '<hooks.json>' --event <事件>`。以 JSON 位置插入，其他位元組（含 CRLF）不變；寫入前檢查「新檔去掉 ClaudeX 群組＝舊檔去掉 ClaudeX 群組」、ClaudeX 群組等於預期，並以 Git for Windows 的 `bash -n -c` 檢查每個指令。路徑含單引號或控制字元時拒絕。 |
+
+`read_only` 與 `remove` 只刪除 ClaudeX 的 hooks 群組；`remove` 另移除專案指引區塊與 claudex MCP 項目，`settings.json` 逐位元組恢復，`hooks.json` 與 `inbox_scopes` 保留。與其他 hook 共用群組的 ClaudeX hook、收據不認得的群組或區塊都列為 `local-changes`，不會覆蓋。
+
+探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫。確認探測結果後，由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
+
+### 提煉程序
+
+擷取模式的背景程序以隔離的 `claude -p` 提煉候選，使用自己的設定資料夾 `<root>/distiller/config`（`settings.json` 設 `disableAllHooks: true`，`.claude.json` 設 `autoUpdates: false`）、空的工作與暫存目錄。
+
+- `claudex distiller-login`：建立上述資料夾，以 `CLAUDE_CONFIG_DIR` 與 `DISABLE_AUTOUPDATER=1` 在空的工作目錄啟動 claude，擁有者在其中執行 `/login` 再 `/exit`；ClaudeX 不經手密碼或權杖，結束後刪除登入會話的紀錄資料夾。
+- `claudex distiller-check`：透過背景程序的環境以合成資料呼叫一次，檢查 sha256 是否與固定值相同、已登入、呼叫成功、輸出格式正確、沒有觸發 hook、沒有留下紀錄、工作或暫存檔、`history.jsonl` 不變、呼叫後 sha256 仍相同；寫入 `<root>/distiller/check.json`，有任何一項失敗時結束碼為 1。`hook-status` 會讀這份收據判斷登入狀態。
+
+兩者都可用 `{"claude": "...", "root": "..."}` 指定執行檔與根目錄，不需要 `--repo`；省略 `claude` 時使用 `hooks.json` 記錄的執行檔。
 
 ## 已執行驗證
 

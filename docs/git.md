@@ -1,6 +1,6 @@
 # 個人 Git 記憶庫
 
-每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。
+每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate` 套用）請從一般終端機執行；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
 
 ## 初始化與健康檢查
 
@@ -12,7 +12,7 @@ python -m claudex --repo /absolute/path/personal-pool health
 python -m claudex --repo /absolute/path/personal-pool status
 ```
 
-初始化建立 main 分支、含庫身分識別碼的 `.claudex-memory` 及 `MEMORY.md`。新建與連接先在同一檔案系統暫存，驗證完成才移入目的地。重跑會報告 `changed: false`。候選、授權、快取及寫入鎖均位於本機 Git 管理目錄。其他 Agent 透過配置給它們的 MCP 共用此工作副本；同一 OS 帳號底下具有完整檔案權限的其他程式仍能存取檔案。各帳號及企業邊界須由 OS 權限分隔。
+初始化建立 main 分支與第一個 commit：含庫身分識別碼的 `.claudex-memory`、入口檔 `CLAUDE.md` 與 `AGENTS.md`（內容相同）、規範 `RULES.md`、精簡索引 `MEMORY.md`，以及列出 `inbox/` 的 `.gitignore`。`preferences/`、`rules/`、`workflows/`、`experiences/` 與 `inbox/` 只建在磁碟上；Git 不記錄空資料夾，第一筆條目寫入後才出現在版本中。私有設定 `.git/claudex/config.json`（目前只有 `inbox_scopes`，預設 `["global"]`）與 commit 紀錄 `.git/claudex/commits.jsonl` 不進 Git。新建與連接先在同一檔案系統暫存，驗證完成才移入目的地。重跑會報告 `changed: false`。候選、授權、快取及寫入鎖均位於本機 Git 管理目錄。其他 Agent 透過配置給它們的 MCP 共用此工作副本；同一 OS 帳號底下具有完整檔案權限的其他程式仍能存取檔案。各帳號及企業邊界須由 OS 權限分隔。
 
 `health` 檢查庫身分、乾淨的工作樹、正式 Markdown 讀取及待審儲存區的實際寫入／讀回。建立下游候選的功能有獨立的收件流程測試。配置遠端後，加上 `--json '{"remote":true}'` 可核對遠端分支是否真的指向目前 commit。保留的工作樹修改、無法讀寫或遠端不一致時 CLI 傳回非零狀態。
 
@@ -34,7 +34,7 @@ python -m claudex --repo /absolute/path/personal-pool sync \
   --json '{"push":true,"expected_remote":"/absolute/path/private-backup.git"}'
 ```
 
-沒有遠端時，`sync` 只報告本機版本。有遠端時會 fetch，檢查識別碼及歷史，再快轉或合併可判斷為獨立的變更。推送會檢查送出的歷史版本是否含未核准的檔案位置。此限制無法辨認所有寫進合法 Markdown 或 Skill 的敏感資料，擁有者需在提交前審查內容。一般 push 完成後另讀遠端 SHA，只有與本機 SHA 相同才報告已同步。離線、遠端拒絕或新的競爭寫入都會保留本機 commit。恢復連線時可重跑同一批次。
+沒有遠端時，`sync` 只報告本機版本。有遠端時會 fetch，檢查識別碼及歷史，再快轉或合併可判斷為獨立的變更。合併不使用 `git merge`：以 `git merge-tree --write-tree` 計算合併樹，只有 `MEMORY.md` 是唯一衝突時才接受，再以合併後的主題檔重新產生 `MEMORY.md`，用 `commit-tree` 建立有兩個父版本的 commit 後快轉；失敗時工作目錄與 HEAD 都不變。取得與接受的樹只能含記憶庫的已知位置：入口與規範檔、`MEMORY.md`、`.gitignore`、`preferences/`、`rules/`、`workflows/`、`experiences/<領域>/`、舊的 `memory/` 主題檔，以及 `skills/`、`manifests/`、`adapters/`、`setup/`。推送會檢查送出的歷史版本是否含未核准的檔案位置。此限制無法辨認所有寫進合法 Markdown 或 Skill 的敏感資料，擁有者需在提交前審查內容。一般 push 完成後另讀遠端 SHA，只有與本機 SHA 相同才報告已同步。離線、遠端拒絕或新的競爭寫入都會保留本機 commit。恢復連線時可重跑同一批次。
 
 在另一台裝置上選擇一個新路徑以連接同一個庫。另可使用獲授權的 `ssh://`、SSH 的 `git@host:path` 或 `https://` 目的地。私有性是擁有者確認的前提，Git 傳輸本身無法證明主機權限或加密狀態。
 
@@ -56,6 +56,21 @@ python -m claudex --repo /absolute/path/personal-pool revert --file reviewed-sna
 ```
 
 回復會在目前分支產生新的 commit。先前歷史仍可查詢，撤銷無法抹除歷史中的資料。選定內容已符合目前樹時不會新增提交。回復到相同版本的新快照和取得授權的環境還原可分開執行。
+
+## 版面遷移
+
+M1 之前的記憶庫把規則類放在 `rules/`、其餘放在 `memory/`。`layout-migrate` 把條目搬到新目錄（見[記憶審查](pool.md)），補上入口、規範檔與 `.gitignore` 的 `inbox/`，並重新產生 `MEMORY.md`，全部在一個 commit 中完成；commit 訊息附每條條目的舊路徑到新路徑對照表。
+
+```sh
+python -m claudex --repo /absolute/path/personal-pool --read-only layout-migrate
+python -m claudex --repo /absolute/path/personal-pool layout-migrate --digest REVIEWED_DIGEST
+```
+
+不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`，不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
+
+## ClaudeX 自己的 commit
+
+核准、回饋、自動提升、回復、同步取得與合併、版面遷移與初始化建立的 commit 都記入 `.git/claudex/commits.jsonl`。手動提交、其他工具或 Agent 直接執行 git 產生的 commit 不在紀錄中；`review-plan` 與 `hook-status` 會把動到記憶目錄的這類 commit 列為 `unlisted_commits`，Claude Code 的新鮮度通知也不採用它們帶來的條目。紀錄只在本機；另一台裝置上的手動 commit 經同步取得後記為已取得，只在原裝置列出。
 
 ## 可重現的實測
 
