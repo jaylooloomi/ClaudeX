@@ -13,6 +13,7 @@ from claudex import layout, pool, repository, search
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+_connect = sqlite3.connect
 
 
 def record(ident, topic="checks", **extra):
@@ -32,6 +33,7 @@ class SearchTest(unittest.TestCase):
         self.owner = {"actor": "owner", "scopes": ["global", "project:demo"]}
         repository.dispatch("init", self.repo, self.owner, {})
         (self.repo / "memory").mkdir()
+        self.addCleanup(search.forget)
 
     def save(self, topic, entries, commit=True, folder="memory"):
         path = self.repo / folder / (topic + ".md")
@@ -141,6 +143,82 @@ class SearchTest(unittest.TestCase):
         result = self.call("search", {"query": "delivery"}, {**self.owner, "read_only": True})
         self.assertEqual([r["id"] for r in result["results"]], ["approved"])
         self.assertEqual(cache.read_bytes(), damaged)
+
+    def test_read_only_reuses_its_index_and_refreshes_changed_topics(self):
+        # RO-1: a read-only process keeps its index after HEAD moves and parses only changed topics.
+        for name in ("alpha", "beta", "gamma"):
+            self.save(name, [record(name, name)])
+        reader = {**self.owner, "read_only": True}
+        with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
+            self.assertEqual(len(self.call("search", {"query": "delivery"}, reader)["results"]), 3)
+            self.assertEqual(parser.call_count, 3)
+            self.save("beta", [record("beta", "beta", title="Revised delivery check")])
+            parser.reset_mock()
+            found = self.call("search", {"query": "revised"}, reader)["results"]
+            self.assertEqual([r["id"] for r in found], ["beta"])
+            self.assertEqual(parser.call_count, 1)
+            parser.reset_mock()
+            self.call("search", {"query": "delivery"}, reader)
+            parser.assert_not_called()
+            repository.git(self.repo, "rm", "-q", "--", "memory/gamma.md")
+            repository.git(self.repo, "commit", "-qm", "Remove a topic")
+            found = self.call("search", {"query": "delivery"}, reader)["results"]
+            self.assertEqual(sorted(r["id"] for r in found), ["alpha", "beta"])
+            parser.assert_not_called()
+        self.assertFalse((repository.private_dir(self.repo) / search.INDEX_FILE).exists())
+
+    def test_read_only_starts_from_a_stale_disk_index(self):
+        for name in ("alpha", "beta", "gamma"):
+            self.save(name, [record(name, name)])
+        self.call("reindex", {})
+        cache = repository.private_dir(self.repo) / search.INDEX_FILE
+        before = cache.read_bytes()
+        self.save("beta", [record("beta", "beta", title="Revised delivery check")])
+        with patch.object(pool, "parse_topic", wraps=pool.parse_topic) as parser:
+            found = self.call("search", {"query": "revised"}, {**self.owner, "read_only": True})["results"]
+            self.assertEqual(parser.call_count, 1)
+        self.assertEqual([r["id"] for r in found], ["beta"])
+        self.assertEqual(cache.read_bytes(), before)
+
+    def test_a_failed_read_only_refresh_is_not_kept(self):
+        self.save("alpha", [record("alpha", "alpha")])
+        reader = {**self.owner, "read_only": True}
+        self.call("search", {"query": "delivery"}, reader)
+        self.save("beta", [record("alpha", "beta")])  # One ID in two topic files.
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.call("search", {"query": "delivery"}, reader)
+        repository.git(self.repo, "rm", "-q", "--", "memory/beta.md")
+        repository.git(self.repo, "commit", "-qm", "Remove the duplicate")
+        self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"}, reader)["results"]],
+                         ["alpha"])
+
+    def test_writable_reads_and_reindex_rebuild_a_corrupt_index(self):
+        # IDX-1: a damaged disposable index never blocks reads or reindex.
+        self.save("checks", [record("approved")])
+        cache = repository.private_dir(self.repo) / search.INDEX_FILE
+        for action, args in (("search", {"query": "delivery"}), ("reindex", {})):
+            cache.write_bytes(b"not a database" + bytes(4096))
+            result = self.call(action, args)
+            if action == "search":
+                self.assertEqual([r["id"] for r in result["results"]], ["approved"])
+            else:
+                self.assertEqual((result["topics"], result["entries"]), (1, 1))
+            with closing(sqlite3.connect(cache)) as conn:
+                self.assertEqual(conn.execute("SELECT value FROM metadata").fetchone(),
+                                 (repository.head(self.repo),))
+
+    def test_a_locked_index_is_reported_not_deleted(self):
+        self.save("checks", [record("approved")])
+        self.call("reindex", {})
+        cache = repository.private_dir(self.repo) / search.INDEX_FILE
+        self.save("checks", [record("approved", title="Changed")])
+        with closing(sqlite3.connect(cache)) as holder:
+            holder.execute("BEGIN EXCLUSIVE")
+            with patch.object(sqlite3, "connect", lambda *a, **k: _connect(*a, **{**k, "timeout": 0})):
+                with self.assertRaisesRegex(ValueError, "derived index unavailable"):
+                    self.call("search", {"query": "delivery"})
+            holder.rollback()
+        self.assertTrue(cache.exists())
 
     def test_owner_history_and_scoped_catalog(self):
         item = record("approved")

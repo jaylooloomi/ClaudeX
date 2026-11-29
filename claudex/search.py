@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import threading
 import unicodedata
 from contextlib import closing
 from datetime import datetime, timezone
@@ -25,6 +27,12 @@ MAX_QUERY_TERMS = 256
 # The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
 # claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
 INDEX_FILE = "search-v2.sqlite3"
+# RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
+_MEMORY = {}
+_MEMORY_LOCK = threading.Lock()
+_MEMORY_POOLS = 4
+# SQLite primary result codes for a damaged file (IDX-1); a busy or locked file is never deleted.
+_DAMAGED = {11, 26}  # SQLITE_CORRUPT, SQLITE_NOTADB
 
 
 def _terms(text):
@@ -350,17 +358,69 @@ def _cache_path(root, *, create):
     return cache
 
 
+def _snapshot(cache, version):
+    """The disk index opened read-only, or None. WAL files are never opened: their sidecars write."""
+    with cache.open("rb") as stream:
+        stream.seek(18)
+        if stream.read(2) != b"\x01\x01":
+            return None
+    return sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0)
+
+
+def _memory_index(root, version):
+    """This process's index for root at version: seeded from the disk index, then refreshed in place."""
+    key = os.path.normcase(os.path.realpath(root))
+    conn = _MEMORY.pop(key, None)
+    if conn is None:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.execute("PRAGMA temp_store=MEMORY")
+        try:
+            disk = _snapshot(_cache_path(root, create=False), version)
+        except (FileNotFoundError, PermissionError, ValueError, sqlite3.DatabaseError):
+            disk = None
+        if disk is not None:
+            try:
+                with closing(disk):
+                    disk.backup(conn)
+            except sqlite3.DatabaseError:
+                conn.close()
+                conn = sqlite3.connect(":memory:", check_same_thread=False)
+                conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            _schema(conn)
+        except sqlite3.DatabaseError:
+            conn.close()
+            conn = sqlite3.connect(":memory:", check_same_thread=False)
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA foreign_keys=ON")
+            _schema(conn)
+    try:
+        with conn:
+            _refresh(conn, root, version, False)
+    except BaseException:
+        conn.close()
+        raise
+    while len(_MEMORY) >= _MEMORY_POOLS:
+        _MEMORY.pop(next(iter(_MEMORY))).close()
+    _MEMORY[key] = conn
+    return conn
+
+
+def forget():
+    """Close every in-memory index this process keeps (tests and long-lived hosts)."""
+    with _MEMORY_LOCK:
+        while _MEMORY:
+            _MEMORY.popitem()[1].close()
+
+
 def _read_only_lookup(root, action, args, context):
     version = repository.head(root)
     try:
         cache = _cache_path(root, create=False)
-        # A WAL database can create shared-memory sidecars even when opened
-        # read-only. Only reuse ClaudeX's normal rollback-journal format.
-        with cache.open("rb") as stream:
-            stream.seek(18)
-            rollback_journal = stream.read(2) == b"\x01\x01"
-        if rollback_journal:
-            with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0)) as conn:
+        disk = _snapshot(cache, version)
+        if disk is not None:
+            with closing(disk) as conn:
                 conn.execute("PRAGMA temp_store=MEMORY")
                 # Pin metadata and entries to the same SQLite read transaction.
                 conn.execute("BEGIN")
@@ -368,13 +428,45 @@ def _read_only_lookup(root, action, args, context):
                 if row == (version,):
                     return _lookup(conn, action, args, context, version)
     except (FileNotFoundError, PermissionError, sqlite3.DatabaseError):
-        # No usable snapshot: rebuild from readable committed Git objects.
+        # No usable snapshot: use this process's index, refreshed from committed Git objects.
         pass
-    with closing(sqlite3.connect(":memory:")) as conn:
-        conn.execute("PRAGMA temp_store=MEMORY")
-        _schema(conn)
-        _refresh(conn, root, version, False)
+    with _MEMORY_LOCK:
+        conn = _memory_index(root, version)
         return _lookup(conn, action, args, context, version)
+
+
+def _writable_lookup(root, action, args, context):
+    cache = _cache_path(root, create=True)
+    with closing(sqlite3.connect(cache, timeout=30)) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        _schema(conn)
+        # One transaction binds results and metadata to the same commit. Capture
+        # HEAD after locking so concurrent requests cannot roll the cache backward.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            version = repository.head(root)
+            parsed = _refresh(conn, root, version, action == "reindex")
+            if action == "reindex":
+                topics = conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
+                count = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+                return {"version": version, "topics": topics, "entries": count,
+                        "parsed_topics": parsed}
+            return _lookup(conn, action, args, context, version)
+
+
+def _damaged(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in _DAMAGED
+
+
+def _discard(root):
+    """Remove a damaged disposable index and its rollback journal so the next open rebuilds it."""
+    cache = _cache_path(root, create=False)
+    for path in (cache, cache.with_name(cache.name + "-journal")):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def dispatch(action: str, repo: Path, context: dict, args: dict):
@@ -388,22 +480,19 @@ def dispatch(action: str, repo: Path, context: dict, args: dict):
     try:
         if context.get("read_only"):
             return _read_only_lookup(root, action, args, context)
-        cache = _cache_path(root, create=True)
-        with closing(sqlite3.connect(cache, timeout=30)) as conn:
-            conn.execute("PRAGMA foreign_keys=ON")
-            _schema(conn)
-            # One transaction binds results and metadata to the same commit. Capture
-            # HEAD after locking so concurrent requests cannot roll the cache backward.
-            with conn:
-                conn.execute("BEGIN IMMEDIATE")
-                version = repository.head(root)
-                parsed = _refresh(conn, root, version, action == "reindex")
-                if action == "reindex":
-                    topics = conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
-                    count = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-                    return {"version": version, "topics": topics, "entries": count,
-                            "parsed_topics": parsed}
-                return _lookup(conn, action, args, context, version)
+        try:
+            return _writable_lookup(root, action, args, context)
+        except sqlite3.IntegrityError:
+            raise
+        except sqlite3.DatabaseError as exc:
+            # IDX-1: the index is derived from Git, so a damaged file is rebuilt, not left to the owner.
+            if not _damaged(exc):
+                raise
+            try:
+                _discard(root)
+            except OSError:
+                raise exc from None
+            return _writable_lookup(root, action, args, context)
     except sqlite3.IntegrityError as exc:
         raise ValueError("duplicate entry or inconsistent topic metadata at this revision") from exc
     except sqlite3.DatabaseError as exc:
