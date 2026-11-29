@@ -549,8 +549,16 @@ def _shell_path(path):
     return "'" + text + "'"
 
 
+# The calling Claude Code session's own variables; a claude or bash child starts outside that session.
+SESSION_VARS = ("CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID", "CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE",
+                "CLAUDE_SESSION_ID", "__PYVENV_LAUNCHER__")
+SESSION_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_SDK_")
+
+
 def _child_env():
-    return {k: v for k, v in os.environ.items() if k.upper() not in ("CLAUDECODE", "__PYVENV_LAUNCHER__")}
+    """The environment minus the session's variables; PATH, the profile folders and the rest stay as they are."""
+    return {k: v for k, v in os.environ.items()
+            if k.upper() not in SESSION_VARS and not k.upper().startswith(SESSION_PREFIXES)}
 
 
 def _bash(args):

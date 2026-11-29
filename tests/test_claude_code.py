@@ -408,6 +408,17 @@ class HostDetectionTest(unittest.TestCase):
         for row in report["hosts"].values():
             self.assertFalse(row["path"] and Path(row["path"]).parent == here, row)
 
+    def test_claude_children_leave_the_claude_code_session_variables_behind(self):
+        session = {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SSE_PORT": "1234",
+                   "CLAUDE_AGENT_SDK_VERSION": "0.1", "CLAUDE_EFFORT": "high", "CLAUDE_PID": "42",
+                   "CLAUDE_PROJECT_DIR": "C:/demo", "CLAUDE_ENV_FILE": "C:/env.sh", "__PYVENV_LAUNCHER__": "x"}
+        kept = {"PATH": "C:/bin", "USERPROFILE": "C:/Users/u", "HOME": "C:/Users/u", "APPDATA": "C:/a",
+                "LOCALAPPDATA": "C:/l", "SystemRoot": "C:/Windows", "CLAUDE_CONFIG_DIR": "C:/cfg"}
+        with mock.patch.dict(os.environ, {**session, **kept}, clear=True):
+            # Windows keeps environment names in upper case.
+            self.assertEqual({k.upper(): v for k, v in restore._child_env().items()},
+                             {k.upper(): v for k, v in kept.items()})
+
     def test_product_checks_cover_the_snapshot_and_its_origin_checkout(self):
         snapshot, checkout = self.tmp / "product" / ("a" * 40), self.tmp / "checkout"
         with mock.patch.object(restore, "product_roots", return_value=[snapshot, checkout]):
