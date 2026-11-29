@@ -1,6 +1,6 @@
 # 2026-11-29 Windows 續驗
 
-本機為 Windows 10 22H2 x64（19045），Git 2.52.0.windows.1，系統 Git 的 `core.autocrlf=true`。以合成記憶庫及臨時目錄驗收。Windows Sandbox 功能未啟用，換機驗收在現有 Windows 上的新虛擬環境執行。
+本機為 Windows 10 22H2 x64（19045），Git 2.52.0.windows.1，系統 Git 的 `core.autocrlf=true`。還原及隔離測試使用合成記憶庫及臨時目錄。Windows Sandbox 功能未啟用，換機驗收在現有 Windows 上的新虛擬環境執行。
 
 ## Windows 還原
 
@@ -54,7 +54,27 @@ CASE-05 補通過同一模型回合的新版讀回。Windows Codex 0.164.0 先�
 
 在 Windows Codex 0.164.0 的暫存 profile 接上 loopback 測試模型端點。未受信任的 hook 沒有執行。確認暫存 hook 的雜湊後，原生事件紀錄及固定觀測程式都收到 `SessionStart`、`UserPromptSubmit`、`Stop`、`PreCompact`、`PostCompact`，正常結束另收到 `SessionEnd`。手動壓縮的 trigger 為 `manual`，壓縮後下回合的開始來源為 `compact`。一秒超時及退出碼 1 均回報 `failed`，其他正常 hook 與合成回合仍完成。
 
-`UserPromptSubmit` 能傳遞合成修正文字。重送相同文字時，Codex 再次送出 prompt 與 stop 事件，未在宿主端去重。HOST-05 目前有原生事件、權限、失敗及超時證據，仍需接上 ClaudeX 的明確修正判斷和代表同一事件的穩定 ID，實測自動候選去重及其餘宿主。[Codex hooks](https://learn.chatgpt.com/docs/hooks)
+`UserPromptSubmit` 能傳遞合成修正文字。重送相同文字時，Codex 再次送出 prompt 與 stop 事件，去重由下游處理。[Codex 掛鉤說明](https://learn.chatgpt.com/docs/hooks)
+
+## Codex 桌面唯讀查詢與手動沉澱
+
+在 Windows Codex 桌面 26.1120.6357.0（隨附 App Server 0.171.0-alpha.13.2）上，桌面伺服器清單一度看得到 ClaudeX，但原對話還沒有工具。用 `Ctrl+Q` 完整退出桌面並重新開啟原對話後，模型直接呼叫唯讀 `search`、`get`，核對已知條目的 ID、來源及 Git 版本。此為同一桌面對話的原生 MCP 讀取驗證。此連線只公開搜尋及讀取。
+
+另在獨立測試庫以 `distill` 讀取該對話明選的少量訊息並核對來源代號。宿主整理可重用教訓，ClaudeX `propose`、`preview` 驗證候選完整且維持 `pending`。核對正式版本未變、正式搜尋無該候選、無遠端。公開紀錄只保留操作和結果。
+
+## Codex 桌面隨附後端的掛鉤整合
+
+在同一 Windows 桌面套件隨附的 App Server 0.171.0-alpha.13.2 啟動隔離設定，以本機 loopback 合成模型及獨立測試庫驗收。從該後端列出三個原先未受信任的掛鉤，只在隔離設定核對及信任掛鉤定義。測試用掛鉤取用明選的合成任務證據，透過 ClaudeX 0.1.0 stdio MCP `propose` 寫入測試庫候選。
+
+| 時機 | 隔離後端實測 |
+| --- | --- |
+| 任務完成 `Stop` | 合成任務回覆及檔案驗收一致，提交一筆教訓候選。 |
+| 壓縮前 `PreCompact` | `manual` 和 `auto` 分別實測。兩次都從既有合成交接標記產生一筆候選。 |
+| 明確糾正 `UserPromptSubmit` | 「以後」產生一筆候選。重送同一糾正沿用相同事件 ID。「這次」不進待審區。 |
+
+手動和自動壓縮各跑一輪。每輪四次送件回報對應三筆唯一待審候選。事件完成通知、候選來源代號與預覽一致。兩輪正式 Git 版本均維持原值，測試庫未設定遠端。
+
+HOST-05 維持部分已測。日常使用的桌面介面已開啟獨立測試工作區，仍待完成掛鉤信任並逐項驗證。掛鉤可從輸入框底部的「檢閱 hook」或設定左側的「掛鉤」頁進入，依語系顯示。隔離測試涵蓋合成資料的事件到送件。任意對話的語意萃取、桌面 `SessionEnd` 候選及其餘宿主的自動沉澱仍需實測。
 
 ## Windows 檢索量測
 

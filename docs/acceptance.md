@@ -36,15 +36,18 @@ python3 -m benchmarks.retrieval
 
 | 宿主／環境 | 版本與 OS | 本地連線 | 正式查詢 | 提案 | 重開／新 session | 自動 hook |
 |---|---|---|---|---|---|---|
-| Claude Desktop | 版本未測，VM 無此客戶端 | 未測 | 未測 | 未測 | 未測 | 未測 |
+| Claude Desktop | 4.4212.0.0，Windows | 已安裝，合成庫接入待驗 | 待驗 | 待驗 | 待驗 | 未測 |
 | Codex CLI | 0.172.0-alpha.2，Linux | 原生 app-server 成功列出 get、propose、search | 受阻 | 受阻 | thread/start 受阻 | 未測 |
-| Antigravity | 版本未測，VM 無此客戶端 | 未測 | 未測 | 未測 | 未測 | 未測 |
+| Codex CLI | 0.144.6、0.164.0，Windows | 原生 app-server 工具通道通過 | 兩版通道通過，0.164.0 實際模型查詢通過 | 兩版隔離可寫測試通過 | 兩版新會話讀回通過 | 0.164.0 有事件、信任、失敗及重送證據 |
+| Codex 桌面 | 26.1120.6357.0，Windows | 原對話列出並呼叫唯讀 `search`、`get` | 通過，取得來源與 Git 版本 | 個人庫唯讀，桌面送件待驗 | 完整退出後重開原對話通過 | 待核准測試掛鉤並實際觸發 |
+| Codex 桌面隨附 App Server | 0.171.0-alpha.13.2，Windows，隔離設定 | 試驗掛鉤呼叫 ClaudeX stdio | 請見桌面及 CLI 查詢結果 | 三個事件各對應一筆待審候選 | 另由桌面及 CLI 驗證 | 完成、壓縮前和糾正通過，手動／自動壓縮及重送均有證據 |
+| Antigravity | 桌面 2.29.0、CLI 1.4.9，Windows | CLI 隔離設定實際啟動 MCP 並列工具 | 登入後待驗 | 登入後待驗 | 待驗 | 未測 |
 | Claude Code | 相容性待定，VM 無 CLI | 未測 | 未測 | 未測 | 未測 | 獨立待定 |
 | 參考 MCP Python SDK／合成客戶端 | 1.29.0，Linux | stdio 通過 | 通過 | 通過 | 程序重啟通過；同一 SDK 連線亦成功重讀新版 | 不適用 |
 
-Codex 原生探針以無登入的暫存設定初始化實際客戶端，再開啟一次性 thread。受管 bubblewrap 回報 app-server socket 目錄不符擁有者／0700 要求。在獨立 profile、runtime 與暫存目錄各重試後仍受阻。未修改系統管理目錄。可在正常配置的 Codex 工作站重跑 `python3 acceptance/codex_client.py`。該探針驗證客戶端工具通道；驗收自主遵循規則仍需另在實際模型對話留存查詢及交付紀錄。[原生客戶端探針](../acceptance/codex_client.py)
+上述 Linux VM 的 Codex 原生探針以無登入的暫存設定初始化實際客戶端，再開啟一次性 thread。受管 bubblewrap 回報 app-server socket 目錄不符擁有者／0700 要求。在獨立 profile、runtime 與暫存目錄各重試後仍受阻。未修改系統管理目錄。可在正常配置的 Codex 工作站重跑 `python3 acceptance/codex_client.py`。Windows 的原生工具通道、實際模型回合、桌面查詢與隔離掛鉤各有分項證據。[原生客戶端探針](../acceptance/codex_client.py) · [Windows 續驗](recheck-2026-11-29-windows.md)
 
-Windows 換機尚無乾淨實機。GitHub 私庫和私有 Forgejo 均未讀寫，也未以產品庫的公開 push 代替記憶後端驗收；SSH／HTTPS 的版本比對、遠端拒絕及自架備份恢復須用另行授權的合成測試端點。工作進度保留在原專案。夜間調度、Tauri、向量索引、公共 HTTP 以及 Claude Code hooks 維持原規格的後續或待定狀態。
+Windows 換機尚無乾淨實機。Windows 的合成 SSH／HTTPS 及自架備份實驗見續驗報告。以同一合成條目串接指定宿主、獲授權的 GitHub／Forgejo 合成端點及全新 Windows 的完整流程仍待驗。工作進度保留在原專案。夜間調度、Tauri、向量索引、公共 HTTP 以及 Claude Code hooks 維持原規格的後續或待定狀態。[Windows 續驗](recheck-2026-11-29-windows.md#其餘實機條件)
 
 ## 實際工作及成效對照
 
