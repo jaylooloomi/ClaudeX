@@ -479,5 +479,72 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(text.endswith(EXCERPT))
 
 
+class ProposalTest(unittest.TestCase):
+    facts = {"kind": "stop", "files": ["~/proj/export.py"], "checks": [{"pattern": "unittest", "status": "passed"}],
+             "trigger": None, "version": "2.1.309"}
+    stop = {"kind": "stop", "session_id": SESSION, "first": "00000000-0000-4000-8000-0000000000a1",
+            "last": "abcdef12-0000-4000-8000-0000000000a9"}
+
+    def test_event_ids_follow_design_3_9(self):
+        digest = lambda value: "cc-" + hashlib.sha256(distill.pool.canonical(value).encode()).hexdigest()[:40]
+        self.assertEqual(distill.event_id(self.stop, 0, "project:m1-demo"),
+                         digest([1, "stop", SESSION, self.stop["first"], self.stop["last"], 0]))
+        handoff = dict(self.stop, kind="handoff", trigger="manual")
+        self.assertEqual(distill.event_id(handoff, 1, "project:m1-demo"),
+                         digest([1, "handoff", SESSION, self.stop["first"], self.stop["last"], 1]))
+        fix = {"kind": "correction", "session_id": "any", "fingerprint": "f" * 64}
+        self.assertEqual(distill.event_id(fix, 0, "project:m1-demo"),
+                         digest([1, "correction", "project:m1-demo", "long-term", "f" * 64]))
+        self.assertEqual(distill.event_id(dict(fix, session_id="other"), 0, "project:m1-demo"),
+                         distill.event_id(fix, 0, "project:m1-demo"))
+
+    def test_stop_candidate_maps_to_a_hook_proposal(self):
+        args = distill.proposal(candidate(), self.stop, 0, "project:m1-demo", self.facts)
+        event = distill.event_id(self.stop, 0, "project:m1-demo")
+        self.assertEqual(args["event_id"], event)
+        self.assertEqual(set(args), {"event_id", "entry", "intent", "ambiguous"})
+        self.assertEqual((args["intent"], args["ambiguous"]), ("candidate", False))
+        entry = args["entry"]
+        self.assertEqual(entry["id"], "export-check-" + event[3:9])
+        self.assertEqual(entry["source_ref"], "claude-code:3f2a1b2c1d2e:done:abcdef12")
+        self.assertEqual((entry["source_kind"], entry["scope"], entry["tags"]),
+                         ("joint", "project:m1-demo", ["claude-code", "auto-capture"]))
+        self.assertEqual(entry["evidence"], "Claude Code 2.1.309 stop window; verification: unittest passed; "
+                                            "files: ~/proj/export.py; note: The check passed after the fix.")
+        self.assertEqual((entry["domains"], entry["topic"], entry["links"]), (["engineering"], "export", []))
+        self.assertNotIn("method", entry)
+
+    def test_handoff_correction_target_and_method(self):
+        handoff = dict(self.stop, kind="handoff", trigger="auto")
+        args = distill.proposal(candidate(type="method", method=METHOD, domains=[], related_ids=["rel"]), handoff, 1,
+                                "project:m1-demo", dict(self.facts, kind="handoff", trigger="auto", checks=[]))
+        entry = args["entry"]
+        self.assertTrue(entry["source_ref"].endswith(":ho:abcdef12"))
+        self.assertEqual((entry["method"], entry["links"]), (METHOD, ["rel"]))
+        self.assertNotIn("domains", entry)
+        self.assertIn("trigger: auto", entry["evidence"])
+        fix = {"kind": "correction", "session_id": SESSION, "fingerprint": "0123456789abcdef" * 4}
+        args = distill.proposal(candidate(type="preference", target_id="tone"), fix, 0, "global",
+                                dict(self.facts, kind="correction", files=[], checks=[]), base="a" * 40)
+        self.assertEqual((args["entry"]["id"], args["intent"], args["base"]), ("tone", "long-term", "a" * 40))
+        self.assertEqual((args["entry"]["source_ref"], args["entry"]["source_kind"]),
+                         ("claude-code:correction:0123456789ab", "personal"))
+        with self.assertRaisesRegex(ValueError, "classification"):
+            distill.proposal(candidate(type="unclassified"), self.stop, 0, "global", self.facts)
+
+    def test_pool_accepts_the_proposal_on_the_hook_channel(self):
+        from claudex import cli, repository
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo = Path(temp.name) / "pool"
+        repository.dispatch("init", repo, {"actor": "owner", "scopes": ["global"]}, {})
+        args = distill.proposal(candidate(), self.stop, 0, "project:m1-demo", self.facts)
+        context = {"actor": "host", "channel": "claude-code-hook", "scopes": ["project:m1-demo"], "read_only": False,
+                   "revisions": {}, "lock_wait": 30}
+        self.assertEqual(cli.dispatch("propose", repo, context, args)["status"], "pending")
+        stored = json.loads((repo / ".git" / "claudex" / "pool" / f"event-{args['event_id']}.json").read_text("utf-8"))
+        self.assertEqual(stored["channel"], "claude-code-hook")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from . import layout, pool
+from . import layout, mcp, pool
 
 
 MAX_LINE = 1 << 20
@@ -641,3 +641,53 @@ def check(output, kind, passed, excerpt, facts, known, related):
         else:
             kept.append(cleaned)
     return kept, rejected
+
+
+def event_id(job, n, scope):
+    """Design 3.9: corrections are keyed by scope and fingerprint, windows by session, first and last uuid and index."""
+    if job["kind"] == "correction":
+        key = [1, "correction", scope, "long-term", job["fingerprint"]]
+    else:
+        key = [1, job["kind"], job["session_id"], job["first"], job["last"], n]
+    return "cc-" + pool.digest(key)[:40]
+
+
+def _evidence(facts, note):
+    parts = [f"Claude Code {facts.get('version') or 'unknown version'} {facts['kind']} window"]
+    if facts.get("checks"):
+        parts.append("verification: " + ", ".join(f"{c['pattern']} {c['status']}" for c in facts["checks"]))
+    if facts.get("trigger"):
+        parts.append(f"trigger: {facts['trigger']}")
+    if facts.get("files"):
+        parts.append("files: " + ", ".join(facts["files"][:5]))
+    if note:
+        parts.append(f"note: {note}")
+    return redact("; ".join(parts))
+
+
+def proposal(item, job, n, scope, facts, base=None):
+    """Map a checked candidate to propose arguments; Python sets the ID, scope, source, evidence and tags.
+
+    base is the HEAD commit and is sent only when the candidate revises target_id.
+    """
+    event = event_id(job, n, scope)
+    if job["kind"] == "correction":
+        source, kind, intent = f"claude-code:correction:{job['fingerprint'][:12]}", "personal", "long-term"
+    else:
+        mark = "done" if job["kind"] == "stop" else "ho"
+        session, last = (job[k].replace("-", "") for k in ("session_id", "last"))
+        source, kind, intent = f"claude-code:{session[:12]}:{mark}:{last[:8]}", "joint", "candidate"
+    entry = {"id": item["target_id"] or f"{item['slug']}-{event[3:9]}", "topic": item["topic"], "type": item["type"],
+             "scope": scope, "title": item["title"], "body": item["body"], "why": item["why"], "source_ref": source,
+             "applies": item["applies"], "excludes": item["excludes"], "evidence": _evidence(facts, item["evidence_note"]),
+             "source_kind": kind, "tags": ["claude-code", "auto-capture"], "links": list(item["related_ids"])}
+    if item["domains"]:
+        entry["domains"] = list(item["domains"])
+    if item["method"]:
+        entry["method"] = dict(item["method"])
+    args = {"event_id": event, "entry": entry, "intent": intent, "ambiguous": item["ambiguous"]}
+    if item["target_id"]:
+        args["base"] = base
+    pool.promotable(pool.validate(entry))
+    mcp.validate_args(args, mcp.TOOLS["propose"]["inputSchema"])
+    return args
