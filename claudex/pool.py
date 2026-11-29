@@ -342,12 +342,17 @@ def _approve(repo, row, context, review_digest):
     if row["status"] == "prepared":
         require(review_digest == row["review_digest"], "approval receipt mismatch")
         return _apply_prepared(repo, row, context)
-    if row["status"] == "approved":
+    if row["status"] == "approved" or (row["status"] == "duplicate" and "review_digest" in row):
         require(review_digest == row["review_digest"], "approval receipt mismatch")
         return _public(row)
     require(row["status"] == "pending", "candidate is not pending")
     view = _preview(repo, row, context)
     require(view["digest"] == review_digest, "preview changed; review the current diff")
+    if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == _file(row["entry"]):
+        # CORE-5: nothing would change, so record the decision without an empty commit.
+        row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
+        _save(_record(repo, row["event_id"]), row)
+        return _public(row)
     require(view["base"] == view["current"], "base changed; review three-way diff and explicitly rebase")
     require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
     item = dict(row["entry"])
@@ -465,23 +470,27 @@ def _propose(repo, context, args):
     original = _content(found[1]) if found else None
     if original and original.get("feedback"):
         item["feedback"] = original["feedback"]
+    # CORE-5: content identical to HEAD is a duplicate whatever base the proposer saw.
+    current = found if base == version else _match(repo, version, item, context)
     # A corrected classification or scope is high impact and needs a fresh human review.
     status = "task-only" if intent == "once" else "pending"
-    if intent != "once" and original == item:
-        status = "duplicate" if base == version else "pending"
-    if not found and status == "pending":
-        for other in _entries(repo, base, _file(item)):
-            prior = _content(other)
-            if prior["scope"] == item["scope"] and prior | {"id": item["id"]} == item:
+    if status == "pending" and current:
+        if _without_feedback(_content(current[1])) == _without_feedback(item):
+            status = "duplicate"
+    elif status == "pending":
+        for other in _entries(repo, version, _file(item)):
+            prior = _without_feedback(_content(other))
+            if prior["scope"] == item["scope"] and prior | {"id": item["id"]} == _without_feedback(item):
                 status = "duplicate"
                 break
-        # Identical, still-pending candidates share one review even if two
-        # equivalent events arrive from different hosts.
+    if status == "pending":
+        # Identical, still-open candidates share one review even if two
+        # equivalent events arrive from different hosts or bases.
         for previous in _private(repo).glob("event-*.json"):
             prev = _load(previous)
-            if (prev["status"] == "pending" and prev["entry"] == item and prev["intent"] == intent
-                    and prev["reviews"] == reviews and prev["ambiguous"] == args.get("ambiguous", False)
-                    and prev["base"] == base):
+            if (prev["status"] in {"pending", "prepared"} and prev["intent"] == intent
+                    and _without_feedback(prev["entry"]) == _without_feedback(item)
+                    and prev["reviews"] == reviews and prev["ambiguous"] == args.get("ambiguous", False)):
                 # Store an event alias to preserve collision/replay checks.
                 _save(path, {"event_id": event, "id": item["id"], "status": "duplicate",
                              "canonical_event": prev["event_id"], "entry": item,
@@ -491,7 +500,7 @@ def _propose(repo, context, args):
            "status": status, "intent": intent, "reviews": reviews, "base": base,
            "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now()}
     if status == "duplicate":
-        row["version"] = base
+        row["version"] = version
     _save(path, row)
     if status == "pending" and version == base:
         _auto(repo, row, context)

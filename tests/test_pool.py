@@ -287,3 +287,39 @@ class PoolTest(unittest.TestCase):
                 pool.dispatch("propose", self.repo, dict(self.host, lock_wait=0.2), {"event_id": "busy", "entry": entry()})
             self.assertLess(time.monotonic() - start, 5)
         self.assertEqual(self.host_propose("busy", entry())["status"], "pending")
+
+    def test_identical_candidate_after_head_moves_is_alias(self):
+        self.host_propose("e1", entry())
+        self.approved("x", entry(id="other", topic="misc", body="C"))
+        result = self.host_propose("e2", entry())
+        self.assertEqual((result["status"], result["canonical_event"]), ("duplicate", "e1"))
+        self.host_propose("r1", entry(id="other", topic="misc", body="Revised"))
+        self.approved("y", entry(id="third", topic="misc", body="D"))
+        result = self.host_propose("r2", entry(id="other", topic="misc", body="Revised"))
+        self.assertEqual((result["status"], result["canonical_event"]), ("duplicate", "r1"))
+        self.assertEqual([c["event_id"] for c in self.run_action("pending")["candidates"]], ["e1", "r1"])
+
+    def test_identical_to_head_with_old_base_is_duplicate(self):
+        v1 = self.approved("a", entry())["version"]
+        self.approved("b", entry(id="other", body="C"))
+        head = repository.head(self.repo)
+        result = self.host_propose("c", entry(), base=v1)
+        self.assertEqual((result["status"], result["version"]), ("duplicate", head))
+        sibling = self.host_propose("d", entry(id="copy"), base=v1)
+        self.assertEqual((sibling["status"], sibling["version"]), ("duplicate", head))
+
+    def test_noop_approval_creates_no_commit(self):
+        self.host_propose("first", entry())
+        self.host_propose("second", entry(), intent="long-term")
+        self.approved("first", entry())
+        head = repository.head(self.repo)
+        count = repository.git(self.repo, "rev-list", "--count", "HEAD")
+        review = self.run_action("preview", event_id="second")
+        self.assertEqual(review["diff"], "")
+        result = self.run_action("approve", event_id="second", digest=review["digest"])
+        self.assertEqual((result["status"], result["version"]), ("duplicate", head))
+        self.assertEqual((repository.head(self.repo), repository.git(self.repo, "rev-list", "--count", "HEAD")),
+                         (head, count))
+        self.assertTrue(repository.clean(self.repo))
+        self.assertEqual(self.run_action("approve", event_id="second", digest=review["digest"]), result)
+        self.assertEqual(self.run_action("pending")["candidates"], [])
