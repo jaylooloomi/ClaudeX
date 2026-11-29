@@ -13,7 +13,8 @@ def cli(repo, scope, action, args):
     cmd = [sys.executable,"-B","-m","claudex","--repo",str(repo),"--scope",scope]
     if action in {"search","get"}:
         cmd.append("--read-only")
-    out = subprocess.run([*cmd,action,"--file","-"],input=json.dumps(args),text=True,
+    # The CLI writes UTF-8; decode it as such whatever the console code page is (cp950 here).
+    out = subprocess.run([*cmd,action,"--file","-"],input=json.dumps(args),text=True,encoding="utf-8",
                          capture_output=True,cwd=PRODUCT,check=True,timeout=20)
     return json.loads(out.stdout)
 
