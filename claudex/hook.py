@@ -375,9 +375,9 @@ def fingerprint(key, kind, scope, text):
 
 
 def correction_event(scope, fp):
-    """Design 3.9: the session-independent event ID of a long-term correction."""
-    import hashlib
-    return "cc-" + hashlib.sha256(json.dumps([1, "correction", scope, "long-term", fp]).encode("utf-8")).hexdigest()[:40]
+    """Design 3.9: the session-independent event ID of a long-term correction, the same one the worker submits."""
+    from . import distill
+    return distill.event_id({"kind": "correction", "fingerprint": fp}, 0, scope)
 
 
 def machine_key(root):
@@ -755,10 +755,11 @@ HANDLERS = {"UserPromptSubmit": _prompt, "SessionStart": _start, "Stop": _stop, 
 
 
 def _worker(config_path):
-    """Design 3.6 starts the worker as `-m claudex.hook --worker --config X`; Line 6b owns its body."""
+    """Design 3.6 starts the worker as `-m claudex.hook --worker --config X`; worker.main runs it and leaves a
+    text-free trace in status.json when the body fails."""
     try:
         from . import worker
-        worker.run(config_path)
+        worker.main(["--config", config_path])
     except BaseException:
         pass
     return 0

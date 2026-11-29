@@ -53,7 +53,7 @@ class SpawnTest(Base):
             self.assertTrue(worker.spawn(self.config_path))
         (args,), options = popen.call_args
         self.assertEqual(args, [str(self.root / "runtime" / "Scripts" / "pythonw.exe"), "-I", "-X", "utf8",
-                                "-m", "claudex.worker", "--config", str(self.config_path)])
+                                "-m", "claudex.hook", "--worker", "--config", str(self.config_path)])
         self.assertEqual(options["creationflags"], 0x00000008 | 0x00000200)
         self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL,) * 3)
         self.assertEqual(Path(options["cwd"]), self.state)
@@ -626,12 +626,32 @@ class RunTest(SessionBase):
         self.assertEqual(self.run_worker(Clock(200.0), Distiller()), "idle")
         self.assertEqual(worker.status(self.config, now=300.0)["blocked"], None)
 
+    def test_each_run_takes_inbox_files_into_review_first(self):
+        import test_inbox
+        data = test_inbox.document()
+        (self.repo / "inbox" / "paths.md").write_bytes(data)
+        self.assertEqual(self.run_worker(Clock(100.0), Distiller()), "idle")
+        self.assertEqual(list((self.repo / "inbox").iterdir()), [])
+        rows = worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["global"]}, {})["candidates"]
+        self.assertEqual([r["event_id"] for r in rows], [test_inbox.event_of(data)])
+        self.assertEqual(self.record(rows[0]["event_id"])["channel"], "inbox")
+        # A pool the intake cannot read costs only the intake; the worker still runs and says why in status.json.
+        with patch.object(worker.inbox, "ingest", side_effect=OSError("busy")):
+            self.assertEqual(self.run_worker(Clock(500.0), Distiller()), "idle")
+        self.assertEqual(worker.status(self.config)["errors"], {"inbox-OSError": 1})
+
     def test_module_entry_point_runs(self):
         self.write_config(mode="probe")
         top = Path(worker.__file__).resolve().parents[1]
-        proc = subprocess.run([sys.executable, "-m", "claudex.worker", "--config", str(self.config_path)],
-                              cwd=top, env=ENV, capture_output=True, text=True, timeout=60)
-        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        for module in (["claudex.worker"], ["claudex.hook", "--worker"]):  # spawn uses the second (design 3.6)
+            proc = subprocess.run([sys.executable, "-m", *module, "--config", str(self.config_path)],
+                                  cwd=top, env=ENV, capture_output=True, text=True, timeout=60)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        # A failing worker body still exits 0 and leaves a text-free trace for hook-status.
+        self.write_config(mode="capture", repo=str(self.root / "missing"))
+        with patch.object(worker, "run", side_effect=RuntimeError("boom")):
+            self.assertEqual(worker.main(["--config", str(self.config_path)]), 0)
+        self.assertEqual(json.loads((self.state / "status.json").read_text("utf-8"))["errors"], {"RuntimeError": 1})
 
 
 if __name__ == "__main__":

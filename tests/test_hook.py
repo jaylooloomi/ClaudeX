@@ -70,7 +70,7 @@ class HookTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         # Line 6b provides claudex.worker; a stand-in keeps every test from starting a real worker.
         self.worker = types.ModuleType("claudex.worker")
-        self.worker.spawn, self.worker.run = Mock(), Mock()
+        self.worker.spawn, self.worker.run, self.worker.main = Mock(), Mock(), Mock(return_value=0)
         patcher = patch.object(claudex, "worker", self.worker, create=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -357,11 +357,13 @@ class HookTest(unittest.TestCase):
     def test_worker_flag_runs_the_worker_body(self):
         env = dict(self.env, CLAUDEX_WORKER="1")
         self.assertEqual(hook.main(["--worker", "--config", str(self.config)], environ=env), 0)
-        self.worker.run.assert_called_once_with(str(self.config))
-        self.worker.run.side_effect = RuntimeError("worker failed")
+        # worker.main leaves a text-free trace in status.json when the worker body fails.
+        self.worker.main.assert_called_once_with(["--config", str(self.config)])
+        self.worker.run.assert_not_called()
+        self.worker.main.side_effect = RuntimeError("worker failed")
         self.assertEqual(hook.main(["--worker", "--config", str(self.config)], environ=env), 0)
         self.assertEqual(hook.main(["--worker"], environ=env), 0)
-        self.assertEqual(self.worker.run.call_count, 2)
+        self.assertEqual(self.worker.main.call_count, 2)
 
     def test_hook_source_never_blocks_and_prints_only_for_two_events(self):
         tree = ast.parse(Path(hook.__file__).read_text(encoding="utf-8"))
@@ -456,9 +458,9 @@ class HookTest(unittest.TestCase):
                          {"fingerprint": long_fp, "scope": "project:m1-demo", "root": str(self.project),
                           "prompt": PROMPT_ID, "reference": False, "session": SESSION})
         self.assertAlmostEqual(job["due"] - job["at"], 120, places=3)
+        # The hook and the worker derive the same cc- ID (distill.event_id, pool.digest).
         self.assertEqual(hook.correction_event("project:m1-demo", long_fp),
-                         "cc-" + hashlib.sha256(json.dumps([1, "correction", "project:m1-demo", "long-term", long_fp])
-                                                .encode("utf-8")).hexdigest()[:40])
+                         "cc-" + pool.digest([1, "correction", "project:m1-demo", "long-term", long_fp])[:40])
         stored = "".join(p.read_text(encoding="utf-8", errors="replace") for p in self.hooks.rglob("*")
                          if p.is_file() and p.name != "machine.key")
         for text in ("tabs", "空格", "以後"):

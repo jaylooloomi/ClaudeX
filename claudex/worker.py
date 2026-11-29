@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from . import cli, distill, layout, pool, repository, session
+from . import cli, distill, inbox, layout, pool, repository, session
 
 
 # Design 3.6: everything else (CLAUDECODE, CLAUDE_CODE_*, ANTHROPIC_BASE_URL, unrelated tokens) stays behind.
@@ -64,7 +64,8 @@ def load(config_path):
 
 
 def spawn(config_path):
-    """Start the detached, windowless worker from the runtime's pythonw.exe; False when it cannot start."""
+    """Start the detached, windowless worker from the runtime's pythonw.exe as `-m claudex.hook --worker`
+    (design 3.6); False when it cannot start or a worker already runs."""
     try:
         config = load(config_path)
         state = Path(config["state"])
@@ -73,7 +74,7 @@ def spawn(config_path):
             return False
         exe = (Path(config["runtime"]) / "Scripts" / "pythonw.exe" if config.get("runtime")
                else Path(sys.executable).with_name("pythonw.exe"))  # the hook runs as <runtime>/Scripts/python.exe
-        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.worker", "--config", str(config_path)],
+        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.hook", "--worker", "--config", str(config_path)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=state,
                          env=environment(), creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, close_fds=True)
         return True
@@ -685,9 +686,18 @@ def _recover(state):
             release(state, key, work, keep={p.name for p in work.iterdir()})
 
 
+def intake(config, now):
+    """Design 2.5: the worker runs the one inbox procedure too (it takes the writer lock per proposal).
+    A failure costs only the intake and leaves a text-free error code."""
+    try:
+        inbox.ingest(Path(config["repo"]))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _note(config["state"], "errors", "inbox-" + type(exc).__name__, now)
+
+
 def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
-    """The worker's life: replay due outbox files, process due sessions, sleep until the earliest due time
-    (polling every 5 s) within 15 minutes, and exit 30 s after the spool holds no jobs.
+    """The worker's life: take inbox files into review, replay due outbox files, process due sessions, sleep
+    until the earliest due time (polling every 5 s) within 15 minutes, and exit 30 s after the spool holds no jobs.
 
     Returns "probe", "busy", "blocked", "idle" or "lifetime".
     """
@@ -699,6 +709,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         if not mine:
             return "busy"
         _recover(state)
+        intake(config, now())
         start, idle, deferred = now(), None, set()
         while now() - start < LIFETIME:
             t = now()
