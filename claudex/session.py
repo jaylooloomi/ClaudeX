@@ -120,8 +120,9 @@ def _processes():
 
 
 def _ancestor(rows, lookup, pid):
-    """From pid's parent, pass python.exe/pythonw.exe redirectors; the first other ancestor must own a
-    record whose procStart equals its creation time, so a record left by an exited process never matches."""
+    """Walk up from pid's parent, at most MAX_HOPS hops, to the first ancestor owning a record whose
+    procStart equals its creation time; python.exe/pythonw.exe redirectors never match, and ancestors
+    with no matching record (a shell, node) are passed, so a record left by an exited process never matches."""
     seen, child = {pid}, lookup(pid)
     while child is not None and len(seen) <= MAX_HOPS:
         parent_pid, _, born = child
@@ -129,9 +130,10 @@ def _ancestor(rows, lookup, pid):
         # A parent created after its child holds a reused PID: the real parent has exited.
         if parent is None or parent[2] is None or born is None or parent[2] > born:
             return None
-        if parent[1].lower() not in REDIRECTORS:
-            return _single([row for row in rows if row.get("pid") == parent_pid
-                            and row.get("procStart") == str(parent[2])])
+        matches = [] if parent[1].lower() in REDIRECTORS else [
+            row for row in rows if row.get("pid") == parent_pid and row.get("procStart") == str(parent[2])]
+        if matches:
+            return _single(matches)
         seen.add(parent_pid)
         child = parent
     return None

@@ -117,8 +117,17 @@ class ProjectTests(unittest.TestCase):
         expected = (self.real(self.demo), "ancestor")
         self.assertEqual(self.resolve({}), expected)
         self.assertEqual(self.resolve({"CLAUDE_CODE_SESSION_ID": "s-unknown"}), expected)
+        # Ancestors without a record (a shell, node) are walked past until one owns a matching record.
+        shells = {500: (450, "python.exe", 1300), 450: (440, "node.exe", 1250), 440: (400, "bash.exe", 1240),
+                  400: (300, "cmd.exe", 1200), 300: (200, "claude.exe", 1100), 200: (100, "claude.exe", 1000)}
+        self.assertEqual(self.resolve({}, shells), expected)
         broken = {
-            "a shell between server and host": {**self.table, 400: (300, "cmd.exe", 1200)},
+            "a reused PID above a shell": {**shells, 300: (200, "claude.exe", 1230)},
+            "the record sits beyond MAX_HOPS": {**{1000 + hop: (1001 + hop, "bash.exe", 2000 - hop)
+                                                   for hop in range(session.MAX_HOPS + 1)},
+                                                500: (1000, "python.exe", 2100),
+                                                1000 + session.MAX_HOPS + 1: (300, "cmd.exe", 1500),
+                                                300: (200, "claude.exe", 1100)},
             "parent PID reused after the server started": {**self.table, 300: (200, "claude.exe", 1400)},
             "unknown start time": {**self.table, 300: (200, "claude.exe", None)},
             "parent gone": {pid: row for pid, row in self.table.items() if pid != 300},
@@ -127,6 +136,7 @@ class ProjectTests(unittest.TestCase):
         for label, table in broken.items():
             self.assertEqual(self.resolve({}, table), (None, None), label)
         self.record(300, self.demo, "s-demo", 1099)  # Same PID, another process start: a stale record.
+        self.assertEqual(self.resolve({}, shells), (None, None), "no ancestor has a record")
         self.assertEqual(self.resolve({}), (None, None))
 
     def test_project_dir_comes_last_and_spares_stay_unresolved(self):
