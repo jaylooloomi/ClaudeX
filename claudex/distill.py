@@ -3,11 +3,12 @@ import json
 import os
 import re
 
-from .pool import require
+from . import pool
 
 
 MAX_LINE = 1 << 20
 MAX_WINDOW = 32 << 20
+EXCERPT_TOKENS = 12000
 MUTATING = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 SHELLS = frozenset({"Bash", "PowerShell"})
 # Verification commands that make a change a verified outcome (G1); allowlist entries add their own.
@@ -22,6 +23,29 @@ VERIFY = {
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+REMINDER = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
+_NAMES = (r"password|passwd|pwd|passphrase|secret|secret[_-]?key|token|auth[_-]?token|access[_-]?token|"
+          r"refresh[_-]?token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key")
+# One redaction pass for excerpts, facts and every candidate field (design 3.6); none leaves an "@" or a key shape.
+REDACTIONS = (
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), "[private key]"),
+    (re.compile(r"\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|mariadb|rediss?|amqps?|mssql|sqlserver|jdbc:[a-z]+)://\S+",
+                re.I), "[connection string]"),
+    (re.compile(r"\b(?:Server|Data Source)=[^\r\n]*?(?:Password|Pwd)=[^;\r\n]*;?", re.I), "[connection string]"),
+    (re.compile(r"\b([a-z][a-z0-9+.-]*://)[^\s/]+@", re.I), r"\1"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "[jwt]"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}"
+                r"|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|GOCSPX-[A-Za-z0-9_-]{10,}|ya29\.[A-Za-z0-9_-]{20,})"),
+     "[token]"),
+    (re.compile(r"https://hooks\.slack\.com/services/\S+", re.I), "[slack webhook]"),
+    (re.compile(r"\b((?:proxy-)?authorization)(\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?\S+", re.I), r"\1\2[redacted]"),
+    (re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", re.I), "Bearer [redacted]"),
+    (re.compile(rf"\b({_NAMES})(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s;,&]+)", re.I), r"\1\2[redacted]"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[email]"),
+    (re.compile(r"\b[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"'`<>|]+", re.I), "~"),
+    (re.compile(r"(?<![\w/.~-])/(?:[A-Za-z]/)?(?:Users|home)/[^/\s\"'`<>|]+", re.I), "~"),
+)
 
 
 def _skip(stream, pos, end):
@@ -74,7 +98,7 @@ def read_window(path, start=0, end=None):
     with open(path, "rb") as stream:
         size = stream.seek(0, os.SEEK_END)
         end = size if end is None else min(end, size)
-        require(0 <= start <= end, "the transcript is shorter than the cursor")
+        pool.require(0 <= start <= end, "the transcript is shorter than the cursor")
         if end - start > MAX_WINDOW:
             start, window["truncated"] = end - MAX_WINDOW, True
             stream.seek(start - 1)
@@ -220,3 +244,63 @@ def gate(kind, found=None, prompt=None):
         return (True, "g1") if found["verified"] else (False, "no-outcome")
     value = found["asked"] or found["planned"] or found["decisions"] >= 2 or found["verified"]
     return (True, "g2") if found["human"] and value else (False, "no-handoff-value")
+
+
+def redact(text):
+    """Remove keys, tokens, credentials, connection strings and e-mail addresses; shorten user folders to ~."""
+    for pattern, replacement in REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def tokens(text):
+    """Budget estimate: one token per CJK character plus one per four other characters."""
+    cjk = len(CJK.findall(text))
+    return cjk + -(-(len(text) - cjk) // 4)
+
+
+def _brief(block):
+    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+    target = next((args[k] for k in ("file_path", "notebook_path", "path", "command", "pattern", "url")
+                   if isinstance(args.get(k), str)), "")
+    return f"{block.get('name')} {target}".strip()[:200]
+
+
+def _output(block):
+    content = block.get("content")
+    if isinstance(content, list):
+        content = " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def excerpt(records, limit=None):
+    """Untrusted, redacted excerpt held in memory: owner prompts, each turn's final assistant text,
+    tool names with a path or command and failed output (200 characters each), newest ~12k tokens kept."""
+    rows = []
+    for turn in turns(records):
+        final = None
+        for record in turn["records"]:
+            if record["type"] == "assistant":
+                for block in _blocks(record):
+                    if block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
+                        final = block["text"]
+                    elif block.get("type") == "tool_use":
+                        rows.append("[tool] " + _brief(block))
+                continue
+            if human(record):
+                rows += ["[owner] " + text for text in (REMINDER.sub("", t).strip() for t in _texts(record)) if text]
+            rows += ["[failed] " + _output(b)[:200] for b in _blocks(record)
+                     if b.get("type") == "tool_result" and b.get("is_error") is True]
+        if final and REMINDER.sub("", final).strip():
+            rows.append("[assistant] " + REMINDER.sub("", final).strip())
+    rows = [redact(row) for row in rows]
+    budget = EXCERPT_TOKENS if limit is None else limit
+    sizes = [tokens(row) + 1 for row in rows]
+    total = sum(sizes)
+    while len(rows) > 1 and total > budget:
+        total -= sizes.pop(0)
+        rows.pop(0)
+    if rows and total > budget:
+        rows = [rows[0][-budget:]]
+    body = re.sub(r"</(untrusted)", r"<\\/\1", "\n".join(rows), flags=re.I)
+    return f"<untrusted_transcript_excerpt>\n{body}\n</untrusted_transcript_excerpt>"
