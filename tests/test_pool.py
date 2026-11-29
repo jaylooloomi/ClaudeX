@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import mcp, pool, repository
+from claudex import layout, mcp, pool, repository
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -66,6 +66,12 @@ class PoolTest(unittest.TestCase):
 
     def tracked(self):
         return [p for p in repository.git(self.repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines() if "/" in p]
+
+    def index(self):
+        return repository.git_bytes(self.repo, "show", "HEAD:MEMORY.md").decode("utf-8")
+
+    def changed(self):
+        return sorted(repository.git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines())
 
     def test_topic_private_queue_replay_and_correction(self):
         old = repository.head(self.repo)
@@ -618,3 +624,40 @@ class PoolTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "holds entries"):
                 self.run_action("approve", event_id=event, digest=review["digest"])
         self.assertEqual(repository.head(self.repo), head)
+
+    def test_approval_commits_regenerate_the_memory_index(self):
+        # Design 2.4: MEMORY.md is regenerated from the committed topic files inside each approval commit.
+        self.commit_topic("memory/old.md", entry(id="old", topic="old", type="lesson", title="Legacy note", domains=["operations"]))
+        self.approved("tone", entry(id="tone", topic="tone", type="preference", title="Plain tone"))
+        self.approved("win", entry(id="win", topic="windows", type="lesson", scope="project:demo",
+                                   title="Quote\n  paths", domains=["engineering", "research"]))
+        self.approved("rule", entry())
+        self.assertEqual(self.index(), layout.INDEX_HEADER
+                         + "\n## preferences/\n\n- `tone` Plain tone (global, General)\n"
+                         + "\n## rules/\n\n- `delivery` 檢查輸出 (global, General)\n"
+                         + "\n## workflows/\n\nNo active entries.\n"
+                         + "\n## experiences/\n\n- `win` Quote paths (project:demo, Engineering)\n"
+                         + "\n## memory/ (legacy)\n\n- `old` Legacy note (global, Operations)\n")
+        self.assertEqual(self.changed(), ["MEMORY.md", "rules/export.md"])
+        self.approved("retire", entry(id="tone", topic="tone", type="preference", title="Plain tone", status="disabled"))
+        self.assertNotIn("`tone`", self.index())
+        self.assertEqual(self.changed(), ["MEMORY.md", "preferences/tone.md"])
+
+    def test_memory_index_comes_from_committed_blobs(self):
+        # Idempotence compares with HEAD blobs; neither CRLF working copies nor ignored files feed the index.
+        self.approved("a", entry())
+        self.assertIn("- `delivery` ", self.index())
+        blob = repository.git(self.repo, "rev-parse", "HEAD:MEMORY.md")
+        self.approved("b", entry(body="Revised body only."))
+        self.assertEqual((self.changed(), repository.git(self.repo, "rev-parse", "HEAD:MEMORY.md")), (["rules/export.md"], blob))
+        ghost = self.repo / "experiences" / "general" / "ghost.md"
+        ghost.parent.mkdir(parents=True)
+        stored = dict(pool.validate(entry(id="ghost", topic="ghost", type="lesson")), proposed_at=pool.now(), approved_at=pool.now())
+        ghost.write_text(pool.format_topic([stored]), encoding="utf-8")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        with (self.repo / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+            exclude.write("\nexperiences/general/ghost.md\n")
+        self.assertTrue(repository.clean(self.repo))
+        self.approved("c", entry(id="next", topic="next", type="lesson"))
+        self.assertIn("- `next` ", self.index())
+        self.assertNotIn("ghost", self.index())

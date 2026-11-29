@@ -252,14 +252,30 @@ def _blob(repo, version, path):
     return gitstore.git(repo, "show", f"{version}:{path}")
 
 
+def _texts(repo, version, paths):
+    """[(path, text)] at version, read with one git call instead of one per file."""
+    if not paths:
+        return []
+    data = gitstore.git_bytes(repo, "cat-file", "--batch", data="".join(f"{version}:{p}\n" for p in paths).encode())
+    texts, offset = [], 0
+    for path in paths:
+        end = data.index(b"\n", offset)
+        header = data[offset:end].split()
+        require(len(header) == 3 and header[1] == b"blob", "invalid Git topic object")
+        offset = end + 1 + int(header[2])
+        texts.append((path, data[end + 1:offset].decode("utf-8")))
+        offset += 1
+    return texts
+
+
 def _find(repo, version, entry_id, hint):
     paths = _files(repo, version)
     if hint in paths:
         paths.remove(hint)
         paths.insert(0, hint)
     result = None
-    for path in paths:
-        for item in parse_topic(_blob(repo, version, path)):
+    for path, text in _texts(repo, version, paths):
+        for item in parse_topic(text):
             if item["id"] == entry_id:
                 require(result is None, "duplicate stable ID in committed data")
                 result = (path, item)
@@ -291,6 +307,12 @@ def _siblings(repo, version, item):
     """Entries sharing the candidate's topic file: its destination and, during the migration, its legacy file."""
     paths = dict.fromkeys(filter(None, (layout.destination(item), layout.legacy_destination(item))))
     return [e for path in paths for e in _entries(repo, version, path)]
+
+
+def _index(repo, version, changes):
+    """MEMORY.md for the topic files that applying changes to version leaves (design 2.4)."""
+    texts = dict(_texts(repo, version, _files(repo, version))) | changes
+    return layout.memory_index((path, e) for path, text in texts.items() if text is not None for e in parse_topic(text))
 
 
 def _match(repo, version, item, context):
@@ -401,6 +423,8 @@ def _approve(repo, row, context, review_digest):
             f"{path} holds entries of another topic, type or domain; move them before approval")
     changes[path] = format_topic(others + [item])
     require(item in parse_topic(changes[path]), "topic file would not parse back to the reviewed entry")
+    # The derived index travels in the same commit, built from blobs rather than CRLF working files.
+    changes["MEMORY.md"] = _index(repo, view["base"], changes)
     for name in changes:
         _target(repo, name)
     tree = layout.build_tree(repo, view["base"], changes)
