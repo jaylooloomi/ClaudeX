@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from claudex import restore, runtime
+from claudex import restore, runtime, worker
 
 import test_distill
 
@@ -293,6 +293,28 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         after = json.loads(store.read_bytes())
         self.assertNotIn("claudex", after["projects"][self.project.as_posix()]["mcpServers"])
         self.assertEqual(after["projects"]["C:/elsewhere"], {"mcpServers": {"x": {}}})
+
+    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
+    def test_apply_records_the_claude_version_as_verified_and_keeps_an_owner_value(self):
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        _, applied = self.plan_apply(args)
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(json.loads(self.hooks.read_bytes())["verified_version"], "2.1.309")
+        # A Code tab on another version is reported by hook-status (design 3.12, 5.3).
+        logs = self.root / "hooks" / "log"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "hook-202611.jsonl").write_text(json.dumps({"t": "2026-11-30T00:00:00Z", "event": "Stop", "run": "r1",
+                                                            "phase": "end", "cc": "2.1.400"}) + "\n", encoding="ascii")
+        report = worker.hook_status(self.hooks)
+        self.assertEqual(report["version"], {"verified": "2.1.309", "seen": "2.1.400", "mismatch": True})
+        # The owner's own value survives a later plan.
+        config = json.loads(self.hooks.read_bytes())
+        self.hooks.write_bytes((json.dumps(dict(config, verified_version="2.1.400"), ensure_ascii=False, indent=2,
+                                           sort_keys=True) + "\n").encode("utf-8"))
+        self.assertEqual(self.rows(self.cli("adapter-plan", args))["hooks-json"]["status"], "satisfied")
+        self.assertFalse(worker.hook_status(self.hooks)["version"]["mismatch"])
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_user_scope_and_an_unrecorded_entry(self):

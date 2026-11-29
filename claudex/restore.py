@@ -1002,6 +1002,10 @@ def _plan_claude_code(repo, args, state):
         if distiller:
             desired["distiller"] = {**(current.get("distiller") if isinstance(current.get("distiller"), dict) else {}),
                                     **distiller}
+            # Design 3.12: the version this install was checked against; an owner-set value is kept.
+            if not (isinstance(current.get("verified_version"), str) and current["verified_version"]) \
+                    and distiller["version"]:
+                desired["verified_version"] = distiller["version"]
         payload = (json.dumps(desired, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
         status = "satisfied" if data == payload else "ready" if data is None else "upgrade"
         add({"id": "hooks-json", "destination": str(hooks_json), "status": status, "mode": desired["mode"],
