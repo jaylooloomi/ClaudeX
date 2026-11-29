@@ -359,6 +359,14 @@ class CallTest(unittest.TestCase):
         self.assertFalse((Path(leaky["tmp"]) / "run-3").exists())
         self.assertFalse((Path(leaky["config_dir"]) / "projects" / distill.encoded(leaky["workdir"])).exists())
 
+    def test_launch_and_config_errors_become_states(self):
+        config = self.configure("")
+        inside = dict(config, config_dir=str(Path(self.base["USERPROFILE"]) / ".claude" / "distiller"))
+        self.assertEqual(distill.call(inside, "x", self.base, "r"), {"state": "blocked", "error": "distiller-config"})
+        with patch.object(distill.subprocess, "Popen", side_effect=PermissionError("locked")):
+            self.assertEqual(distill.call(config, "x", self.base, "r4"), {"state": "retry", "error": "distiller-error"})
+        self.assertFalse((Path(config["tmp"]) / "r4").exists())
+
     def test_timeout_kills_the_whole_tree(self):
         marker = self.root / "survived.txt"
         config = self.configure(f"time.sleep(4)\nPath({str(marker)!r}).write_text('alive')\n")

@@ -476,7 +476,10 @@ def call(config, text, base, run_id, timeout=None):
         return {"state": "blocked", "error": "distiller-missing"}
     if _sha256(exe) != str(config.get("sha256", "")).lower():
         return {"state": "blocked", "error": "distiller-changed"}
-    env = environment(base, config, run_id)
+    try:
+        env = environment(base, config, run_id)
+    except ValueError:
+        return {"state": "blocked", "error": "distiller-config"}
     work, tmp = Path(config["workdir"]), Path(env["TEMP"])
     work.mkdir(parents=True, exist_ok=True)
     if any(work.iterdir()):
@@ -485,7 +488,7 @@ def call(config, text, base, run_id, timeout=None):
     shared = Path(base["TEMP"]) / "claude" / encoded(work) if base.get("TEMP") else None
     before = _files(shared) if shared else set()
     tmp.mkdir(parents=True, exist_ok=True)
-    job = _job()
+    job, proc = _job(), None
     try:
         proc = subprocess.Popen(command(config), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 cwd=work, env=env, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -499,6 +502,10 @@ def call(config, text, base, run_id, timeout=None):
             proc.kill()
             proc.communicate()
             return {"state": "retry", "error": "timeout"}
+    except OSError:  # a locked or unusable executable, or a pipe that broke: try again later
+        if proc and proc.poll() is None:
+            proc.kill()
+        return {"state": "retry", "error": "distiller-error"}
     finally:
         if job:
             job[0].CloseHandle(job[1])
