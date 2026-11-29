@@ -28,7 +28,7 @@ _NAME = r"[a-z0-9][a-z0-9_-]{0,79}"
 TOPIC_PATH = re.compile(rf"(?:(?P<folder>preferences|rules|workflows|memory)|experiences/(?P<domain>{_NAME}))/(?P<topic>{_NAME})\.md\Z")
 INDEX_HEADER = ("# MEMORY\n\nClaudeX regenerates this index from the committed topic files at every approval, "
                 "migration and sync merge; manual edits are overwritten. Each line lists an active entry's ID, "
-                "title, scope and primary domain. Read RULES.md before using or proposing memory.\n")
+                "title, scope and, when it has one, primary domain. Read RULES.md before using or proposing memory.\n")
 
 
 def reserved_name(name):

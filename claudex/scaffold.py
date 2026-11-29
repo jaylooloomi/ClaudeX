@@ -24,7 +24,7 @@ _ENTRY = """# ClaudeX 記憶庫
 開始工作前：
 
 1. 讀 `RULES.md`：目錄對應、檔案格式、可用範圍、寫入方式與審查規則都在那裡。
-2. 讀 `MEMORY.md`：所有 active 條目的精簡索引（ID、標題、範圍、主領域）。
+2. 讀 `MEMORY.md`：所有 active 條目的精簡索引（ID、標題、範圍，有領域時加主領域）。
 3. 有 ClaudeX MCP 時用 `search` 與 `get` 查詢；沒有時依 `RULES.md` 直接讀主題檔。
 
 重點：
@@ -49,7 +49,7 @@ _RULES = """# RULES
 |---|---|
 | `CLAUDE.md`、`AGENTS.md` | 入口，兩檔內容相同 |
 | `RULES.md` | 本規範 |
-| `MEMORY.md` | 精簡索引：依目錄列出 active 條目的 ID、標題、範圍與主領域；ClaudeX 在每次核准、遷移與同步合併時重新產生 |
+| `MEMORY.md` | 精簡索引：依目錄列出 active 條目的 ID、標題、範圍，有領域時加主領域；ClaudeX 在每次核准、遷移與同步合併時重新產生 |
 | `preferences/<主題>.md` | `preference`（偏好）、`background`（個人背景） |
 | `rules/<主題>.md` | `collaboration-rule`（協作規則）、`judgment-principle`（判斷原則）、`acceptance`（驗收標準） |
 | `workflows/<主題>.md` | `method`（工作方法）、`template`（範本） |

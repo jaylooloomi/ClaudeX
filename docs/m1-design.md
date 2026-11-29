@@ -76,7 +76,7 @@ M1 分三段，依序施工：
 
 ### 2.4 MEMORY.md
 
-- 依目錄分節，只列 `status` 為 active 的條目，每條列 ID、標題、範圍、主領域。
+- 依目錄分節，只列 `status` 為 active 的條目，每條列 ID、標題、範圍，以及主領域（`experiences/` 條目或有 `domains` 的條目；偏好與規則可以沒有領域）。
 - 由共用的遞迴樹建構函式（2.9 `layout.py`）在核准、遷移與同步合併時，和該次變更放在同一個 commit 產生。人工修改會在下次重產時被覆蓋，`RULES.md` 會說明這點。
 - 冪等判斷一律比較產生的內容與 HEAD 中的 blob，不比較工作目錄的檔案（這台機器的 Git 預設 `core.autocrlf=true`，工作目錄是 CRLF）。
 
