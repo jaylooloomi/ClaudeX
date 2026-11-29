@@ -2,12 +2,13 @@
 import argparse
 import importlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-from . import __version__
+from . import __version__, inbox
 from .pool import SCOPE
 
 
@@ -16,17 +17,81 @@ COMMANDS = {
     "repository": ("init", "connect", "health", "status", "sync", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
-             "authorize", "feedback", "feedback-list", "feedback-revert"),
+             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review"),
     "search": ("search", "get", "index", "export", "reindex"),
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply"),
+    "migrate": ("layout-migrate",),
+    "runtime": ("runtime-plan", "runtime-apply"),
 }
-READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp"}
+# layout-migrate previews under --read-only; applying it with a digest needs write access.
+READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan"}
 ACTIONS = {action: module for module, actions in COMMANDS.items() for action in actions}
+# Design 4.5: with CLAUDECODE set (a process started by Claude Code), only these actions run.
+UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
+             "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
+             "runtime-plan", "review-plan", "hook-status", "mcp"}
+# Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
+INTAKE = {"pending", "review-plan", "review"}
+RUNTIME = {"runtime-plan", "runtime-apply"}
+FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "root": RUNTIME,
+         "plan_id": {"runtime-apply"}}
+CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 
 
 def dispatch(action, repo, context, args):
     module = importlib.import_module("." + ACTIONS[action], __package__)
     return module.dispatch(action, repo, context, args)
+
+
+def intake(repo):
+    """Line 4's inbox procedure; it takes the writer lock per proposal, so callers hold no lock here."""
+    report = inbox.ingest(repo)
+    return {"intake": report, **inbox.list_errors(repo)}
+
+
+def _say(text):
+    sys.stdout.buffer.write((text.rstrip("\n") + "\n").encode("utf-8"))
+    sys.stdout.flush()
+
+
+def _terminal():
+    """stdin is an interactive console; on Windows the NUL device also reports isatty, so ask the console."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes
+    import msvcrt
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    except (OSError, ValueError):
+        return False
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+
+
+def interactive_review(repo, context, ask=None):
+    """Batch review on a terminal: show each candidate card, then apply the decisions in one review call."""
+    ask = ask or input
+    plan = dispatch("review-plan", repo, context, {})
+    decisions = []
+    cards = [card for group in plan["groups"] for card in group["candidates"]]
+    for card in cards:
+        _say(json.dumps(card, ensure_ascii=False, indent=2))
+        choice = ""
+        while choice not in {*CHOICES, "q"}:
+            try:
+                choice = ask("[a]pprove, [r]eturn, re[j]ect, [s]kip, [q]uit: ").strip().lower()
+            except EOFError:
+                choice = "q"
+        if choice == "q":
+            break
+        decision = {"event_id": card["event_id"], "decision": CHOICES[choice], "digest": card["review_digest"]}
+        if decision["decision"] in {"return", "reject"}:
+            decision["why"] = ask("why: ")
+        decisions.append(decision)
+    if not decisions:
+        return {"version": plan["version"], "results": [], "ok": True}
+    return dispatch("review", repo, context, {"decisions": decisions})
 
 
 def parse_scope(value):
@@ -64,7 +129,7 @@ def main(argv=None):
                "See docs/usage.md for the review and retrieval workflow.",
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
-    parser.add_argument("--repo", required=True, type=Path, help="memory repo root")
+    parser.add_argument("--repo", type=Path, help="memory repo root (optional for runtime-plan and runtime-apply)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -75,9 +140,24 @@ def main(argv=None):
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--json", metavar="OBJECT")
     inputs.add_argument("--file", metavar="PATH", help="UTF-8 JSON object or - for stdin")
+    parser.add_argument("--digest", help="layout-migrate: apply the reviewed preview with this digest")
+    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed ClaudeX commit SHA")
+    parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
+    parser.add_argument("--root", help="runtime-plan/apply: the install root (default: %%LOCALAPPDATA%%/claudex)")
+    parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
     opts = parser.parse_args(argv)
+    if opts.repo is None and opts.action not in RUNTIME:
+        parser.error("the following arguments are required: --repo")
+    if os.environ.get("CLAUDECODE") and opts.action not in UNGUARDED:
+        # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
+        parser.error(f"{opts.action} is refused inside Claude Code (CLAUDECODE is set); run it from your own terminal")
     if opts.read_only and opts.action not in READ_ONLY:
         parser.error("this action requires write access")
+    flags = {name: getattr(opts, name) for name in FLAGS if getattr(opts, name) is not None}
+    for name in flags:
+        if opts.action not in FLAGS[name]:
+            parser.error(f"--{name.replace('_', '-')} applies to {', '.join(sorted(FLAGS[name]))} only")
+    interactive = opts.action == "review" and opts.file is None and opts.json is None
     if opts.action == "mcp" and (opts.file is not None or opts.json is not None):
         parser.error("MCP reads protocol messages on stdin")
     scopes = list(dict.fromkeys(opts.scope or ["global"]))
@@ -86,12 +166,24 @@ def main(argv=None):
     if context["actor"] == "owner":
         context["channel"] = "owner-cli"
     try:
-        repo = opts.repo.expanduser().absolute()
+        repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
         if opts.action == "mcp":
             from .mcp import serve
             serve(repo, context, opts.read_only)
             return 0
-        result = dispatch(opts.action, repo, context, read_arguments(opts))
+        if interactive and not _terminal():
+            raise ValueError("review needs the decisions with --file or --json, or a terminal for interactive review")
+        args = {} if interactive else read_arguments(opts)
+        for name, value in flags.items():
+            if args.setdefault(name, value) != value:
+                raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
+        report = intake(repo) if opts.action in INTAKE else None
+        if interactive:
+            result = interactive_review(repo, context)
+        else:
+            result = dispatch(opts.action, repo, context, args)
+        if report is not None:
+            result["inbox"] = report
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:
             output = result["markdown"]

@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import mcp, pool, repository
+from claudex import cli, mcp, pool, repository
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,11 @@ ENTRY = {
     "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
     "evidence": "synthetic output existence check",
 }
+
+
+def inbox_file(item, body="Confirm the output exists."):
+    """An inbox candidate as RULES.md tells agents to write it."""
+    return ("---\n" + json.dumps({"intent": "candidate", "entry": item}) + "\n---\n" + body + "\n").encode("utf-8")
 
 
 def request(request_id, method, params):
@@ -232,3 +238,97 @@ class InterfaceTests(unittest.TestCase):
         markdown = self.cli("export", {"query": "artifact", "domains": ["engineering"]})
         self.assertEqual([line for line in markdown.splitlines() if line.startswith(("ID: ", "Domains: "))],
                          ["ID: paths", "Domains: engineering"])
+
+    def claudex(self, *args, env=ENV, data=None, stdin=None):
+        return subprocess.run([sys.executable, "-m", "claudex", *args], input=data, stdin=stdin, cwd=PRODUCT,
+                              env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+    def test_claudecode_guard_refuses_changes_but_not_reads(self):
+        guarded = dict(ENV, CLAUDECODE="1")
+        repo = ["--repo", str(self.repo)]
+        for action in ("approve", "propose", "sync", "review", "layout-migrate", "authorize", "runtime-apply"):
+            refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
+            self.assertEqual(refused.returncode, 2, action)
+            self.assertIn("CLAUDECODE", refused.stderr)
+        for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
+                             ("feedback-list", {}), ("health", {})):
+            allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
+            self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
+        self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), ["hook-status"])
+
+    def test_layout_migrate_previews_read_only_and_applies_with_its_digest(self):
+        legacy = pool.format_topic([dict(pool.validate(ENTRY), proposed_at=pool.now(), approved_at=pool.now())])
+        (self.repo / "rules").mkdir(exist_ok=True)
+        (self.repo / "rules" / "delivery.md").write_text(legacy, encoding="utf-8", newline="\n")
+        (self.repo / "memory").mkdir()
+        method = dict(ENTRY, id="estimate", topic="estimate", type="method", method=dict.fromkeys(pool.METHOD, "step"))
+        (self.repo / "memory" / "estimate.md").write_text(pool.format_topic([dict(
+            pool.validate(method), proposed_at=pool.now(), approved_at=pool.now())]), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--all")
+        repository.git(self.repo, "commit", "-qm", "Synthetic pre-M1 topics")
+        preview = self.cli("layout-migrate", {}, "--read-only")
+        self.assertEqual([(row["from"], row["to"]) for row in preview["entries"]],
+                         [("memory/estimate.md", "workflows/estimate.md"), ("rules/delivery.md", "rules/delivery.md")])
+        self.assertIn("write access", self.cli("layout-migrate", {}, "--read-only", "--digest", preview["digest"],
+                                               expect=1))
+        self.assertIn("applies to layout-migrate", self.cli("approve", {}, "--digest", preview["digest"], expect=2))
+        applied = self.cli("layout-migrate", {}, "--digest", preview["digest"])
+        self.assertEqual((applied["changed"], applied["version"]), (True, repository.head(self.repo)))
+        self.assertEqual(repository.commit_log(self.repo)[-1]["kind"], "layout-migrate")
+
+    def test_runtime_plan_runs_without_a_memory_repository(self):
+        checkout, root = self.repo.parent / "product", self.repo.parent / "state" / "claudex"
+        (checkout / "claudex").mkdir(parents=True)
+        (checkout / "claudex" / "__init__.py").write_text('__version__ = "0-synthetic"\n', encoding="utf-8")
+        repository.git(checkout, "init", "-q", "-b", "main")
+        repository.git(checkout, "add", "--all")
+        repository.git(checkout, "commit", "-qm", "Synthetic product")
+        commit = repository.head(checkout)
+        env = dict(ENV, LOCALAPPDATA=str(self.repo.parent / "localappdata"))
+        planned = self.claudex("runtime-plan", "--commit", commit, "--checkout", str(checkout), "--root", str(root), env=env)
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        plan = json.loads(planned.stdout)
+        self.assertEqual((plan["commit"], plan["ok"], [item["status"] for item in plan["items"]]),
+                         (commit, True, ["ready", "ready", "ready"]))
+        self.assertFalse(root.exists())
+        self.assertEqual(self.claudex("runtime-plan", "--commit", commit, "--plan-id", plan["plan_id"], env=env).returncode, 2)
+        self.assertIn("--repo", self.claudex("pending", "--json", "{}", env=env).stderr)
+
+    def test_pending_and_review_take_the_inbox_then_apply_decisions(self):
+        inbox = self.repo / "inbox"
+        (inbox / "good.md").write_bytes(inbox_file(dict({k: v for k, v in ENTRY.items() if k != "body"})))
+        (inbox / "broken.md").write_bytes(b"no front matter\n")
+        pending = self.cli("pending", {})
+        self.assertEqual([row["file"] for row in pending["inbox"]["intake"]["ingested"]], ["good.md"])
+        self.assertEqual([(row["file"], row["field"]) for row in pending["inbox"]["errors"]], [("broken.md", "front-matter")])
+        event = pending["inbox"]["intake"]["ingested"][0]["event_id"]
+        self.assertEqual([row["event_id"] for row in pending["candidates"]], [event])
+        self.assertFalse((inbox / "good.md").exists())
+        plan = self.cli("review-plan", {})
+        card = plan["groups"][0]["candidates"][0]
+        self.assertEqual((card["event_id"], card["channel"], plan["inbox"]["errors"][0]["file"]), (event, "inbox", "broken.md"))
+        refused = self.claudex("--repo", str(self.repo), "review", stdin=subprocess.DEVNULL)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("--file or --json", refused.stderr)
+        decided = self.cli("review", {"decisions": [{"event_id": event, "decision": "approve",
+                                                     "digest": card["review_digest"]}]})
+        self.assertEqual(([row["status"] for row in decided["results"]], decided["ok"]), (["approved"], True))
+        self.assertEqual(decided["results"][0]["version"], repository.head(self.repo))
+        self.assertEqual(decided["inbox"]["errors"][0]["file"], "broken.md")
+
+    def test_review_asks_on_a_terminal(self):
+        for name in ("verify-output", "verify-type"):
+            self.cli("propose", {"event_id": name, "entry": dict(ENTRY, id=name, topic=name)})
+        answers = iter(["x", "a", "j", "duplicate of verify-output"])
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        environ = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        with patch.dict(os.environ, environ, clear=True), patch.object(cli.sys, "stdout", out), \
+                patch.object(cli, "_terminal", return_value=True), \
+                patch("builtins.input", side_effect=lambda prompt: next(answers)):
+            self.assertEqual(cli.main(["--repo", str(self.repo), "review"]), 0)
+        out.seek(0)
+        text = out.buffer.getvalue().decode("utf-8")
+        result = json.loads(text[text.rindex("\n{\n") + 1:])
+        self.assertEqual([(row["event_id"], row["status"]) for row in result["results"]],
+                         [("verify-output", "approved"), ("verify-type", "rejected")])
+        self.assertEqual(pool._load(pool._record(self.repo, "verify-type"))["review_reason"], "duplicate of verify-output")
