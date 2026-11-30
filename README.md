@@ -11,10 +11,12 @@
 ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作，宿主可透過本機 stdio MCP 查少量相關經驗及送候選。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
 
 ```sh
-python3 -m claudex --version
-python3 acceptance/demo.py
-python3 -m unittest discover -s tests -v
+python -m claudex --version
+python acceptance/demo.py
+python -m unittest discover -s tests -v
 ```
+
+Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`claudex` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝、CLI 與 MCP](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m claudex` 執行。
 
 示範會在臨時目錄建立合成記憶庫，提交並審查三條經驗，依估算或原型任務取回不同結果，再進行健康檢查。換成自己的記憶庫前，請先選擇獨立、僅限本人或授權團隊存取的目錄。[安裝、CLI 與 MCP](docs/usage.md) · [Git 與同步](docs/git.md) · [還原與宿主設定](docs/restore.md) · [審查與證據](docs/pool.md)
 
