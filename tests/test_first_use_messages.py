@@ -71,6 +71,17 @@ class FirstUseMessageTests(unittest.TestCase):
         self.assertIn("empty or new folder", err)
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), ["notes.txt"])
 
+    def test_init_on_an_ordinary_git_checkout_says_it_is_not_a_memory_repository(self):  # FU-03
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "--quiet"], cwd=self.repo, env=self.env, check=True, capture_output=True)
+        (self.repo / "notes.txt").write_text("synthetic", encoding="utf-8")
+        for args in (("init",), ("connect", "--json", json.dumps({"remote": str(self.root / "remote.git"),
+                                                                   "private_confirmed": True}))):
+            err = self.refused("--repo", str(self.repo), *args)
+            self.assertIn("not a ClaudeX memory repository", err)
+            self.assertIn("empty or new folder", err)
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir()), [".git", "notes.txt"])
+
     def test_hook_status_without_hooks_json_says_capture_is_not_installed(self):  # FU-43
         err = self.refused("hook-status")
         self.assertIn("hooks.json", err)

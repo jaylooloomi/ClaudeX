@@ -368,9 +368,10 @@ def _create(repo, args, connect):
     if connect and args.get("private_confirmed") is not True:
         raise ValueError("confirm privacy and ownership of the exact remote before connecting")
     if repo.is_dir() and any(repo.iterdir()):
-        if not (repo / ".git").exists() and not (repo / MARKER).exists():
-            # FU-03: name the cause; init and connect only ever fill an empty or new folder.
-            raise ValueError("the target folder is not empty and is not a ClaudeX memory repository; "
+        if not (repo / MARKER).exists():
+            # FU-03: name the cause, an ordinary Git checkout included; init and connect only fill an empty or new folder.
+            kind = "a Git repository but" if (repo / ".git").exists() else "not empty and is"
+            raise ValueError(f"the target folder is {kind} not a ClaudeX memory repository; "
                              "choose an empty or new folder")
         require_memory(repo)
         if connect and _state(repo) != {"remote": remote, "branch": branch}:
