@@ -297,6 +297,11 @@ def _plan_restore(repo, args, state):
                     if src[0] != "skills" or len(src) < 3:
                         raise ValueError("skill must be a versioned file inside skills/")
                     payload = _blob(repo, revision, source)
+                    # RESTORE-5: with core.autocrlf the author hashed the CRLF working file while Git stored LF.
+                    # The CRLF form of the committed text is accepted (and installed) only when it is the pinned hash.
+                    crlf = re.sub(rb"(?<!\r)\n", b"\r\n", payload)
+                    if _digest(payload) != desired and crlf != payload and _digest(crlf) == desired:
+                        payload = crlf
                 else:
                     if "artifacts" not in args:
                         raise ValueError("supply a reviewed local artifacts directory")

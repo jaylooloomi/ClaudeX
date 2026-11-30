@@ -239,6 +239,23 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    def test_crlf_skill_hashed_before_autocrlf_commit(self):
+        # RESTORE-5: with autocrlf the author hashes the CRLF working file, while Git stores LF.
+        self.git("config", "core.autocrlf", "true")
+        crlf = b"# Check delivery\r\n\r\nConfirm each file.\r\n"
+        self.skill.write_bytes(crlf)
+        self.update(lambda items: items[0].update(version="1.0.1", sha256=hashlib.sha256(crlf).hexdigest()))
+        self.assertNotIn(b"\r", subprocess.check_output(
+            ["git", "-C", str(self.repo), "cat-file", "blob", self.inputs["revision"] + ":skills/check-delivery/SKILL.md"],
+            cwd=PRODUCT, env=ENV))
+        result = self.plan_apply("restore", self.inputs)
+        self.assertEqual(result["installed"], ["check-delivery", "checklist"])
+        self.assertEqual((self.env / "skills/check-delivery/SKILL.md").read_bytes(), crlf)
+        self.assertEqual([r["status"] for r in self.cli("restore-plan", self.inputs)["items"]], ["satisfied"] * 2)
+        # Only the CRLF form of the committed text is accepted, not any other content.
+        self.update(lambda items: items[0].update(sha256=hashlib.sha256(crlf + b"x").hexdigest()))
+        self.assertEqual(self.cli("restore-plan", self.inputs, 1)["items"][0]["status"], "hash-mismatch")
+
     def test_guide_converted_to_crlf_is_not_a_local_change(self):
         # RESTORE-4: a Git checkout with autocrlf or an editor turns the installed guide block into CRLF.
         cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"

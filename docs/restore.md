@@ -41,7 +41,7 @@ PY
 | 欄位 | 契約 |
 | --- | --- |
 | `id`, `kind`, `source`, `destination` | 穩定 ID、`skill` 或 `package`、相對來源、專用目的地內的相對路徑。每個 ID、目的地唯一。 |
-| `version`, `sha256` | 固定數字版本或完整 commit，以及檔案內容 SHA-256。每檔上限 16 MiB。 |
+| `version`, `sha256` | 固定數字版本或完整 commit，以及檔案內容 SHA-256。每檔上限 16 MiB。在 `core.autocrlf` 下撰寫的 Skill：Git 存的是 LF，若 `sha256` 是 CRLF 工作檔的雜湊，也視為相符並安裝 CRLF 版本；其他內容差異仍是 `hash-mismatch`。 |
 | `os`, `arch`, `hosts` | OS／架構清單，可明示 `any`。架構名稱不分大小寫，並視為同一架構：`x86_64`＝`amd64`＝`x64`（Windows 回報 `AMD64`）、`arm64`＝`aarch64`、`x86`＝`i386`～`i686`。宿主對應含端點的 `min` 與 `max` 數字版本。缺資料、未知版本及 pre-release 均需審查。 |
 | `approved`, `login_required`, `requires` | 必須明示核准，需登入的項目停下。相依項目失敗時，後續項目也會停下。 |
 
