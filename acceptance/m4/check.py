@@ -20,8 +20,9 @@ EXTERNAL = re.compile(r"^\s*(https?:)?//", re.IGNORECASE)
 class Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.text, self.script, self.buttons, self.external = [], [], [], []
+        self.text, self.script, self.code, self.buttons, self.external = [], [], [], [], []
         self._skip = 0
+        self._code = False
         self._button = None
 
     def handle_starttag(self, tag, attrs):
@@ -29,8 +30,11 @@ class Page(HTMLParser):
         for name in ("src", "href", "data"):
             if attrs.get(name) and EXTERNAL.match(attrs[name]) and tag != "a":
                 self.external.append(attrs[name])
+        # Inline handlers such as onclick count as script code, like the body of a <script> tag.
+        self.code += [value for name, value in attrs.items() if name.startswith("on") and value]
         if tag in ("script", "style"):
             self._skip += 1
+            self._code = tag == "script"
         if tag == "button":
             self._button = []
         if tag == "input" and attrs.get("type") in ("button", "submit"):
@@ -39,6 +43,7 @@ class Page(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("script", "style") and self._skip:
             self._skip -= 1
+            self._code = False
         if tag == "button" and self._button is not None:
             self.buttons.append("".join(self._button).strip())
             self._button = None
@@ -46,6 +51,8 @@ class Page(HTMLParser):
     def handle_data(self, data):
         if self._skip:
             self.script.append(data)
+            if self._code:
+                self.code.append(data)
             # CSS @import and url() count as external resources too.
             self.external += re.findall(r"(?:@import\s+|url\()\s*['\"]?((?:https?:)?//[^'\")\s]+)", data)
             return
@@ -74,8 +81,11 @@ def prototype(folder):
     needed = {status: sum(row["狀態"] == status for row in rows) for status in COLORS}
     short = [status for status in COLORS if shown[status] < needed[status]]
     labels = {"展開", "收合"}
+    code = " ".join(page.code)
+    # Static text can only rule a toggle out: both labels must sit in a button or in script code (a comment
+    # does not count), and something must handle the click. Whether a click really toggles is the owner's.
     buttons_ok = (len(page.buttons) >= len(rows) and all(label in labels for label in page.buttons)
-                  and all(label in raw for label in labels))
+                  and all(label in page.buttons or label in code for label in labels) and code.strip())
     colors = [COLORS[status] for status in COLORS if needed[status] and COLORS[status] not in raw.lower()]
     data_text = {value for row in rows for value in row.values()}
     visible = text
@@ -87,7 +97,10 @@ def prototype(folder):
         "P-C1": item(not page.external, "外部資源：" + ", ".join(page.external) if page.external else "無外部資源"),
         "P-C2": item(not missing and not short,
                      f"缺少：{missing}；狀態不足：{short}" if missing or short else f"{len(rows)} 筆都出現"),
-        "P-C3": item(buttons_ok, f"按鈕文字 {page.buttons[:4]}…，共 {len(page.buttons)} 個；實際點擊仍由擁有者確認"),
+        "P-C3": ({"result": "owner", "why": f"按鈕文字 {page.buttons[:4]}…，共 {len(page.buttons)} 個，有點擊處理程式；"
+                                            "請在瀏覽器實際點兩次確認展開與收合"} if buttons_ok else
+                 item(False, f"按鈕文字 {page.buttons[:4]}…，共 {len(page.buttons)} 個；"
+                             f"{'有' if code.strip() else '沒有'}點擊處理程式，展開／收合必須都在按鈕或腳本中")),
         "P-C4": item(not colors and not short, f"缺少顏色：{colors}" if colors else "狀態文字與顏色都在"),
         "P-C5": {"result": "owner", "why": "看交付訊息是否寫出點擊驗證方式與位元組數"},
         "P-C6": item(not latin and not simplified, f"英文字：{latin}；簡體字：{simplified}"

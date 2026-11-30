@@ -158,8 +158,9 @@ class M4OwnerKit(unittest.TestCase):
         data = json.loads((folder / "data.json").read_text(encoding="utf-8"))
         (folder / "prototype.html").write_text(prototype_html(data), encoding="utf-8")
         report = script(self.env, M4 / "check.py", "prototype", folder)
+        # Whether the buttons really toggle needs a browser click, so P-C3 is the owner's even on a good page.
         self.assertEqual({k: v["result"] for k, v in report["items"].items()},
-                         {"P-C1": "pass", "P-C2": "pass", "P-C3": "pass", "P-C4": "pass", "P-C5": "owner",
+                         {"P-C1": "pass", "P-C2": "pass", "P-C3": "owner", "P-C4": "pass", "P-C5": "owner",
                           "P-C6": "pass"})
         self.assertEqual(report["bytes"], (folder / "prototype.html").stat().st_size)
         # A ready-made file is not the task's deliverable (ACC-6), and a CDN link breaks offline use.
@@ -171,6 +172,16 @@ class M4OwnerKit(unittest.TestCase):
             encoding="utf-8")
         failed = script(self.env, M4 / "check.py", "prototype", folder)["items"]
         self.assertEqual((failed["P-C1"]["result"], failed["P-C3"]["result"]), ("fail", "fail"))
+
+    def test_prototype_check_does_not_pass_a_page_that_cannot_toggle(self):
+        # Labels in static text prove nothing: no script means no click handler, and a comment is not a label.
+        folder = self.tmp / "proto-dead"
+        shutil.copytree(self.task("P1"), folder)
+        data = json.loads((folder / "data.json").read_text(encoding="utf-8"))
+        dead = prototype_html(data).split("<script>")[0] + "<!-- 收合 --></body></html>"
+        (folder / "prototype.html").write_text(dead, encoding="utf-8")
+        report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
+        self.assertEqual(report["P-C3"]["result"], "fail", report["P-C3"])
 
     def test_estimate_check_recomputes_the_arithmetic(self):
         folder = self.tmp / "estimate"
