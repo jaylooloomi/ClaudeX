@@ -239,6 +239,31 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    def test_guide_converted_to_crlf_is_not_a_local_change(self):
+        # RESTORE-4: a Git checkout with autocrlf or an editor turns the installed guide block into CRLF.
+        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
+        guide.write_bytes(b"# Existing guidance\n")
+        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
+        guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n"))
+        converted = guide.read_bytes()
+        repeat = self.plan_apply("adapter", args)
+        self.assertEqual([r["status"] for r in repeat["items"]], ["satisfied", "satisfied"])
+        upgraded = self.plan_apply("adapter", dict(args, read_only=True))
+        self.assertEqual(upgraded["installed"], ["config", "guide"])
+        text = guide.read_bytes()
+        self.assertIn(b"without submitting", text)
+        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
+        self.assertEqual(len(text.splitlines()), len(converted.splitlines()))
+        # A guide that is CRLF from the start gets the block in CRLF too.
+        fresh = self.root / "crlf" / "AGENTS.md"
+        fresh.parent.mkdir()
+        fresh.write_bytes(b"# Existing guidance\r\n")
+        self.assertEqual(self.plan_apply("adapter", dict(args, guide=str(fresh)))["installed"], ["guide"])
+        text = fresh.read_bytes()
+        self.assertTrue(text.endswith(b"<!-- ClaudeX end -->\r\n"))
+        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
+
     @unittest.skipUnless(os.name == "nt", "Windows paths are case-insensitive")
     def test_receipt_found_when_path_case_differs(self):
         # RESTORE-6: the same file under another spelling keeps its receipt, so an upgrade stays an upgrade.
@@ -333,6 +358,29 @@ class PathAndPlatformTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restore._absolute(link)
         self.assertEqual(restore._absolute(target / "x"), target / "x")
+
+    def test_project_guide_upgrade_after_crlf_conversion(self):
+        # RESTORE-4: the receipt holds the block written with LF; the same block read back as CRLF is still ours.
+        from claudex import restore
+        state, target = self.root / "state", self.root / "CLAUDE.md"
+        target.write_bytes(b"# Project\n")
+
+        def block(scope):
+            return lambda nl: restore._project_guide(self.root / "memory", scope, nl)
+
+        row, payload = restore._guide_row(target, block("project:one"), "project:one", state, False)
+        self.assertEqual(row["status"], "ready")
+        target.write_bytes(payload)
+        restore._atomic(restore._receipt(state, target), restore._packed({"id": row["id"], "managed": row["managed"]}))
+        target.write_bytes(payload.replace(b"\n", b"\r\n"))
+        self.assertEqual(restore._guide_row(target, block("project:one"), "project:one", state, False)[0]["status"],
+                         "satisfied")
+        row, payload = restore._guide_row(target, block("project:two"), "project:two", state, False)
+        self.assertEqual(row["status"], "upgrade")
+        self.assertIn(b"scope: project:two (read together with global).\r\n", payload)
+        removed, payload = restore._guide_row(target, block("project:one"), "project:one", state, True)
+        self.assertEqual(removed["status"], "upgrade")
+        self.assertEqual(payload, b"# Project\r\n")
 
     def test_architecture_aliases(self):
         # RESTORE-8: Windows reports AMD64 and ARM64, Linux x86_64 and aarch64, macOS x86_64 and arm64.

@@ -469,16 +469,21 @@ def _plan_adapter(repo, args, state):
         live_managed = None
         status = "ready"
         if key == "guide":
+            # RESTORE-4: the block is matched in the file's own line endings (and in LF, as written before), and
+            # its receipt digest is always that of the LF block, so a CRLF conversion is not a local change.
+            nl = "\r\n" if "\r\n" in text else "\n"
+            endings = list(dict.fromkeys((nl, "\n")))
             managed = _digest(selected_guide.encode())
-            if selected_guide in text:
+            found = next((e for e in endings if previous_guide.replace("\n", e) in text), None)
+            if any(selected_guide.replace("\n", e) in text for e in endings):
                 new = text
-            elif previous_guide in text and text.count("<!-- ClaudeX ") == 2:
+            elif found and text.count("<!-- ClaudeX ") == 2:
                 live_managed = _digest(previous_guide.encode())
-                new = text.replace(previous_guide, selected_guide, 1)
+                new = text.replace(previous_guide.replace("\n", found), selected_guide.replace("\n", found), 1)
             elif "<!-- ClaudeX " in text:
                 new, status = text, "local-changes"
             else:
-                new = text + ("\n\n" if text else "") + selected_guide + "\n"
+                new = text + (nl * 2 if text else "") + selected_guide.replace("\n", nl) + nl
         else:
             try:
                 new, live_managed = build(text, launch)
@@ -813,11 +818,16 @@ def _guide_row(target, block_for, scope, state, remove):
     nl = "\r\n" if "\r\n" in text else "\n"
     block = block_for(nl)
     hits = list(GUIDE_BLOCK.finditer(text))
+    # RESTORE-4: digests are of the LF block, so the block converted to CRLF afterwards is still recognized.
     row = {"id": "guide:" + scope, "destination": str(target), "before": None if data is None else _digest(data),
-           "managed": None if remove else _digest(block.encode())}
+           "managed": None if remove else _digest(block_for("\n").encode())}
     live, status = None, "ready"
     if len(hits) > 1 or text.count("<!-- ClaudeX ") != 2 * len(hits):
         return dict(row, status="local-changes"), None
+    if hits:
+        found = hits[0].group()
+        # Receipts written before this rule hold the digest of the block as it was written (CRLF in a CRLF file).
+        live = {_digest(found.replace("\r\n", "\n").encode()), _digest(found.encode())}
     if remove:
         if not hits:
             return dict(row, status="satisfied"), None
@@ -826,17 +836,17 @@ def _guide_row(target, block_for, scope, state, remove):
         after = after[len(nl):] if after.startswith(nl) else after
         if not after and before.endswith(nl * 2):
             before = before[:-2 * len(nl)]
-        new, live = before + after, _digest(hits[0].group().encode())
-    elif block in text:
+        new = before + after
+    elif hits and found.replace("\r\n", "\n") == block_for("\n"):
         return dict(row, status="satisfied"), None
     elif hits:
         start, end = hits[0].span()
-        new, live = text[:start] + block + text[end:], _digest(hits[0].group().encode())
+        new = text[:start] + block + text[end:]
     else:
         new = text + (nl * 2 if text else "") + block + nl
     if live:
         receipt = _json(_read(_receipt(state, target)) or b"{}")
-        if live not in (receipt.get("managed"), receipt.get("pending_managed")):
+        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None}:
             return dict(row, status="local-changes"), None
         status = "upgrade"
     payload = new.encode("utf-8")
