@@ -156,6 +156,21 @@ class McpScopeTests(unittest.TestCase):
         plain.receive(READY)
         self.assertEqual(self.found(self.call(plain, "search", {"query": "artifact"})), ["artifact-0"])
 
+    def test_read_only_instructions_never_ask_for_proposals(self):
+        # MCP-3: a read-only server lists no propose tool, so its instructions must not ask for one.
+        for changes in ({}, {"mode": "probe"}, {"mcp_scope": "user"}):
+            self.write_config(**changes)
+            live, text = self.open(read_only=True)
+            self.assertNotIn("propos", text.lower())
+            self.assertTrue(text.startswith(mcp.READ_ONLY_INSTRUCTIONS), text)
+            self.assertEqual(text.endswith(mcp.USER_SCOPE), "mcp_scope" in changes)
+            self.assertEqual({t["name"] for t in live.receive(request(9, "tools/list", {}))["result"]["tools"]},
+                             {"search", "get"})
+        plain = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": True, "revisions": {}}, True)
+        self.assertEqual(plain.receive(INITIALIZE)["result"]["instructions"], mcp.READ_ONLY_INSTRUCTIONS)
+        # A writable server keeps asking for distilled proposals.
+        self.assertIn("propos", self.open()[1].lower())
+
     def test_cli_passes_the_hooks_configuration_to_the_server(self):
         frames = "".join(json.dumps(f) + "\n" for f in (INITIALIZE, READY, request(2, "tools/call", {
             "name": "search", "arguments": {"query": "artifact"}})))
