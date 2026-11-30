@@ -8,6 +8,7 @@ import platform
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,14 +53,23 @@ def _packed(obj):
     return json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()
 
 
+def _linked(path):
+    """A symbolic link or a Windows junction. RESTORE-7: the junction tag is read from lstat, because Python 3.11 has
+    no Path.is_junction and would write through a junction."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def _absolute(value):
     if not isinstance(value, (str, Path)) or not str(value):
         raise ValueError("an explicit absolute path is required")
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("an absolute path without parent traversal is required")
-    if any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
-           for p in (path, *path.parents)):
+    if any(_linked(p) for p in (path, *path.parents)):
         raise ValueError("linked source/destination paths are unsupported")
     return path
 
@@ -178,12 +188,23 @@ def _version(value):
     return parts + (0,) * (4 - len(parts))
 
 
+# RESTORE-8: platform.machine() differs per OS for the same CPU (Windows AMD64/ARM64, Linux x86_64/aarch64, macOS
+# x86_64/arm64). Both sides are compared by these canonical names; other names compare as written.
+ARCH_ALIASES = {"amd64": "x86_64", "x64": "x86_64", "x86-64": "x86_64", "aarch64": "arm64", "arm64e": "arm64",
+                "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86"}
+
+
+def _arch(name):
+    name = name.casefold()
+    return ARCH_ALIASES.get(name, name)
+
+
 def _compatible(item, host, version):
-    for key, actual in (("os", platform.system()), ("arch", platform.machine())):
+    for key, actual, canonical in (("os", platform.system(), str.casefold), ("arch", platform.machine(), _arch)):
         choices = item.get(key)
         if not isinstance(choices, list) or not all(isinstance(v, str) for v in choices):
             return False
-        if "any" not in choices and actual.casefold() not in [v.casefold() for v in choices]:
+        if "any" not in choices and canonical(actual) not in [canonical(v) for v in choices]:
             return False
     bounds = item.get("hosts", {}).get(host)
     if not isinstance(bounds, dict) or not {"min", "max"} <= bounds.keys():

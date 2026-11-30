@@ -289,5 +289,42 @@ class RestoreTests(unittest.TestCase):
         self.assertFalse(cfg.exists())
 
 
+class PathAndPlatformTests(unittest.TestCase):
+    """In-process checks of restore's path and platform rules; no memory pool is needed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="claudex-restore-unit-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    @unittest.skipUnless(os.name == "nt", "junctions are a Windows feature")
+    def test_junction_refused_without_path_is_junction(self):
+        # RESTORE-7: Python 3.11 has no Path.is_junction, so the check must not depend on it.
+        import _winapi
+        from claudex import restore
+        target = self.root / "elsewhere"
+        target.mkdir()
+        link = self.root / "env"
+        _winapi.CreateJunction(str(target), str(link))
+        self.addCleanup(os.rmdir, link)
+        with mock.patch.object(Path, "is_junction", lambda self: False, create=True):
+            with self.assertRaises(ValueError):
+                restore._absolute(link / "skills" / "SKILL.md")
+            with self.assertRaises(ValueError):
+                restore._absolute(link)
+        self.assertEqual(restore._absolute(target / "x"), target / "x")
+
+    def test_architecture_aliases(self):
+        # RESTORE-8: Windows reports AMD64 and ARM64, Linux x86_64 and aarch64, macOS x86_64 and arm64.
+        from claudex import restore
+        item = {"os": ["any"], "hosts": {"codex": {"min": "1.0", "max": "1.9"}}}
+        for machine, listed, expected in (("AMD64", "x86_64", True), ("x86_64", "amd64", True), ("x64", "x86_64", True),
+                                          ("ARM64", "aarch64", True), ("aarch64", "arm64", True),
+                                          ("AMD64", "arm64", False), ("i686", "x86", True), ("x86", "x86_64", False)):
+            with mock.patch.object(restore.platform, "machine", return_value=machine):
+                self.assertEqual(restore._compatible(dict(item, arch=[listed]), "codex", "1.2"), expected,
+                                 (machine, listed))
+
+
 if __name__ == "__main__":
     unittest.main()
