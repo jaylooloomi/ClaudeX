@@ -221,13 +221,25 @@ def parse_revision(value):
 
 
 def read_arguments(opts):
-    if opts.file == "-":
-        raw = sys.stdin.buffer.read().decode("utf-8-sig")
-    elif opts.file:
-        raw = Path(opts.file).read_text(encoding="utf-8-sig")
-    else:
-        raw = opts.json if opts.json is not None else "{}"
-    data = json.loads(raw)
+    # FU-17, FU-58: say what is wrong with the input and how to pass it, never echoing the path or the text.
+    try:
+        if opts.file == "-":
+            raw = sys.stdin.buffer.read().decode("utf-8-sig")
+        elif opts.file:
+            raw = Path(opts.file).read_bytes().decode("utf-8-sig")
+        else:
+            raw = opts.json if opts.json is not None else "{}"
+    except FileNotFoundError:
+        raise ValueError("the --file path was not found; check it, or use --file - to read stdin") from None
+    except UnicodeDecodeError:
+        raise ValueError("the JSON input is not UTF-8 (UTF-16 or a legacy code page?); "
+                         "save it as UTF-8 and pass it with --file") from None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"the JSON input is not valid JSON (line {error.lineno}, column {error.colno}); "
+                         "shells such as PowerShell may strip quotes from --json, so write it to a UTF-8 file "
+                         "and pass it with --file") from None
     if not isinstance(data, dict):
         raise ValueError("arguments must be a JSON object")
     return data

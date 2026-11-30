@@ -1,0 +1,110 @@
+"""First-use error messages (first-use test 2026-12-01, section 7): each names the cause and the next step."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+PRODUCT = Path(__file__).resolve().parents[1]
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+ENTRY = {
+    "id": "verify-output", "topic": "delivery", "type": "acceptance", "scope": "global",
+    "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
+    "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
+    "evidence": "synthetic output existence check",
+}
+
+
+class FirstUseMessageTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.repo = self.root / "synthetic-pool"
+        # hook-status falls back to <CLAUDEX_HOME>/claude-code/hooks.json; keep it inside the sandbox.
+        self.env = dict(ENV, CLAUDEX_HOME=str(self.root / "claudex-home"))
+
+    def claudex(self, *args, data=None):
+        result = subprocess.run([sys.executable, "-m", "claudex", *args], input=data, cwd=PRODUCT, env=self.env,
+                                capture_output=True, timeout=60)
+        return result.returncode, result.stdout.decode("utf-8"), result.stderr.decode("utf-8")
+
+    def refused(self, *args, data=None):
+        code, out, err = self.claudex(*args, data=data)
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("Errno", err)
+        return err
+
+    def init(self):
+        code, _, err = self.claudex("--repo", str(self.repo), "init")
+        self.assertEqual(code, 0, err)
+
+    def test_missing_argument_file_says_so_without_the_raw_errno(self):  # FU-17
+        self.init()
+        err = self.refused("--repo", str(self.repo), "pending", "--file", str(self.root / "absent-decisions.json"))
+        self.assertIn("--file", err)
+        self.assertIn("not found", err)
+        self.assertNotIn("absent-decisions", err)
+
+    def test_non_utf8_input_suggests_utf8_and_file(self):  # FU-58
+        self.init()
+        utf16 = self.root / "args.json"
+        utf16.write_bytes(json.dumps({"query": "x"}).encode("utf-16"))
+        for args, data in ((("--file", str(utf16)), None), (("--file", "-"), utf16.read_bytes())):
+            err = self.refused("--repo", str(self.repo), "search", *args, data=data)
+            self.assertIn("not UTF-8", err)
+            self.assertIn("--file", err)
+        err = self.refused("--repo", str(self.repo), "search", "--json", "{query: x}")
+        self.assertIn("not valid JSON", err)
+        self.assertIn("--file", err)
+        self.assertNotIn("query", err)
+
+    def test_non_empty_init_target_says_it_is_not_empty(self):  # FU-03
+        self.repo.mkdir()
+        (self.repo / "notes.txt").write_text("synthetic", encoding="utf-8")
+        err = self.refused("--repo", str(self.repo), "init")
+        self.assertIn("not empty", err)
+        self.assertIn("empty or new folder", err)
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir()), ["notes.txt"])
+
+    def test_hook_status_without_hooks_json_says_capture_is_not_installed(self):  # FU-43
+        err = self.refused("hook-status")
+        self.assertIn("hooks.json", err)
+        self.assertIn("not installed", err)
+        self.assertIn("adapter-apply", err)
+        self.assertIn("--config", err)
+
+    def test_distill_names_the_bad_source_and_the_fix(self):  # FU-47
+        self.init()
+        notes = self.root / "notes.txt"
+        notes.write_text("Synthetic decision.", encoding="utf-8")
+        image = self.root / "screen.png"
+        image.write_bytes(b"\x89PNG")
+        for sources, expected in (([str(notes), "missing-notes.txt"], ["sources[1]", "not found",
+                                                                       "current folder", "absolute path"]),
+                                  (["missing-notes.txt", str(notes)], ["sources[0]"]),
+                                  ([str(image)], ["sources[0]", ".txt, .md or .json"])):
+            index = 1 if sources[0] == str(notes) else 0
+            err = self.refused("--repo", str(self.repo), "distill", "--json",
+                               json.dumps({"sources": sources, "source_index": index}))
+            for text in expected:
+                self.assertIn(text, err)
+            self.assertNotIn("missing-notes", err)
+
+    def test_approve_without_digest_asks_for_the_preview_digest(self):  # FU-54
+        self.init()
+        code, _, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",
+                                    data=json.dumps({"event_id": "synthetic-check", "entry": ENTRY}).encode())
+        self.assertEqual(code, 0, err)
+        err = self.refused("--repo", str(self.repo), "approve", "--json", '{"event_id":"synthetic-check"}')
+        self.assertIn("digest", err)
+        self.assertIn("missing", err)
+        self.assertIn("preview", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

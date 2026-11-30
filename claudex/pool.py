@@ -425,6 +425,9 @@ def _approve(repo, row, context, review_digest):
         return _public(row)
     require(row["status"] == "pending", "candidate is not pending")
     view = _preview(repo, row, context)
+    # FU-54: a missing digest is a skipped preview, not a changed one.
+    require(isinstance(review_digest, str) and review_digest,
+            "digest missing; run preview for this event_id and pass its digest")
     require(view["digest"] == review_digest, "preview changed; review the current diff")
     require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
     if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"]):

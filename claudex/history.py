@@ -20,9 +20,15 @@ def message_text(message):
     return f"[{role}] {content.strip()}"
 
 
-def read_export(path):
-    if path.suffix.lower() not in {".txt", ".md", ".json"} or path.is_symlink() or not path.is_file():
-        raise ValueError("select an individual UTF-8 .txt, .md, or .json export")
+def read_export(path, name="source"):
+    # FU-47: say which source fails and why, without echoing the path.
+    if path.suffix.lower() not in {".txt", ".md", ".json"}:
+        raise ValueError(f"{name} is not a supported export; select a UTF-8 .txt, .md or .json file")
+    if path.is_symlink():
+        raise ValueError(f"{name} is a link; select the export file itself")
+    if not path.is_file():
+        raise ValueError(f"{name} was not found or is not a file; a relative path resolves against the "
+                         "current folder, so give an absolute path")
     if path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("split exports over 8 MiB into selected conversations first")
     raw = path.read_bytes()
@@ -62,7 +68,7 @@ def dispatch(action, repo, context, args):
     if any(type(x) is not int for x in (index, offset, limit)) or not 0 <= index < len(paths) or offset < 0 or not 1 <= limit <= 12000:
         raise ValueError("invalid source index, offset, or page size")
     path = Path(paths[index]).expanduser()
-    source, text, skipped = read_export(path)
+    source, text, skipped = read_export(path, f"sources[{index}]")
     if offset > len(text):
         raise ValueError("offset exceeds selected export")
     end = min(len(text), offset+limit)

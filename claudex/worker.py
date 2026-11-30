@@ -1151,6 +1151,11 @@ def dispatch(action, repo, context, args):
     --repo must be its pool."""
     if action not in ARGUMENTS or set(args) - ARGUMENTS[action] or not isinstance(args.get("config"), str):
         raise ValueError("unknown hook action or arguments")
+    if not Path(args["config"]).is_file():
+        # FU-43: every hook-status field comes from hooks.json, so say why there is nothing to report.
+        raise ValueError("hooks.json not found: Claude Code capture is not installed; run adapter-plan and "
+                         "adapter-apply with host claude-code (docs/restore.md#claude-code), "
+                         "or pass --config with the hooks.json path")
     config = load(args["config"])
     if repo is not None and os.path.normcase(os.path.realpath(repo)) != os.path.normcase(os.path.realpath(config["repo"])):
         raise ValueError("--repo differs from the hooks configuration's pool")
