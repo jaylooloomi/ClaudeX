@@ -61,7 +61,7 @@ Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作�
 
 ### 從一般匯出檔開始
 
-在擁有人 CLI 以 `distill --json '{"sources":["/absolute/selected-export.json","/absolute/selected-notes.txt"]}'` 開啟明選的合成或獲授權檔案。支援 UTF-8 Markdown、純文字、訊息 JSON 陣列，以及包含 `messages` 或 `chat_messages` 陣列的物件。預設每頁 4,000 字元；將回傳的 `next` 欄位合併到下一次查詢即可繼續。圖片、附件及未取得的對話會列為涵蓋限制。
+在擁有人 CLI 以 `distill --json '{"sources":["/absolute/selected-export.json","/absolute/selected-notes.txt"]}'` 開啟明選的合成或獲授權檔案。支援 UTF-8 Markdown、純文字、訊息 JSON 陣列，以及包含 `messages` 或 `chat_messages` 陣列的物件。預設每頁 4,000 字元；將回傳的 `next` 欄位合併到下一次查詢即可繼續。每頁只含一個來源，不會跨來源合併：即使第一個檔案只有幾十字，第一頁也只回它的片段，`next` 指向 `{"source_index": 1, "offset": 0}`，所以每頁的 `source_ref` 都能對應到單一檔案。`sources` 的相對路徑以目前工作目錄解析，建議使用絕對路徑；找不到檔案或副檔名不支援時，錯誤會指出是第幾個來源（`sources[N]`）。圖片、附件及未取得的對話會列為涵蓋限制。
 
 原始片段只出現在此次本地 CLI 的輸出。請在獲准的宿主內閱讀片段，檢視成果、決策、方法及教訓；以回傳的來源代號、必要操作細節與適用範圍組出 `propose` 或 `import` 資料，再走審查。宿主可以直接在當前已授權的對話執行相同沉澱。對外提交或使用其他服務仍須有當次授權。
 
