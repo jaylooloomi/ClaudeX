@@ -326,6 +326,10 @@ class CrossHostTasks(unittest.TestCase):
             self.assertIn("propose", (Path(folder) / "brief.md").read_text(encoding="utf-8"))
         # Nothing ready-made: the prototype folder holds the data, never a deliverable.
         self.assertFalse((Path(tasks["prototype"]) / "prototype.html").exists())
+        # E-C4 asks for the estimate before and after a change, so the estimate brief must carry that change.
+        estimate_brief = (Path(tasks["estimate"]) / "brief.md").read_text(encoding="utf-8")
+        self.assertIn(KIT["pairs"]["E"]["tasks"]["E1"]["change"], estimate_brief)
+        self.assertIn("before_hours", estimate_brief)
 
     def test_verify_accepts_real_deliverables_and_distinct_written_back_lessons(self):
         self.deliver(prototype_html)

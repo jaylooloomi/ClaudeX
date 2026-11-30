@@ -36,6 +36,18 @@ def write_back(deliverable):
         ""])
 
 
+def change_request(task):
+    """In the M4 trial the owner sends the change mid-task; S2.4 has no owner script, so the brief carries it."""
+    return "\n".join([
+        "## 需求變更",
+        "",
+        f"先估一版，再套用這項變更並更新 estimate.json：「{task['change']}」",
+        "",
+        "`change` 欄寫出變更前的總時數（before_hours）、變更後的總時數（after_hours，等於 total_hours）"
+        "與受影響的工作項（changed_items）。",
+        ""])
+
+
 def prepare(root):
     root = Path(root).absolute()
     if root.exists():
@@ -49,7 +61,10 @@ def prepare(root):
         task = pair["tasks"][task_key]
         folder = root / name
         folder.mkdir()
-        text = kit_setup.brief(pair, task) + "\n" + write_back(deliverable)
+        text = kit_setup.brief(pair, task) + "\n"
+        if "change" in task:
+            text += change_request(task) + "\n"
+        text += write_back(deliverable)
         (folder / "brief.md").write_text(text, encoding="utf-8", newline="\n")
         (folder / ".mcp.json").write_text(json.dumps(kit_setup.server(pool), indent=2) + "\n",
                                           encoding="utf-8", newline="\n")

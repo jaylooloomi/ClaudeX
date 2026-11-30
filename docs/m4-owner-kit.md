@@ -97,7 +97,7 @@ python -B acceptance\prototype.py prepare D:\s24-trial
 - `prototype\` 在 Claude Code 開啟，`.mcp.json` 已設定。
 - `estimate\` 在 Codex、Antigravity 或 Claude Desktop 聊天執行。這些宿主不讀 `.mcp.json`，請把同一個伺服器（`.mcp.json` 裡的 command、args、env）加到該宿主的測試設定，測完移除。
 
-兩個 `brief.md` 都要求 Agent 交付後以 `propose` 寫回一條教訓，在 `links` 列出實際用到的經驗 ID，並在 evidence 寫出交付檔的檢查結果。之後：
+估算的 `brief.md` 已附上需求變更（M4 實測中由你中途送出的同一句），E-C4 核對變更前後的時數。兩個 `brief.md` 都要求 Agent 交付後以 `propose` 寫回一條教訓，在 `links` 列出實際用到的經驗 ID，並在 evidence 寫出交付檔的檢查結果。之後：
 
 ```powershell
 python -B acceptance\prototype.py verify D:\s24-trial
