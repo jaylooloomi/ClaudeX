@@ -256,6 +256,18 @@ class CliTest(ScheduledBase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("limit", proc.stderr)
 
+    def test_the_documented_scheduled_task_prompt_uses_the_real_command_forms(self):
+        guide = (PRODUCT / "docs" / "scheduled-distill.md").read_text("utf-8")
+        self.assertIn("""-I -m claudex --config '<hooks.json>' distill-next --json '{"limit": 5}'""", guide)
+        # The documented forms run as written: distill-next with and without its JSON, and the printed submit command.
+        for args in (("distill-next",), ("distill-next", "--json", '{"limit": 5}')):
+            proc = self.claudex(*args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            served = json.loads(proc.stdout)
+            self.assertEqual((served["jobs"], served["remaining"]), ([], 0))
+        self.assertTrue(served["submit"].endswith(" distill-submit --file -"))
+        self.assertIn("distill-submit --file -", guide)
+
 
 if __name__ == "__main__":
     unittest.main()
