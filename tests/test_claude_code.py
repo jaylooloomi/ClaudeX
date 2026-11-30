@@ -263,7 +263,17 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         status = subprocess.run([self.python, "-m", "claudex", "--read-only", "hook-status"], text=True,
                                 encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(status.returncode, 1)
-        self.assertIn(repr(str(home / "claude-code" / "hooks.json")), status.stderr)
+        # FU-43: the message names the cause and next step without echoing the path.
+        self.assertIn("Claude Code capture is not installed", status.stderr)
+        self.assertNotIn(str(home), status.stderr)
+        # With a file at CLAUDEX_HOME/claude-code/hooks.json, hook-status reads that file instead.
+        (home / "claude-code").mkdir(parents=True)
+        (home / "claude-code" / "hooks.json").write_text("{}", encoding="utf-8")
+        status = subprocess.run([self.python, "-m", "claudex", "--read-only", "hook-status"], text=True,
+                                encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+        self.assertEqual(status.returncode, 1)
+        self.assertTrue(status.stderr.startswith("claudex: "), status.stderr)
+        self.assertNotIn("not installed", status.stderr)
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_mcp_registration_runs_add_json_in_the_root_and_records_the_previous_entry(self):
