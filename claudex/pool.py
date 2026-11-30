@@ -777,6 +777,22 @@ def _undo_feedback(repo, context, args):
     return result
 
 
+def _revoked_feedback(repo, context, args):
+    """FU-29: feedback-revert removes a record from the entry; this device's undo events keep it listable, marked.
+    A fresh clone has no undo events, so there only Git history shows reverted records."""
+    revoked = []
+    for path in sorted(_private(repo).glob("event-undo-*.json")):
+        row = _load(path)
+        if row.get("intent") != "feedback-revert" or row.get("status") != "approved" or not _listed(row, context):
+            continue
+        if args.get("id") and args["id"] != row["id"]:
+            continue
+        kept = row["entry"].get("feedback", [])
+        revoked += [dict(f, id=row["id"], revoked=True, revert_reason=row.get("revert_reason"),
+                         reverted_in=row.get("version")) for f in row["original"].get("feedback", []) if f not in kept]
+    return revoked
+
+
 def _listed(row, context):
     scopes = context.get("scopes", [])
     return row["entry"]["scope"] in scopes and (not row.get("original") or row["original"]["scope"] in scopes)
@@ -951,7 +967,7 @@ def dispatch(action, repo, context, args):
                 for entry in parse_topic(text):
                     if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
                         records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
-            return {"version": version, "feedback": records}
+            return {"version": version, "feedback": records, "revoked": _revoked_feedback(repo, context, args)}
         row = _event(repo, args.get("event_id"), context)
         if action == "preview":
             require("original" in row, "duplicate event; preview the canonical event")

@@ -102,6 +102,6 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 
 ## 版本化回饋
 
-`feedback` 由擁有者或已獲其授權的本機驗證流程送入 `event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。
+`feedback` 由擁有者或已獲其授權的本機驗證流程送入 `event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。撤銷後該筆不再出現在 `feedback-list` 的 `feedback`（目前生效的回饋），改列在 `revoked`，附 `revoked: true`、撤銷理由 `revert_reason` 與撤銷 commit `reverted_in`。`revoked` 取自本機私有的撤銷紀錄，所以只在執行撤銷的裝置上看得到；在新 clone 上請以 Git 歷史查看。
 
 系統會拒絕額外欄位、特定憑證樣式和電子郵件字串。自由文字仍需要人或獨立驗證者審查敏感性與真實性。來源不明的外部材料、自評和投票均無法自行核准條目。

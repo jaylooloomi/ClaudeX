@@ -201,10 +201,22 @@ class PoolTest(unittest.TestCase):
         log = self.run_action("feedback-list")["feedback"]
         self.assertEqual([r["effect"] for r in log], ["+", "-", "=", "="])
         self.assertEqual({r["version"] for r in log}, {original})
-        self.run_action("feedback-revert", event_id="observation-1", why="measurement invalid")
-        self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 3)
+        self.assertEqual(self.run_action("feedback-list")["revoked"], [])
+        undone = self.run_action("feedback-revert", event_id="observation-1", why="measurement invalid")
+        listed = self.run_action("feedback-list")
+        self.assertEqual(len(listed["feedback"]), 3)
+        # FU-29: the reverted record stays visible, marked, beside the active log.
+        self.assertEqual(len(listed["revoked"]), 1)
+        revoked = listed["revoked"][0]
+        self.assertEqual((revoked["event_id"], revoked["id"], revoked["revoked"], revoked["effect"]),
+                         ("observation-1", "delivery", True, "-"))
+        self.assertEqual((revoked["revert_reason"], revoked["reverted_in"]), ("measurement invalid", undone["version"]))
+        self.assertEqual(self.run_action("feedback-list", id="other")["revoked"], [])
+        self.assertEqual(pool.dispatch("feedback-list", self.repo, dict(self.owner, scopes=["project:demo"]), {})
+                         ["revoked"], [])
         self.approved("changed", entry(body="updated"))
         self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 3)
+        self.assertEqual(len(self.run_action("feedback-list")["revoked"]), 1)
 
     def test_feedback_replay_on_another_device(self):
         v1 = self.approved("a", entry())["version"]
