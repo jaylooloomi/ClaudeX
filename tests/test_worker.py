@@ -24,6 +24,10 @@ class Base(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.state = self.root / "state"
         self.config_path = self.root / "hooks.json"
+        # Keep hook_status and the default log folder away from the live <root>/hooks/log.
+        home = patch.dict(os.environ, {"CLAUDEX_HOME": str(self.root / "claudex-home")})
+        home.start()
+        self.addCleanup(home.stop)
         self.config = {"mode": "capture", "repo": str(self.root / "pool"), "state": str(self.state),
                        "runtime": str(self.root / "runtime"),
                        "allowlist": [{"root": str(self.root / "demo"), "scope": "project:m1-demo"}]}
