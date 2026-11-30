@@ -212,13 +212,26 @@ def _compatible(item, host, version):
     return _version(bounds["min"]) <= _version(version) <= _version(bounds["max"])
 
 
-def _receipt(state, target):
+def _receipt_keys(state, target):
     """RESTORE-6: keyed by the normalized path, so another case or slash spelling on Windows finds the same receipt.
-    A receipt kept under the spelled path from before this rule stays in use until it is replaced."""
+    Returns that key and the spelled-path key receipts used before this rule."""
     folder = state / "receipts"
     path = folder / (_digest(os.fsencode(os.path.normcase(os.path.normpath(str(target))))) + ".json")
-    legacy = folder / (_digest(os.fsencode(target)) + ".json")
+    return path, folder / (_digest(os.fsencode(target)) + ".json")
+
+
+def _receipt(state, target):
+    """The receipt to read. One kept under the spelled path from before RESTORE-6 is read until an apply rewrites it
+    under the normalized key (see _drop_legacy); until then only that same spelling finds it."""
+    path, legacy = _receipt_keys(state, target)
     return legacy if legacy != path and not path.exists() and legacy.exists() else path
+
+
+def _drop_legacy(state, target):
+    """After an apply wrote the receipt under the normalized key, the spelled-path copy goes."""
+    path, legacy = _receipt_keys(state, target)
+    if legacy != path:
+        legacy.unlink(missing_ok=True)
 
 
 def _before(path):
@@ -967,8 +980,8 @@ def _apply_mcp(row, spec, state, plan_id):
     current = _mcp_entry(claude_json, scope, cwd)
     if (None if current is None else _digest(_packed(current))) != row["before"]:
         raise ValueError("the claudex MCP entry changed; preview again")
-    rec_path = _receipt(state, row["destination"])
-    previous = _json(_read(rec_path) or b"{}")
+    rec_path = _receipt_keys(state, row["destination"])[0]
+    previous = _json(_read(_receipt(state, row["destination"])) or b"{}")
     _atomic(rec_path, _packed({"id": row["id"], "installed": row["before"], "pending": row["sha256"],
                                "managed": previous.get("managed"), "pending_managed": row["managed"],
                                "previous": current, "scope": scope, "cwd": cwd}))
@@ -994,6 +1007,7 @@ def _apply_mcp(row, spec, state, plan_id):
         raise
     _atomic(rec_path, _packed({"id": row["id"], "installed": row["sha256"], "managed": row["managed"],
                                "previous": current, "scope": scope, "cwd": cwd, "plan": plan_id}))
+    _drop_legacy(state, row["destination"])
 
 
 def _allowlist(value, guarded):
@@ -1368,7 +1382,7 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                     if _before(backup) != row["before"]:
                         _atomic(backup, current)
                     row["backup"] = str(backup)
-                rec_path = _receipt(state, target)
+                rec_path = _receipt_keys(state, target)[0]
                 if payload is None:  # an orphan: the backup above keeps it; then the file and its receipt go
                     target.unlink()
                     for parent in target.parents:
@@ -1377,6 +1391,7 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                         with contextlib.suppress(OSError):
                             parent.rmdir()
                     rec_path.unlink(missing_ok=True)
+                    _drop_legacy(state, target)
                     row["status"] = "removed"
                     removed.append(key)
                     continue
@@ -1386,7 +1401,7 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                     receipt.update(where, path=str(target))
                 # Persist intent first. A crash between replacement and the final
                 # receipt leaves both reviewed hashes available for recovery.
-                previous = _json(_read(rec_path) or b"{}")
+                previous = _json(_read(_receipt(state, target)) or b"{}")
                 intent = {"id": key, "installed": row["before"], "pending": row["sha256"],
                           "managed": previous.get("managed"), "pending_managed": row.get("managed")}
                 if where:
@@ -1396,6 +1411,7 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                 if _before(target) != row["sha256"]:
                     raise ValueError("installed hash differs")
                 _atomic(rec_path, _packed(receipt))
+                _drop_legacy(state, target)
                 row["status"] = "installed"
                 completed.append(key)
             except (OSError, ValueError) as exc:

@@ -355,6 +355,22 @@ class RestoreTests(unittest.TestCase):
         again = self.plan_apply("adapter", dict(args, config=other, scopes=["global"]))
         self.assertEqual([r["status"] for r in again["items"]], ["installed"])
 
+    def test_legacy_receipt_moves_to_the_normalized_key_on_apply(self):
+        # RESTORE-6: a receipt from before the normalized key is rewritten under it, so any spelling finds it after.
+        cfg = self.root / "Desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
+        folder = self.state / "receipts"
+        normalized = next(folder.glob("*.json"))
+        legacy = folder / (hashlib.sha256(os.fsencode(cfg)).hexdigest() + ".json")
+        normalized.rename(legacy)
+        self.assertEqual(self.plan_apply("adapter", dict(args, scopes=["project:demo"]))["installed"], ["config"])
+        self.assertEqual(list(folder.glob("*.json")), [normalized])
+        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
+        preview = self.cli("adapter-plan", dict(args, config=other))
+        self.assertEqual([r["status"] for r in preview["items"]], ["upgrade"])
+
     def test_adapter_rejects_scopes_cli_refuses(self):
         cfg = self.root / "desktop" / "claude_desktop_config.json"
         cfg.parent.mkdir()
