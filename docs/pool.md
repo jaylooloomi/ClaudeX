@@ -25,7 +25,7 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 
 | 操作 | 輸入及結果 |
 |---|---|
-| `propose` | 使用上方格式。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。 |
+| `propose` | 使用上方格式。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。提案只收草稿、不檢查能否提升；候選目前無法核准時（例如類型為 `method` 卻沒有 `method` 物件，或仍是 `unclassified`），回覆另附 `warnings` 說明原因，候選仍會進入待審，可用 `rebase` 附修訂後的 `entry` 補齊再核准。 |
 | `pending` | 依授權 scope 回傳待處理候選清單。 |
 | `preview` | 提供 `event_id`。輸出原版、現版、提議內容、來源、scope、差異、base/current commit 和 `digest`。 |
 | `approve` | 提供 `event_id` 與剛預覽的 `digest`。在乾淨且版本一致的記憶庫建立一筆本機 commit。重送同一份核准可恢復中斷的交易。候選的 base 必須等於目前 HEAD：同一 topic（或任何記憶檔）已有較新的 commit 時，例如剛核准同一主題的另一筆候選，單筆 `approve` 會回「base changed」，重新 `preview` 只會更新 `digest`、不會更新 base。這時先用 `rebase` 把候選移到目前 HEAD 再預覽與核准，或改用 `review` 批次審查，條目本身未變時它會自動 rebase。 |

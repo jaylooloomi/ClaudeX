@@ -154,7 +154,8 @@ def promotable(item):
     if item["source_kind"] == "external":
         require(all(item.get(k) for k in ("source_url", "license", "source_version")), "external candidate requires provenance, version and license")
     if item["type"] == "method":
-        require(item.get("method"), "method requires handoff details")
+        require(item.get("method"), "type method requires a `method` object with the text fields "
+                                    + ", ".join(sorted(METHOD)) + " (docs/pool.md)")
 
 
 def format_topic(entries):
@@ -543,6 +544,17 @@ def _promote(repo, row, context):
 
 
 def _propose(repo, context, args):
+    """Propose takes drafts (design: promotability is checked at approval); a reply warns when one cannot pass yet."""
+    result = _submit(repo, context, args)
+    if result.get("status") in {"pending", "returned"}:
+        try:
+            promotable(validate(args["entry"]))
+        except ValueError as exc:
+            result["warnings"] = [f"not approvable yet: {exc}; revise it with rebase before approving"]
+    return result
+
+
+def _submit(repo, context, args):
     require(isinstance(args, dict) and set(args) <= {"event_id", "entry", "intent", "reviews", "ambiguous", "base"}, "unknown proposal fields")
     event = _event_id(args.get("event_id"), context)
     item = validate(args.get("entry"))

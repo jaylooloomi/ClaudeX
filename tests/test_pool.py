@@ -242,10 +242,20 @@ class PoolTest(unittest.TestCase):
             if kind == "method":
                 args["method"] = {k: "synthetic " + k for k in pool.METHOD}
             self.approved("event-" + kind, entry(**args))
-        self.host_propose("incomplete", entry(type="method", id="incomplete"))
+        proposed = self.host_propose("incomplete", entry(type="method", id="incomplete"))
+        # FU-21: propose still takes the draft but says at once that it cannot be approved yet.
+        self.assertEqual(proposed["status"], "pending")
+        self.assertEqual(len(proposed["warnings"]), 1)
+        self.assertIn("not approvable yet", proposed["warnings"][0])
+        self.assertIn("`method` object", proposed["warnings"][0])
         review = self.run_action("preview", event_id="incomplete")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "type method requires a `method` object") as raised:
             self.run_action("approve", event_id="incomplete", digest=review["digest"])
+        self.assertNotIn("handoff", str(raised.exception))
+        self.assertIn("goal", str(raised.exception))
+        complete = self.host_propose("complete", entry(id="complete", type="method",
+                                                       method={k: "synthetic " + k for k in pool.METHOD}))
+        self.assertNotIn("warnings", complete)
         for folder, count in (("preferences", 2), ("rules", 3), ("workflows", 2), ("experiences/general", 5)):
             saved = (self.repo / folder / "export.md").read_text(encoding="utf-8")
             self.assertEqual(len(pool.parse_topic(saved)), count)
