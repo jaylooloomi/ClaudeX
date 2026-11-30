@@ -298,5 +298,33 @@ class CrossHostTasks(unittest.TestCase):
         self.assertEqual(report["tasks"]["prototype"]["status"], "missing")
 
 
+class GitTransports(unittest.TestCase):
+    """ACC-2: GIT-08 and GIT-09 have a script that reruns them and saves the raw record."""
+
+    def test_https_and_backup_restore_run_end_to_end_on_loopback(self):
+        work = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(work.cleanup)
+        tmp = Path(work.name)
+        env = hermetic_env(tmp)
+        probe = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'acceptance');"
+                                "import git_transports as g; print(g.tool('openssl') or '')"],
+                               cwd=PRODUCT, env=env, capture_output=True, text=True, timeout=30)
+        if not probe.stdout.strip():
+            self.skipTest("openssl is not installed")
+        out = tmp / "record.json"
+        record = script(env, PRODUCT / "acceptance" / "git_transports.py", "--only", "https", "--only", "backup",
+                        "--out", out)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), record)
+        self.assertEqual(record["passed"], {"GIT-08 https": True, "GIT-09 backup": True}, record)
+        https = record["GIT-08 https"]
+        self.assertEqual(https["approved"], https["connected"])
+        self.assertEqual((https["wrong_ca"]["refused"], https["wrong_ca"]["left_checkout"]), (True, False))
+        backup = record["GIT-09 backup"]
+        self.assertEqual(backup["fsck_strict"]["returncode"], 0)
+        self.assertEqual(backup["pending_moved"], [])
+        self.assertEqual(backup["reader_push"], {"refused": True, "endpoint_unchanged": True})
+        self.assertTrue(backup["no_client_certificate"]["refused"])
+
+
 if __name__ == "__main__":
     unittest.main()
