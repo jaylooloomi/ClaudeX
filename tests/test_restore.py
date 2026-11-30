@@ -239,6 +239,160 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    def test_acceptance_restores_the_four_host_configs_in_a_sandbox(self):
+        # RESTORE-10: the Windows restore acceptance also plans and applies every host's config, hermetically.
+        folder = str(PRODUCT / "acceptance")
+        sys.path.insert(0, folder)
+        self.addCleanup(sys.path.remove, folder)
+        import windows_restore
+        sandbox = self.root / "sandbox"
+        sandbox.mkdir()
+        env = windows_restore.sandbox_env(sandbox)
+        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "CLAUDEX_HOME"):
+            self.assertTrue(Path(env[key]).is_relative_to(sandbox), key)
+        self.assertFalse([k for k in env if k.upper().startswith(("CLAUDE_", "CLAUDECODE", "PYTHON"))])
+        report = windows_restore.verify_adapters(sandbox, self.python, self.repo, env)
+        self.assertEqual(set(report), {"codex", "claude-desktop", "antigravity", "claude-code"})
+        self.assertEqual(report["codex"]["installed"], ["config", "guide"])
+        self.assertTrue((sandbox / "home" / ".claudex" / "claude-code" / "hooks.json").is_file())
+
+    def test_rollback_lists_and_removes_files_only_the_newer_revision_installed(self):
+        # RESTORE-3: receipts name the files this destination got; one the older manifest lacks is an orphan.
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])
+        extra = self.repo / "skills/extra/SKILL.md"
+        extra.parent.mkdir()
+        extra.write_bytes(b"# Extra\n")
+
+        def add(items):
+            items.append(dict(items[0], id="extra", source="skills/extra/SKILL.md", destination="skills/extra/SKILL.md",
+                              sha256=hashlib.sha256(b"# Extra\n").hexdigest()))
+        self.update(add)
+        newer = self.inputs["revision"]
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["extra"])
+        installed = self.env / "skills/extra/SKILL.md"
+        self.assertTrue(installed.is_file())
+
+        older = dict(self.inputs, revision=self.pin)
+        preview = self.cli("restore-plan", older)
+        self.assertTrue(preview["ok"])
+        self.assertEqual([(r["id"], r["status"]) for r in preview["items"]],
+                         [("check-delivery", "satisfied"), ("checklist", "satisfied"), ("orphan:skills/extra/SKILL.md", "remove")])
+        self.assertTrue(installed.is_file())
+        rollback = self.cli("restore-apply", dict(older, plan_id=preview["plan_id"]))
+        self.assertTrue(rollback["ok"])
+        self.assertEqual((rollback["installed"], rollback["removed"]), ([], ["orphan:skills/extra/SKILL.md"]))
+        self.assertFalse(installed.parent.exists())
+        self.assertEqual(Path(rollback["items"][2]["backup"]).read_bytes(), b"# Extra\n")
+        again = self.cli("restore-plan", older)
+        self.assertEqual([r["status"] for r in again["items"]], ["satisfied", "satisfied"])
+
+        # An orphan the owner edited stays in place for review.
+        self.assertEqual(self.plan_apply("restore", dict(self.inputs, revision=newer))["installed"], ["extra"])
+        installed.write_bytes(b"owner edits")
+        kept = self.plan_apply("restore", older, 1)
+        self.assertEqual(kept["items"][2]["status"], "local-changes")
+        self.assertEqual(installed.read_bytes(), b"owner edits")
+
+    def test_restore_from_another_pool_lists_no_orphans_in_a_shared_destination(self):
+        # RESTORE-3: only receipts of the memory repository being restored count; another pool's files stay.
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])
+        first = self.repo
+        self.repo = self.root / "memory-b"
+        self.addCleanup(setattr, self, "repo", first)
+        self.cli("init", {})
+        shutil.copytree(FIXTURE / "memory", self.repo, dirs_exist_ok=True)
+        self.manifest = self.repo / "manifests/dependencies.yaml"
+        def only_one(items):
+            items[:] = [dict(items[0], destination="skills/check-delivery-b/SKILL.md")]
+        self.update(only_one)
+        other = self.cli("restore-plan", self.inputs)
+        self.assertEqual([(r["id"], r["status"]) for r in other["items"]], [("check-delivery", "ready")])
+        self.cli("restore-apply", dict(self.inputs, plan_id=other["plan_id"]))
+        self.assertTrue((self.env / "skills/check-delivery/SKILL.md").is_file())
+        self.assertTrue((self.env / "packages/checklist/checks.json").is_file())
+        # The first pool's own rollback still sees only its own files.
+        self.repo = first
+        again = self.cli("restore-plan", dict(self.inputs, revision=self.pin))
+        self.assertEqual([r["id"] for r in again["items"]], ["check-delivery", "checklist"])
+
+    def test_crlf_skill_hashed_before_autocrlf_commit(self):
+        # RESTORE-5: with autocrlf the author hashes the CRLF working file, while Git stores LF.
+        self.git("config", "core.autocrlf", "true")
+        crlf = b"# Check delivery\r\n\r\nConfirm each file.\r\n"
+        self.skill.write_bytes(crlf)
+        self.update(lambda items: items[0].update(version="1.0.1", sha256=hashlib.sha256(crlf).hexdigest()))
+        self.assertNotIn(b"\r", subprocess.check_output(
+            ["git", "-C", str(self.repo), "cat-file", "blob", self.inputs["revision"] + ":skills/check-delivery/SKILL.md"],
+            cwd=PRODUCT, env=ENV))
+        result = self.plan_apply("restore", self.inputs)
+        self.assertEqual(result["installed"], ["check-delivery", "checklist"])
+        self.assertEqual((self.env / "skills/check-delivery/SKILL.md").read_bytes(), crlf)
+        self.assertEqual([r["status"] for r in self.cli("restore-plan", self.inputs)["items"]], ["satisfied"] * 2)
+        # Only the CRLF form of the committed text is accepted, not any other content.
+        self.update(lambda items: items[0].update(sha256=hashlib.sha256(crlf + b"x").hexdigest()))
+        self.assertEqual(self.cli("restore-plan", self.inputs, 1)["items"][0]["status"], "hash-mismatch")
+
+    def test_guide_converted_to_crlf_is_not_a_local_change(self):
+        # RESTORE-4: a Git checkout with autocrlf or an editor turns the installed guide block into CRLF.
+        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
+        guide.write_bytes(b"# Existing guidance\n")
+        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
+        guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n"))
+        converted = guide.read_bytes()
+        repeat = self.plan_apply("adapter", args)
+        self.assertEqual([r["status"] for r in repeat["items"]], ["satisfied", "satisfied"])
+        upgraded = self.plan_apply("adapter", dict(args, read_only=True))
+        self.assertEqual(upgraded["installed"], ["config", "guide"])
+        text = guide.read_bytes()
+        self.assertIn(b"without submitting", text)
+        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
+        self.assertEqual(len(text.splitlines()), len(converted.splitlines()))
+        # A guide that is CRLF from the start gets the block in CRLF too.
+        fresh = self.root / "crlf" / "AGENTS.md"
+        fresh.parent.mkdir()
+        fresh.write_bytes(b"# Existing guidance\r\n")
+        self.assertEqual(self.plan_apply("adapter", dict(args, guide=str(fresh)))["installed"], ["guide"])
+        text = fresh.read_bytes()
+        self.assertTrue(text.endswith(b"<!-- ClaudeX end -->\r\n"))
+        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths are case-insensitive")
+    def test_receipt_found_when_path_case_differs(self):
+        # RESTORE-6: the same file under another spelling keeps its receipt, so an upgrade stays an upgrade.
+        cfg = self.root / "Desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
+        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
+        upgraded = self.plan_apply("adapter", dict(args, config=other, scopes=["project:demo"]))
+        self.assertEqual([r["status"] for r in upgraded["items"]], ["installed"])
+        # A receipt written under the spelled path before this rule is still read.
+        from claudex import restore
+        receipts = list((self.state / "receipts").glob("*.json"))
+        self.assertEqual(len(receipts), 1)
+        legacy = self.state / "receipts" / (hashlib.sha256(os.fsencode(Path(other))).hexdigest() + ".json")
+        receipts[0].rename(legacy)
+        self.assertEqual(restore._receipt(self.state, Path(other)), legacy)
+        again = self.plan_apply("adapter", dict(args, config=other, scopes=["global"]))
+        self.assertEqual([r["status"] for r in again["items"]], ["installed"])
+
+    def test_legacy_receipt_moves_to_the_normalized_key_on_apply(self):
+        # RESTORE-6: a receipt from before the normalized key is rewritten under it, so any spelling finds it after.
+        cfg = self.root / "Desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
+        folder = self.state / "receipts"
+        normalized = next(folder.glob("*.json"))
+        legacy = folder / (hashlib.sha256(os.fsencode(cfg)).hexdigest() + ".json")
+        normalized.rename(legacy)
+        self.assertEqual(self.plan_apply("adapter", dict(args, scopes=["project:demo"]))["installed"], ["config"])
+        self.assertEqual(list(folder.glob("*.json")), [normalized])
+        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
+        preview = self.cli("adapter-plan", dict(args, config=other))
+        self.assertEqual([r["status"] for r in preview["items"]], ["upgrade"])
+
     def test_adapter_rejects_scopes_cli_refuses(self):
         cfg = self.root / "desktop" / "claude_desktop_config.json"
         cfg.parent.mkdir()
@@ -287,6 +441,66 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertIn("install ClaudeX", proc.stderr)
         self.assertFalse(cfg.exists())
+
+
+class PathAndPlatformTests(unittest.TestCase):
+    """In-process checks of restore's path and platform rules; no memory pool is needed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="claudex-restore-unit-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    @unittest.skipUnless(os.name == "nt", "junctions are a Windows feature")
+    def test_junction_refused_without_path_is_junction(self):
+        # RESTORE-7: Python 3.11 has no Path.is_junction, so the check must not depend on it.
+        import _winapi
+        from claudex import restore
+        target = self.root / "elsewhere"
+        target.mkdir()
+        link = self.root / "env"
+        _winapi.CreateJunction(str(target), str(link))
+        self.addCleanup(os.rmdir, link)
+        with mock.patch.object(Path, "is_junction", lambda self: False, create=True):
+            with self.assertRaises(ValueError):
+                restore._absolute(link / "skills" / "SKILL.md")
+            with self.assertRaises(ValueError):
+                restore._absolute(link)
+        self.assertEqual(restore._absolute(target / "x"), target / "x")
+
+    def test_project_guide_upgrade_after_crlf_conversion(self):
+        # RESTORE-4: the receipt holds the block written with LF; the same block read back as CRLF is still ours.
+        from claudex import restore
+        state, target = self.root / "state", self.root / "CLAUDE.md"
+        target.write_bytes(b"# Project\n")
+
+        def block(scope):
+            return lambda nl: restore._project_guide(self.root / "memory", scope, nl)
+
+        row, payload = restore._guide_row(target, block("project:one"), "project:one", state, False)
+        self.assertEqual(row["status"], "ready")
+        target.write_bytes(payload)
+        restore._atomic(restore._receipt(state, target), restore._packed({"id": row["id"], "managed": row["managed"]}))
+        target.write_bytes(payload.replace(b"\n", b"\r\n"))
+        self.assertEqual(restore._guide_row(target, block("project:one"), "project:one", state, False)[0]["status"],
+                         "satisfied")
+        row, payload = restore._guide_row(target, block("project:two"), "project:two", state, False)
+        self.assertEqual(row["status"], "upgrade")
+        self.assertIn(b"scope: project:two (read together with global).\r\n", payload)
+        removed, payload = restore._guide_row(target, block("project:one"), "project:one", state, True)
+        self.assertEqual(removed["status"], "upgrade")
+        self.assertEqual(payload, b"# Project\r\n")
+
+    def test_architecture_aliases(self):
+        # RESTORE-8: Windows reports AMD64 and ARM64, Linux x86_64 and aarch64, macOS x86_64 and arm64.
+        from claudex import restore
+        item = {"os": ["any"], "hosts": {"codex": {"min": "1.0", "max": "1.9"}}}
+        for machine, listed, expected in (("AMD64", "x86_64", True), ("x86_64", "amd64", True), ("x64", "x86_64", True),
+                                          ("ARM64", "aarch64", True), ("aarch64", "arm64", True),
+                                          ("AMD64", "arm64", False), ("i686", "x86", True), ("x86", "x86_64", False)):
+            with mock.patch.object(restore.platform, "machine", return_value=machine):
+                self.assertEqual(restore._compatible(dict(item, arch=[listed]), "codex", "1.2"), expected,
+                                 (machine, listed))
 
 
 if __name__ == "__main__":

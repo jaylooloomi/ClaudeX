@@ -41,13 +41,13 @@ PY
 | 欄位 | 契約 |
 | --- | --- |
 | `id`, `kind`, `source`, `destination` | 穩定 ID、`skill` 或 `package`、相對來源、專用目的地內的相對路徑。每個 ID、目的地唯一。 |
-| `version`, `sha256` | 固定數字版本或完整 commit，以及檔案內容 SHA-256。每檔上限 16 MiB。 |
-| `os`, `arch`, `hosts` | OS／架構清單，可明示 `any`。宿主對應含端點的 `min` 與 `max` 數字版本。缺資料、未知版本及 pre-release 均需審查。 |
+| `version`, `sha256` | 固定數字版本或完整 commit，以及檔案內容 SHA-256。每檔上限 16 MiB。在 `core.autocrlf` 下撰寫的 Skill：Git 存的是 LF，若 `sha256` 是 CRLF 工作檔的雜湊，也視為相符並安裝 CRLF 版本；其他內容差異仍是 `hash-mismatch`。 |
+| `os`, `arch`, `hosts` | OS／架構清單，可明示 `any`。架構名稱不分大小寫，並視為同一架構：`x86_64`＝`amd64`＝`x64`（Windows 回報 `AMD64`）、`arm64`＝`aarch64`、`x86`＝`i386`～`i686`。宿主對應含端點的 `min` 與 `max` 數字版本。缺資料、未知版本及 pre-release 均需審查。 |
 | `approved`, `login_required`, `requires` | 必須明示核准，需登入的項目停下。相依項目失敗時，後續項目也會停下。 |
 
 CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先從 `hosts` 核對能取得的版本；GUI 或預覽版缺少可驗證版本時，維持未驗。上例的合成版本只用來測試比對機制。新來源、新 commit、權限、雜湊、配置、執行目的地或現有檔案一旦變更，就需要重新預覽。包在同一份已核准 manifest 的操作，會依項目逐一報告。
 
-備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為 ClaudeX 根目錄下的 `restore`（根目錄見[執行環境](#執行環境)）。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。
+備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為 ClaudeX 根目錄下的 `restore`（根目錄見[執行環境](#執行環境)）。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。收據以正規化後的路徑為鍵，Windows 上同一檔案換大小寫或斜線寫法仍找得到同一張收據。此規則之前的收據以當時的寫法為鍵，只有同一寫法找得到；下次以該寫法套用時會改寫到正規化鍵並刪除舊檔，之後任何寫法都找得到。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。收據記下每個還原檔案、其目的地與記憶庫身分（`.claudex-memory`）；選舊 commit 預覽時，收據顯示由同一記憶庫較新版本裝入、舊 manifest 已不列的檔案會列為 `orphan:<路徑>`：內容與收據相符者為 `remove`，套用時先備份再刪除檔案及變空的資料夾（結果列於 `removed`）；已被修改者為 `local-changes`，保留待擁有者處理。其他記憶庫還原到同一目的地的檔案不會列出，也不會刪除。此規則之前寫下的收據沒有記錄檔案路徑或記憶庫身分，這類檔案不會列出。
 
 ## 設定宿主
 
@@ -129,3 +129,5 @@ Linux x86_64、Python 3.12.14。以 `python3 -B -m unittest discover -s tests -p
 | 中斷故障注入 | 以受控例外中止最後收據寫入，實際 CLI 重試，再升級同一檔案。 |
 | 設定檔整合 | 真實讀寫合成 JSON、TOML 和 AGENTS.md。既有內容、其他 server 與備份保留；重跑零變更。 |
 | 可用環境 | VM 的 Codex CLI 回傳 `0.172.0-alpha.2`。本組測試沒有呼叫模型、連接真實宿主或測試 hook。未在該 VM 偵測到 Claude Desktop 或 Antigravity。Windows、macOS、真實 GUI 接入及原生套件安裝仍待實機驗收。 |
+
+2026-11-30，Windows 10 22H2 x64（19045）、Python 3.11.15、Git 2.52.0.windows.1。`acceptance/windows_restore.py --host-version 1.2` 通過。所有子程序的 HOME、USERPROFILE、LOCALAPPDATA、APPDATA 與 `CLAUDEX_HOME` 都指向臨時目錄，並去掉 Claude Code 會話與 Python 的環境變數。除了還原兩個檔案，腳本另對 codex（`config.toml` 與 `AGENTS.md`）、claude-desktop、antigravity 的合成設定執行 `adapter-plan`／`adapter-apply`：既有設定與其他 server 保留、備份可重讀、重跑全為 `satisfied`，並以寫入的啟動指令實際啟動 MCP 列出 `search`、`get`、`propose`。claude-code 在合成 `settings.json` 寫入五個事件的 hooks、`hooks.json`、收件範圍與專案 `CLAUDE.md`，再以 `remove` 移除，`settings.json` 逐位元組恢復。未給 Codex 執行檔，因此沒有原生讀回；乾淨 Windows VM 仍待擁有者提供。

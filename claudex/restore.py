@@ -8,6 +8,7 @@ import platform
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,14 +53,23 @@ def _packed(obj):
     return json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()
 
 
+def _linked(path):
+    """A symbolic link or a Windows junction. RESTORE-7: the junction tag is read from lstat, because Python 3.11 has
+    no Path.is_junction and would write through a junction."""
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def _absolute(value):
     if not isinstance(value, (str, Path)) or not str(value):
         raise ValueError("an explicit absolute path is required")
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("an absolute path without parent traversal is required")
-    if any(p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction())
-           for p in (path, *path.parents)):
+    if any(_linked(p) for p in (path, *path.parents)):
         raise ValueError("linked source/destination paths are unsupported")
     return path
 
@@ -178,12 +188,23 @@ def _version(value):
     return parts + (0,) * (4 - len(parts))
 
 
+# RESTORE-8: platform.machine() differs per OS for the same CPU (Windows AMD64/ARM64, Linux x86_64/aarch64, macOS
+# x86_64/arm64). Both sides are compared by these canonical names; other names compare as written.
+ARCH_ALIASES = {"amd64": "x86_64", "x64": "x86_64", "x86-64": "x86_64", "aarch64": "arm64", "arm64e": "arm64",
+                "i386": "x86", "i486": "x86", "i586": "x86", "i686": "x86"}
+
+
+def _arch(name):
+    name = name.casefold()
+    return ARCH_ALIASES.get(name, name)
+
+
 def _compatible(item, host, version):
-    for key, actual in (("os", platform.system()), ("arch", platform.machine())):
+    for key, actual, canonical in (("os", platform.system(), str.casefold), ("arch", platform.machine(), _arch)):
         choices = item.get(key)
         if not isinstance(choices, list) or not all(isinstance(v, str) for v in choices):
             return False
-        if "any" not in choices and actual.casefold() not in [v.casefold() for v in choices]:
+        if "any" not in choices and canonical(actual) not in [canonical(v) for v in choices]:
             return False
     bounds = item.get("hosts", {}).get(host)
     if not isinstance(bounds, dict) or not {"min", "max"} <= bounds.keys():
@@ -191,13 +212,65 @@ def _compatible(item, host, version):
     return _version(bounds["min"]) <= _version(version) <= _version(bounds["max"])
 
 
+def _receipt_keys(state, target):
+    """RESTORE-6: keyed by the normalized path, so another case or slash spelling on Windows finds the same receipt.
+    Returns that key and the spelled-path key receipts used before this rule."""
+    folder = state / "receipts"
+    path = folder / (_digest(os.fsencode(os.path.normcase(os.path.normpath(str(target))))) + ".json")
+    return path, folder / (_digest(os.fsencode(target)) + ".json")
+
+
 def _receipt(state, target):
-    return state / "receipts" / (_digest(os.fsencode(target)) + ".json")
+    """The receipt to read. One kept under the spelled path from before RESTORE-6 is read until an apply rewrites it
+    under the normalized key (see _drop_legacy); until then only that same spelling finds it."""
+    path, legacy = _receipt_keys(state, target)
+    return legacy if legacy != path and not path.exists() and legacy.exists() else path
+
+
+def _drop_legacy(state, target):
+    """After an apply wrote the receipt under the normalized key, the spelled-path copy goes."""
+    path, legacy = _receipt_keys(state, target)
+    if legacy != path:
+        legacy.unlink(missing_ok=True)
 
 
 def _before(path):
     data = _read(path)
     return None if data is None else _digest(data)
+
+
+def _same_path(a, b):
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def _orphans(state, dest, identity, destinations, operations):
+    """RESTORE-3: files that receipts say a restore of this memory repository put into dest and that the selected
+    manifest no longer lists, such as those of a newer revision when rolling back. Unchanged ones are removed on
+    apply (with a backup); an edited one is a local change and stays. Files another pool restored into the same
+    destination, and receipts from before receipts named their file and repository, are not listed."""
+    rows = []
+    folder = state / "receipts"
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+        try:
+            receipt = _json(_read(_absolute(path)) or b"{}")
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("path"), str) \
+                    or not isinstance(receipt.get("root"), str) or not _same_path(receipt["root"], dest)                     or receipt.get("memory") != identity:
+                continue
+            target = _absolute(receipt["path"])
+            relative = target.relative_to(dest).as_posix()
+        except (ValueError, OSError):
+            continue
+        if relative.casefold() in destinations or not target.exists():
+            continue
+        destinations.add(relative.casefold())
+        actual = _before(target)
+        key = "orphan:" + relative
+        status = "remove" if actual in (receipt.get("installed"), receipt.get("pending")) else "local-changes"
+        rows.append({"id": key, "kind": "orphan", "destination": relative, "receipt_id": receipt.get("id"),
+                     "before": actual, "sha256": None, "status": status})
+        if status == "remove":
+            operations[key] = (target, None)
+    return sorted(rows, key=lambda r: r["destination"])
 
 
 def _plan_restore(repo, args, state):
@@ -271,6 +344,11 @@ def _plan_restore(repo, args, state):
                     if src[0] != "skills" or len(src) < 3:
                         raise ValueError("skill must be a versioned file inside skills/")
                     payload = _blob(repo, revision, source)
+                    # RESTORE-5: with core.autocrlf the author hashed the CRLF working file while Git stored LF.
+                    # The CRLF form of the committed text is accepted (and installed) only when it is the pinned hash.
+                    crlf = re.sub(rb"(?<!\r)\n", b"\r\n", payload)
+                    if _digest(payload) != desired and crlf != payload and _digest(crlf) == desired:
+                        payload = crlf
                 else:
                     if "artifacts" not in args:
                         raise ValueError("supply a reviewed local artifacts directory")
@@ -294,7 +372,8 @@ def _plan_restore(repo, args, state):
             status = "unavailable"
             row["reason"] = str(exc)
         row["status"] = status
-    return {"revision": revision, "destination": str(dest), "host": host,
+    records.extend(_orphans(state, dest, identity, destinations, operations))
+    return {"revision": revision, "memory": identity, "destination": str(dest), "host": host,
             "host_version": host_version, "os": platform.system(), "arch": platform.machine(),
             "artifacts": str(_absolute(args["artifacts"])) if "artifacts" in args else None,
             "items": records}, operations
@@ -443,16 +522,21 @@ def _plan_adapter(repo, args, state):
         live_managed = None
         status = "ready"
         if key == "guide":
+            # RESTORE-4: the block is matched in the file's own line endings (and in LF, as written before), and
+            # its receipt digest is always that of the LF block, so a CRLF conversion is not a local change.
+            nl = "\r\n" if "\r\n" in text else "\n"
+            endings = list(dict.fromkeys((nl, "\n")))
             managed = _digest(selected_guide.encode())
-            if selected_guide in text:
+            found = next((e for e in endings if previous_guide.replace("\n", e) in text), None)
+            if any(selected_guide.replace("\n", e) in text for e in endings):
                 new = text
-            elif previous_guide in text and text.count("<!-- ClaudeX ") == 2:
+            elif found and text.count("<!-- ClaudeX ") == 2:
                 live_managed = _digest(previous_guide.encode())
-                new = text.replace(previous_guide, selected_guide, 1)
+                new = text.replace(previous_guide.replace("\n", found), selected_guide.replace("\n", found), 1)
             elif "<!-- ClaudeX " in text:
                 new, status = text, "local-changes"
             else:
-                new = text + ("\n\n" if text else "") + selected_guide + "\n"
+                new = text + (nl * 2 if text else "") + selected_guide.replace("\n", nl) + nl
         else:
             try:
                 new, live_managed = build(text, launch)
@@ -787,11 +871,16 @@ def _guide_row(target, block_for, scope, state, remove):
     nl = "\r\n" if "\r\n" in text else "\n"
     block = block_for(nl)
     hits = list(GUIDE_BLOCK.finditer(text))
+    # RESTORE-4: digests are of the LF block, so the block converted to CRLF afterwards is still recognized.
     row = {"id": "guide:" + scope, "destination": str(target), "before": None if data is None else _digest(data),
-           "managed": None if remove else _digest(block.encode())}
+           "managed": None if remove else _digest(block_for("\n").encode())}
     live, status = None, "ready"
     if len(hits) > 1 or text.count("<!-- ClaudeX ") != 2 * len(hits):
         return dict(row, status="local-changes"), None
+    if hits:
+        found = hits[0].group()
+        # Receipts written before this rule hold the digest of the block as it was written (CRLF in a CRLF file).
+        live = {_digest(found.replace("\r\n", "\n").encode()), _digest(found.encode())}
     if remove:
         if not hits:
             return dict(row, status="satisfied"), None
@@ -800,17 +889,17 @@ def _guide_row(target, block_for, scope, state, remove):
         after = after[len(nl):] if after.startswith(nl) else after
         if not after and before.endswith(nl * 2):
             before = before[:-2 * len(nl)]
-        new, live = before + after, _digest(hits[0].group().encode())
-    elif block in text:
+        new = before + after
+    elif hits and found.replace("\r\n", "\n") == block_for("\n"):
         return dict(row, status="satisfied"), None
     elif hits:
         start, end = hits[0].span()
-        new, live = text[:start] + block + text[end:], _digest(hits[0].group().encode())
+        new = text[:start] + block + text[end:]
     else:
         new = text + (nl * 2 if text else "") + block + nl
     if live:
         receipt = _json(_read(_receipt(state, target)) or b"{}")
-        if live not in (receipt.get("managed"), receipt.get("pending_managed")):
+        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None}:
             return dict(row, status="local-changes"), None
         status = "upgrade"
     payload = new.encode("utf-8")
@@ -892,8 +981,8 @@ def _apply_mcp(row, spec, state, plan_id):
     current = _mcp_entry(claude_json, scope, cwd)
     if (None if current is None else _digest(_packed(current))) != row["before"]:
         raise ValueError("the claudex MCP entry changed; preview again")
-    rec_path = _receipt(state, row["destination"])
-    previous = _json(_read(rec_path) or b"{}")
+    rec_path = _receipt_keys(state, row["destination"])[0]
+    previous = _json(_read(_receipt(state, row["destination"])) or b"{}")
     _atomic(rec_path, _packed({"id": row["id"], "installed": row["before"], "pending": row["sha256"],
                                "managed": previous.get("managed"), "pending_managed": row["managed"],
                                "previous": current, "scope": scope, "cwd": cwd}))
@@ -919,6 +1008,7 @@ def _apply_mcp(row, spec, state, plan_id):
         raise
     _atomic(rec_path, _packed({"id": row["id"], "installed": row["sha256"], "managed": row["managed"],
                                "previous": current, "scope": scope, "cwd": cwd, "plan": plan_id}))
+    _drop_legacy(state, row["destination"])
 
 
 def _allowlist(value, guarded):
@@ -1260,12 +1350,15 @@ def dispatch(action, repo: Path, context: dict, args: dict):
         plan["repo"] = str(repo)
         plan["state"] = str(state)
         plan["plan_id"] = _digest(_packed(plan))
-        plan["ok"] = all(row["status"] in ("ready", "upgrade", "satisfied") for row in plan["items"])
+        plan["ok"] = all(row["status"] in ("ready", "upgrade", "satisfied", "remove") for row in plan["items"])
         if not apply:
             return plan
         if plan["plan_id"] != args.get("plan_id"):
             raise ValueError("review a fresh plan; inputs or destination changed")
-        completed = []
+        completed, removed = [], []
+        # Restore receipts name their file, destination and memory repository, so a later rollback of the same
+        # repository can find what this one installed.
+        where = {"root": plan["destination"], "memory": plan["memory"]} if "revision" in plan else {}
         for row in plan["items"]:
             key = row["id"]
             if key not in ops:
@@ -1291,19 +1384,36 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                     if _before(backup) != row["before"]:
                         _atomic(backup, current)
                     row["backup"] = str(backup)
+                rec_path = _receipt_keys(state, target)[0]
+                if payload is None:  # an orphan: the backup above keeps it; then the file and its receipt go
+                    target.unlink()
+                    for parent in target.parents:
+                        if parent == Path(plan["destination"]) or not parent.is_relative_to(plan["destination"]):
+                            break
+                        with contextlib.suppress(OSError):
+                            parent.rmdir()
+                    rec_path.unlink(missing_ok=True)
+                    _drop_legacy(state, target)
+                    row["status"] = "removed"
+                    removed.append(key)
+                    continue
                 receipt = {"id": key, "installed": row["sha256"], "managed": row.get("managed"),
                            "revision": plan.get("revision"), "plan": plan["plan_id"]}
+                if where:
+                    receipt.update(where, path=str(target))
                 # Persist intent first. A crash between replacement and the final
                 # receipt leaves both reviewed hashes available for recovery.
-                rec_path = _receipt(state, target)
-                previous = _json(_read(rec_path) or b"{}")
+                previous = _json(_read(_receipt(state, target)) or b"{}")
                 intent = {"id": key, "installed": row["before"], "pending": row["sha256"],
                           "managed": previous.get("managed"), "pending_managed": row.get("managed")}
+                if where:
+                    intent.update(where, path=str(target))
                 _atomic(rec_path, _packed(intent))
                 _atomic(target, payload)
                 if _before(target) != row["sha256"]:
                     raise ValueError("installed hash differs")
                 _atomic(rec_path, _packed(receipt))
+                _drop_legacy(state, target)
                 row["status"] = "installed"
                 completed.append(key)
             except (OSError, ValueError) as exc:
@@ -1311,6 +1421,8 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                 row["reason"] = str(exc)
                 plan["ok"] = False
         plan["installed"] = completed
-        if completed or not plan["ok"]:
+        if "revision" in plan:
+            plan["removed"] = removed
+        if completed or removed or not plan["ok"]:
             _atomic(state / "logs" / (plan["plan_id"] + ".json"), _packed(plan))
         return plan
