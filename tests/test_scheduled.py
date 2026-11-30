@@ -359,6 +359,12 @@ class CliTest(ScheduledBase):
             self.assertEqual((served["jobs"], served["remaining"]), ([], 0))
         self.assertTrue(served["submit"].endswith(" distill-submit --file -"))
         self.assertIn("distill-submit --file -", guide)
+        # The permission rules allow exactly the prompt's two command forms (the scheduled session has Bash).
+        for action in ("distill-next", "distill-submit"):
+            self.assertIn(f"\"Bash('<python>' -I -m claudex --config '<hooks.json>' {action}:*)\"", guide)
+        self.assertIn("""'<python>' -I -m claudex --config '<hooks.json>' distill-next --json""", guide.split("### 權限")[0])
+        self.assertTrue(served["submit"].startswith(
+            f"'{Path(sys.executable).as_posix()}' -I -m claudex --config '{self.config_path.as_posix()}' distill-submit"))
 
 
 if __name__ == "__main__":

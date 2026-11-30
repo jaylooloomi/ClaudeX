@@ -51,8 +51,31 @@ Run ClaudeX scheduled distillation. Use the Bash tool only for the two commands 
 4. Never approve anything and never run other claudex actions. Never repeat prompts, excerpts or your answers in your reply. End with one line only: the number of jobs submitted, the cc- candidate IDs, and any rejected or dropped codes.
 ```
 
+### 權限
+
+提示中「只用 Bash 執行這兩個指令」只是請求，不是強制。`claude -p` 模式以 `--restricted --tools '' --disable-slash-commands` 執行，節錄中的注入文字什麼也做不了；排程會話卻是有 Bash 的一般 Claude Code 會話，而節錄（擁有者的提示、助理的最後回覆、工具指令與失敗工具輸出的前 200 字）是不受信任的資料。因此：
+
+- 排程任務不要以略過權限（bypass permissions）模式執行。
+- 在排程工作資料夾放一份專案設定 `<root>/scheduled/.claude/settings.json`，只允許這兩個指令，拒絕其他會寫檔或連網的工具；其他 Bash 指令不在允許清單內，需要逐次核准，無人值守的排程執行會停在那裡，不會執行。`<python>`、`<hooks.json>` 的替換方式同上：
+
+```json
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Bash('<python>' -I -m claudex --config '<hooks.json>' distill-next:*)",
+      "Bash('<python>' -I -m claudex --config '<hooks.json>' distill-submit:*)"
+    ],
+    "deny": ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch"]
+  }
+}
+```
+
+規則以前綴比對：`distill-submit` 的規則要與 `distill-next` 輸出的 `submit` 指令逐字相同（`<python>` 是執行環境直譯器、`<hooks.json>` 是同一個設定檔，皆為正斜線，大小寫一致）。設定後手動執行一次排程任務，確認兩個指令（包括 heredoc 形式的送件）不需核准即可執行，而其他 Bash 指令與上列工具被拒絕或停在核准（[設計](m1-design.md) 5.1 第 13 項）。
+
 ## 隱私
 
 - ClaudeX 自己的狀態仍不含文字：佇列記錄、收據、失敗紀錄與 `hook-status` 都只有指標、ID、欄位名稱與代碼。節錄只在 `distill-next` 執行時從紀錄檔重建，只寫到 stdout。
 - 取捨（擁有者已接受）：排程會話本身是一般 Claude Code 會話，它的紀錄檔 `~/.claude/projects/<工作資料夾編碼>/` 會保存讀到的節錄與模型的回答，也可能出現在 `history.jsonl`。舊設計的 `persistence-leak` 檢查與 `distiller-check` 的掃描不適用於這條路徑；需要時由擁有者依 Claude app 的設定清理這些會話。
+- 失去工具隔離：`claude -p` 模式的提煉程序沒有任何工具；排程會話有 Bash 等工具，節錄中的提示注入可能讓它執行指令。2026-11-30 的決定沒有明列這一項，須由擁有者在驗收時確認接受（設計 5.1 第 13 項）；在此之前以上方「權限」的設定把排程會話限制在兩個指令。
 - 候選仍經過 3.6 的遮蔽、3.7 的禁止照抄與類型白名單，再由擁有者審查。
