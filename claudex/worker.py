@@ -178,6 +178,31 @@ def singleton(state, now=time.time):
             _unlock(stream)
 
 
+@contextmanager
+def _locked(state, wait=30.0):
+    """Hold <state>/state.lock around one read-and-rewrite of a shared state file (cursor, budget, status, ledger):
+    the worker and distill-submit, run in the scheduled task's own process, both update them."""
+    state = Path(state)
+    state.mkdir(parents=True, exist_ok=True)
+    with open(state / "state.lock", "a+b") as stream:
+        if os.name == "nt" and stream.seek(0, os.SEEK_END) == 0:
+            stream.write(b"\0")
+            stream.flush()
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                _try_lock(stream)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            _unlock(stream)
+
+
 def running(state):
     path = Path(state) / "worker.lock"
     if not path.is_file():
@@ -245,8 +270,9 @@ def ledger(state, fingerprint, value, now):
     """Advance a correction's ledger row "state" (queued, candidate:<event_id>, none, gate-rejected, failed), keeping
     the fields Line 6a's hook wrote (v, kind, scope, queued_at, previous); no text."""
     path = Path(state) / "ledger" / f"{_key(fingerprint)}.json"
-    row = _read(path, {})
-    _write(path, dict(row if isinstance(row, dict) else {}, state=value, updated=now))
+    with _locked(state):
+        row = _read(path, {})
+        _write(path, dict(row if isinstance(row, dict) else {}, state=value, updated=now))
 
 
 def _outbox(config):
@@ -371,26 +397,29 @@ def _note(state, field, code, now):
     """Text-free counters for hook-status: blocked reason, failures since the last good call, deferred jobs,
     gate codes, blocked captures, leaks and dropped windows. Line 6a's UserPromptSubmit reads blocked and failures."""
     path = Path(state) / "status.json"
-    data = _read(path, {})
-    data = data if isinstance(data, dict) else {}
-    if field == "blocked":
-        data["blocked"] = code
-    elif field == "failures":
-        data["failures"] = (data["failures"] if isinstance(data.get("failures"), int) else 0) + 1
-    elif field == "clear":  # a good distiller call clears everything; a replay that reached the pool clears only that
-        if code is None or data.get("blocked") == code:
-            data["blocked"] = None
-        if code is None:
-            data["failures"] = 0
-    else:
-        data.setdefault(field, {})[code] = data.get(field, {}).get(code, 0) + 1
-    _write(path, dict(data, updated=now))
+    with _locked(state):
+        data = _read(path, {})
+        data = data if isinstance(data, dict) else {}
+        if field == "blocked":
+            data["blocked"] = code
+        elif field == "failures":
+            data["failures"] = (data["failures"] if isinstance(data.get("failures"), int) else 0) + 1
+        elif field == "clear":  # a good distiller call clears everything; a replay that reached the pool clears that
+            if code is None or data.get("blocked") == code:
+                data["blocked"] = None
+            if code is None:
+                data["failures"] = 0
+        else:
+            data.setdefault(field, {})[code] = data.get(field, {}).get(code, 0) + 1
+        _write(path, dict(data, updated=now))
 
 
 def _budget(state, now, change=None):
     path = Path(state) / "budget" / f"{time.strftime('%Y-%m-%d', time.localtime(now))}.json"
-    data = _read(path, {"calls": 0, "candidates": {}})
-    if change:
+    if not change:
+        return _read(path, {"calls": 0, "candidates": {}})
+    with _locked(state):
+        data = _read(path, {"calls": 0, "candidates": {}})
         data["calls"] += change.get("calls", 0)
         for scope, count in change.get("candidates", {}).items():
             data["candidates"][scope] = data["candidates"].get(scope, 0) + count
@@ -484,10 +513,18 @@ def _retry_path(state, key, job):
     return Path(state) / "retry" / f"{key}-{suffix}.json"
 
 
-def _advance(state, key, cursor, job, picked, distilled=()):
-    if job["kind"] != "correction" and picked["next"] is not None:
-        cursor[job["kind"]] = max(cursor[job["kind"]], picked["next"])
-        cursor["distilled"] = list(dict.fromkeys(cursor["distilled"] + list(distilled)))
+def _advance(state, key, job, picked, distilled=(), submitted=()):
+    """Merge a handled window into the session's cursor as it is now, under the state lock: the window cursor only
+    moves forward, and distilled turns and submitted candidates only add, whichever process writes last."""
+    moves = job["kind"] != "correction" and picked["next"] is not None
+    if not moves and not submitted:
+        return
+    with _locked(state):
+        cursor = _cursor(state, key)
+        if moves:
+            cursor[job["kind"]] = max(cursor[job["kind"]], picked["next"])
+            cursor["distilled"] = list(dict.fromkeys(cursor["distilled"] + list(distilled)))
+        cursor["submitted"] += [item for item in submitted if item not in cursor["submitted"]]
         _write(Path(state) / "cursors" / f"{key}.json", cursor)
 
 
@@ -506,7 +543,7 @@ def _failed(config, key, job, now, code):
     if job["kind"] == "correction":
         ledger(state, job["events"][0]["fingerprint"], "failed", now)
     else:
-        _advance(state, key, _cursor(state, key), job, {"next": max(e["size"] for e in job["events"])})
+        _advance(state, key, job, {"next": max(e["size"] for e in job["events"])})
     return "done"
 
 
@@ -551,7 +588,7 @@ def _distill(config, key, job, now, call):
             _note(state, "blocked_captures", picked["code"], now)
         if fingerprint:
             ledger(state, fingerprint, "gate-rejected", now)
-        _advance(state, key, cursor, job, picked)
+        _advance(state, key, job, picked)
         return "done"
     if fingerprint:
         ledger(state, fingerprint, "queued", now)
@@ -588,13 +625,13 @@ def _distill(config, key, job, now, call):
         _note(state, "failures", None, now)
         if fingerprint:
             ledger(state, fingerprint, "failed", now)
-        _advance(state, key, cursor, job, picked)
+        _advance(state, key, job, picked)
         return "done"
     _retry_path(state, key, job).unlink(missing_ok=True)
     _note(state, "clear", None, now)
     if result.get("leak"):
         _note(state, "leaks", "persistence-leak", now)
-    return _accept(config, key, job, picked, item, composed, result["output"], cursor, room, now)[0]
+    return _accept(config, key, job, picked, item, composed, result["output"], room, now)[0]
 
 
 def _compose(config, job, picked, item, submitted, version=None):
@@ -610,7 +647,7 @@ def _compose(config, job, picked, item, submitted, version=None):
             "text": text}
 
 
-def _accept(config, key, job, picked, item, composed, output, cursor, room, now):
+def _accept(config, key, job, picked, item, composed, output, room, now):
     """After a good distiller answer: checks, outbox, cursor, ledger, budget and submission.
 
     Returns (outcome, report): the outcome as _distill's, the report with event IDs and rejected field names only.
@@ -626,7 +663,7 @@ def _accept(config, key, job, picked, item, composed, output, cursor, room, now)
             _note(state, "rejected", field, now)
     info = {"kind": job["kind"], "session_id": event.get("session_id", ""), "fingerprint": fingerprint,
             "first": records[0]["uuid"] if records else "", "last": records[-1]["uuid"] if records else ""}
-    paths, events = [], []
+    paths, events, submitted = [], [], []
     for n, candidate in enumerate(kept[:room]):
         try:
             args = distill.proposal(candidate, info, n, item["scope"], facts,
@@ -636,14 +673,12 @@ def _accept(config, key, job, picked, item, composed, output, cursor, room, now)
             continue
         paths.append(enqueue(config, args, item["scope"], now, fingerprint))
         events.append(args["event_id"])
-        cursor["submitted"].append([args["entry"]["id"], args["entry"]["title"]])
+        submitted.append([args["entry"]["id"], args["entry"]["title"]])
     if fingerprint and not paths:
         ledger(state, fingerprint, "none" if not kept and not rejected else "failed", now)
     _budget(state, now, {"candidates": {item["scope"]: len(paths)}})
     distilled = {r.get("promptId") for r in records if r.get("promptId")} if job["kind"] == "stop" else ()
-    _advance(state, key, cursor, job, picked, distilled)
-    if job["kind"] == "correction" and paths:
-        _write(state / "cursors" / f"{key}.json", cursor)
+    _advance(state, key, job, picked, distilled, submitted)
     report = {"candidates": events, "rejected": rejected}
     for path in paths:
         outcome = submit(config, path, now)
@@ -691,7 +726,7 @@ def _park(config, key, job, cursor, picked, item, now):
                       "gate": picked["code"], "scope": item["scope"], "version": repository.head(Path(config["repo"])),
                       "queued_at": now, "expires": now + QUEUE_TTL})
     distilled = {r.get("promptId") for r in picked["records"] if r.get("promptId")} if job["kind"] == "stop" else ()
-    _advance(state, key, cursor, job, picked, distilled)
+    _advance(state, key, job, picked, distilled)
     return "done"
 
 
@@ -808,9 +843,9 @@ def distill_submit(config, name, output, now=None):
         _note(state, "deferred", "daily-candidates", now)  # kept for a later run, like the worker's deferral
         return {"job": name, "status": "deferred", "candidates": [], "rejected": []}
     _note(state, "clear", None, now)
-    # The window cursor already moved when the job was parked; _advance only merges into the current one.
-    _, report = _accept(config, record["session"], job, picked, item, composed, output,
-                        _cursor(state, record["session"]), room, now)
+    # The window cursor already moved when the job was parked. _advance merges into the cursor as it is now under the
+    # state lock the worker takes too, so a job the worker parks meanwhile is never undone.
+    _, report = _accept(config, record["session"], job, picked, item, composed, output, room, now)
     receipt = _receipt(state, name, {"status": "submitted", **report}, now)
     path.unlink(missing_ok=True)
     return receipt

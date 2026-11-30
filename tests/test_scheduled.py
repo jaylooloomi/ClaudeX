@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 from claudex import distill, repository, worker
 import test_distill
@@ -193,6 +194,31 @@ class SubmitTest(ScheduledBase):
         self.assertEqual((again["repeat"], again["candidates"]), (True, [event]))
         self.assertEqual(len(self.pending()), 1)
         self.assert_text_free(self.state)
+
+    def test_a_job_parked_during_a_submission_never_moves_the_cursor_back(self):
+        self.park_stop("p1", at=100.0)
+        (path,) = self.queue()
+        check, later = distill.check, []
+
+        def park_meanwhile(*args, **kwargs):
+            # The worker, a separate process, parks the session's next Stop while distill-submit is mid-answer.
+            later.append(self.park_stop("p2", at=1000.0))
+            return check(*args, **kwargs)
+
+        answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
+        with patch.object(worker.distill, "check", side_effect=park_meanwhile):
+            result = worker.distill_submit(self.config, path.stem, answer, now=1200.0)
+        self.assertEqual(result["status"], "submitted")
+        stored = self.record(result["candidates"][0])
+        # Both writers' changes survive: the later window, both distilled turns and the submitted candidate.
+        self.assertEqual(self.cursor(), {"stop": later[0], "handoff": 0, "distilled": ["p1", "p2"],
+                                         "submitted": [[stored["entry"]["id"], stored["entry"]["title"]]]})
+        budget = json.loads(next((self.state / "budget").glob("*.json")).read_text("utf-8"))
+        self.assertEqual(budget, {"calls": 2, "candidates": {"project:m1-demo": 1}})
+        # The p2 window is parked once and the next Stop of the session does not park those turns again.
+        self.event("stop", 1300.0, later[0], prompt_id="p2")
+        self.run_jobs(1400.0, Distiller())
+        self.assertEqual(len(self.queue()), 1)
 
     def test_invalid_answers_are_rejected_and_recorded(self):
         self.park_stop()
