@@ -243,17 +243,18 @@ def _same_path(a, b):
     return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
-def _orphans(state, dest, destinations, operations):
-    """RESTORE-3: files that receipts say a restore put into dest and that the selected manifest no longer lists,
-    such as those of a newer revision when rolling back. Unchanged ones are removed on apply (with a backup); an
-    edited one is a local change and stays. Receipts from before receipts named their file are not listed."""
+def _orphans(state, dest, identity, destinations, operations):
+    """RESTORE-3: files that receipts say a restore of this memory repository put into dest and that the selected
+    manifest no longer lists, such as those of a newer revision when rolling back. Unchanged ones are removed on
+    apply (with a backup); an edited one is a local change and stays. Files another pool restored into the same
+    destination, and receipts from before receipts named their file and repository, are not listed."""
     rows = []
     folder = state / "receipts"
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
         try:
             receipt = _json(_read(_absolute(path)) or b"{}")
             if not isinstance(receipt, dict) or not isinstance(receipt.get("path"), str) \
-                    or not isinstance(receipt.get("root"), str) or not _same_path(receipt["root"], dest):
+                    or not isinstance(receipt.get("root"), str) or not _same_path(receipt["root"], dest)                     or receipt.get("memory") != identity:
                 continue
             target = _absolute(receipt["path"])
             relative = target.relative_to(dest).as_posix()
@@ -371,8 +372,8 @@ def _plan_restore(repo, args, state):
             status = "unavailable"
             row["reason"] = str(exc)
         row["status"] = status
-    records.extend(_orphans(state, dest, destinations, operations))
-    return {"revision": revision, "destination": str(dest), "host": host,
+    records.extend(_orphans(state, dest, identity, destinations, operations))
+    return {"revision": revision, "memory": identity, "destination": str(dest), "host": host,
             "host_version": host_version, "os": platform.system(), "arch": platform.machine(),
             "artifacts": str(_absolute(args["artifacts"])) if "artifacts" in args else None,
             "items": records}, operations
@@ -1355,8 +1356,9 @@ def dispatch(action, repo: Path, context: dict, args: dict):
         if plan["plan_id"] != args.get("plan_id"):
             raise ValueError("review a fresh plan; inputs or destination changed")
         completed, removed = [], []
-        # Restore receipts name their file and destination, so a later rollback can find what this one installed.
-        where = {"root": plan["destination"]} if "revision" in plan else {}
+        # Restore receipts name their file, destination and memory repository, so a later rollback of the same
+        # repository can find what this one installed.
+        where = {"root": plan["destination"], "memory": plan["memory"]} if "revision" in plan else {}
         for row in plan["items"]:
             key = row["id"]
             if key not in ops:

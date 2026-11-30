@@ -293,6 +293,28 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(kept["items"][2]["status"], "local-changes")
         self.assertEqual(installed.read_bytes(), b"owner edits")
 
+    def test_restore_from_another_pool_lists_no_orphans_in_a_shared_destination(self):
+        # RESTORE-3: only receipts of the memory repository being restored count; another pool's files stay.
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])
+        first = self.repo
+        self.repo = self.root / "memory-b"
+        self.addCleanup(setattr, self, "repo", first)
+        self.cli("init", {})
+        shutil.copytree(FIXTURE / "memory", self.repo, dirs_exist_ok=True)
+        self.manifest = self.repo / "manifests/dependencies.yaml"
+        def only_one(items):
+            items[:] = [dict(items[0], destination="skills/check-delivery-b/SKILL.md")]
+        self.update(only_one)
+        other = self.cli("restore-plan", self.inputs)
+        self.assertEqual([(r["id"], r["status"]) for r in other["items"]], [("check-delivery", "ready")])
+        self.cli("restore-apply", dict(self.inputs, plan_id=other["plan_id"]))
+        self.assertTrue((self.env / "skills/check-delivery/SKILL.md").is_file())
+        self.assertTrue((self.env / "packages/checklist/checks.json").is_file())
+        # The first pool's own rollback still sees only its own files.
+        self.repo = first
+        again = self.cli("restore-plan", dict(self.inputs, revision=self.pin))
+        self.assertEqual([r["id"] for r in again["items"]], ["check-delivery", "checklist"])
+
     def test_crlf_skill_hashed_before_autocrlf_commit(self):
         # RESTORE-5: with autocrlf the author hashes the CRLF working file, while Git stores LF.
         self.git("config", "core.autocrlf", "true")
