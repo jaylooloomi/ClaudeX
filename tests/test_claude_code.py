@@ -321,6 +321,27 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertNotIn("claudex", after["projects"][self.project.as_posix()]["mcpServers"])
         self.assertEqual(after["projects"]["C:/elsewhere"], {"mcpServers": {"x": {}}})
 
+    def test_a_scheduled_distiller_pins_no_claude_and_needs_no_login(self):
+        # Owner decision 2026-11-30: a Claude app scheduled task distills, so nothing is pinned or logged in.
+        self.assertIn("distill_mode", self.cli("adapter-plan", dict(self.inputs, distill_mode="cron"), code=1))
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store), distill_mode="scheduled")
+        plan, applied = self.plan_apply(args)
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(self.rows(plan)["mcp:project:m1-demo"]["status"], "ready")  # MCP still uses that claude
+        config = json.loads(self.hooks.read_bytes())
+        self.assertEqual(config["distiller"], {"mode": "scheduled"})
+        # Without distill_mode the stored mode stays.
+        self.assertEqual(self.rows(self.cli("adapter-plan", self.inputs))["hooks-json"]["status"], "satisfied")
+        self.assertIn("scheduled", self.cli("distiller-check", {"root": str(self.root)}, code=1, repo=False))
+        self.assertIn("scheduled", self.cli("distiller-login", {"root": str(self.root)}, code=1, repo=False))
+        self.assertEqual(worker.hook_status(self.hooks)["distiller"], {"mode": "scheduled", "login": "not-needed"})
+        # claude-p switches back and pins the given claude again.
+        self.assertTrue(self.plan_apply(dict(args, distill_mode="claude-p"))[1]["ok"])
+        config = json.loads(self.hooks.read_bytes())
+        self.assertEqual((config["distiller"]["mode"], config["distiller"]["exe"]), ("claude-p", str(exe)))
+
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_verified_version_is_the_given_code_tab_version_and_survives_a_distiller_re_pin(self):
         store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"

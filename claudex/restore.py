@@ -991,6 +991,11 @@ def _plan_claude_code(repo, args, state):
             ops[row["id"]] = op
 
     launch, distiller = None, None
+    # Owner decision 2026-11-30: "scheduled" hands distillation to a Claude app scheduled task, so no claude is
+    # pinned for it and no distiller login exists; "claude-p" is the isolated claude -p of design 3.7.
+    distill_mode = args.get("distill_mode")
+    if distill_mode not in (None, "claude-p", "scheduled"):
+        raise ValueError("distill_mode is claude-p or scheduled")
     if "code_version" in args and not (isinstance(args["code_version"], str)
                                        and re.fullmatch(r"[0-9]+(\.[0-9]+){1,3}", args["code_version"])):
         raise ValueError("code_version must be a numeric claude version such as 2.1.309")
@@ -1013,9 +1018,15 @@ def _plan_claude_code(repo, args, state):
         desired["mode"] = current.get("mode") if current.get("mode") in ("probe", "capture") else "probe"
         if (command.parent.parent / "pyvenv.cfg").is_file():
             desired["runtime"] = str(command.parent.parent)
-        if distiller:
-            pinned = current.get("distiller") if isinstance(current.get("distiller"), dict) else {}
-            desired["distiller"] = {**pinned, **distiller}
+        pinned = current.get("distiller") if isinstance(current.get("distiller"), dict) else {}
+        if distill_mode == "scheduled" or (distill_mode is None and pinned.get("mode") == "scheduled"):
+            desired["distiller"] = {"mode": "scheduled"}  # the MCP registration below still uses the given claude
+        elif distiller or distill_mode == "claude-p":
+            if not (distiller or pinned.get("exe")):
+                raise ValueError("distill_mode claude-p needs the claude executable as claude")
+            desired["distiller"] = {**pinned, **(distiller or {})}
+            if distill_mode == "claude-p":
+                desired["distiller"]["mode"] = "claude-p"
         # Design 3.12: the Code tab's claude version the probe list was checked against. It is given, never taken
         # from the distiller, which is pinned to another exe (3.7); without code_version the stored value stays.
         if "code_version" in args:
@@ -1083,6 +1094,10 @@ def _distiller(args):
     config = _json(data) if data else {}
     config = config if isinstance(config, dict) else {}
     stored = config.get("distiller") if isinstance(config.get("distiller"), dict) else {}
+    if stored.get("mode") == "scheduled":
+        # Owner decision 2026-11-30: the Claude app scheduled task uses the app's own login.
+        raise ValueError("the distiller runs as a Claude app scheduled task (distiller mode scheduled); "
+                         "it needs no distiller login or check")
     exe = args.get("claude") or stored.get("exe")
     if not exe:
         raise ValueError("give the claude executable as claude, or run adapter-apply with it first")
