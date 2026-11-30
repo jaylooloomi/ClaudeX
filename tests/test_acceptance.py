@@ -334,7 +334,14 @@ class CrossHostTasks(unittest.TestCase):
     def test_verify_accepts_real_deliverables_and_distinct_written_back_lessons(self):
         self.deliver(prototype_html)
         report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
-        self.assertTrue(report["passed"], report)
+        # The automatic part passes, but S2.4 is not passed until the owner has done the owner items, which
+        # include confirming that each lesson really came from its named host: verify cannot tell hosts apart.
+        self.assertIs(report["auto_passed"], True, report)
+        self.assertIsNone(report["passed"], report)
+        self.assertIn("prototype P-C3", report["owner_pending"])
+        self.assertIn("estimate E-C5", report["owner_pending"])
+        self.assertIn("prototype host", report["owner_pending"])
+        self.assertIn("estimate host", report["owner_pending"])
         self.assertEqual(report["tasks"]["prototype"]["used"], ["delivery-size-report", "prototype-toggle-check"])
         self.assertEqual(report["tasks"]["estimate"]["used"], ["csv-quote-test", "estimate-rate"])
         # Written back but only pending: the hosts cannot approve.
@@ -343,7 +350,7 @@ class CrossHostTasks(unittest.TestCase):
     def test_verify_rejects_a_copied_file(self):
         self.deliver(lambda data: (PRODUCT / "acceptance" / "reading_room.py").read_text(encoding="utf-8"))
         report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
-        self.assertFalse(report["passed"])
+        self.assertEqual((report["passed"], report["auto_passed"]), (False, False))
         self.assertIn("P-C2", report["tasks"]["prototype"]["failed"])
 
     def test_verify_needs_a_lesson_from_each_task(self):
@@ -353,7 +360,7 @@ class CrossHostTasks(unittest.TestCase):
         (folders["estimate"] / "estimate.json").write_text(json.dumps(estimate(), ensure_ascii=False),
                                                            encoding="utf-8")
         report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
-        self.assertFalse(report["passed"])
+        self.assertEqual((report["passed"], report["auto_passed"]), (False, False))
         self.assertEqual(report["tasks"]["prototype"]["status"], "missing")
 
 

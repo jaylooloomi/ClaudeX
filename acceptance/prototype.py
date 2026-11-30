@@ -108,10 +108,15 @@ def verify(root):
     used = {name: set(row.get("used", [])) for name, row in report.items()}
     # Each task uses a few experiences of its own kind, none of the other task's.
     distinct = all(used[name] and used[name] <= rules[TASKS[name][0]] and len(used[name]) <= 4 for name in TASKS)
-    passed = distinct and all(row["status"] == "pending" and not row["failed"] and row.get("why")
-                              and row.get("evidence") for row in report.values())
-    return {"passed": passed, "tasks": report,
-            "level": "交付物由宿主產生；本程式只核對清單中可自動判斷的項目，owner_items 由擁有者確認。"}
+    auto_passed = distinct and all(row["status"] == "pending" and not row["failed"] and row.get("why")
+                                   and row.get("evidence") for row in report.values())
+    # The pool records no host, so which host wrote each lesson is always the owner's to confirm.
+    pending = [f"{name} {key}" for name, row in report.items() for key in row["owner_items"] + ["host"]]
+    # Never an unqualified pass: S2.4 passes only after the owner has done every owner item.
+    return {"passed": None if auto_passed else False, "auto_passed": auto_passed, "owner_pending": pending,
+            "tasks": report,
+            "level": "交付物由宿主產生；本程式只核對清單中可自動判斷的項目。auto_passed 為真時 passed 仍為 null，"
+                     "要等擁有者確認 owner_pending：各清單項，以及每條教訓確實由 host 欄的宿主寫回（本程式無法分辨宿主）。"}
 
 
 if __name__ == "__main__":

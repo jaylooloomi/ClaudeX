@@ -103,7 +103,7 @@ python -B acceptance\prototype.py prepare D:\s24-trial
 python -B acceptance\prototype.py verify D:\s24-trial
 ```
 
-通過條件：兩個交付物沒有自動判定失敗的項目；兩條教訓都在待審；各自只引用自己那一類的規則、最多 4 條、互不重疊；why 與 evidence 都有內容。舊版 `prototype.py` 只把現成的 `reading_room.py` 複製成交付物（ACC-6），已改為核對宿主自己的產出；`reading_room.py` 保留作為 11-28 紀錄。
+自動部分（`auto_passed`）：兩個交付物沒有自動判定失敗的項目；兩條教訓都在待審；各自只引用自己那一類的規則、最多 4 條、互不重疊；why 與 evidence 都有內容。`auto_passed` 為 true 時 `passed` 仍是 null：`owner_pending` 列出的清單項由你確認，另外 `host` 一項要你確認兩條教訓確實分別由 Claude Code 與另一個宿主寫回，程式無法分辨是哪個宿主送的。全部確認後 S2.4 才算通過。舊版 `prototype.py` 只把現成的 `reading_room.py` 複製成交付物（ACC-6），已改為核對宿主自己的產出；`reading_room.py` 保留作為 11-28 紀錄。
 
 ## 尚需擁有者的項目
 
