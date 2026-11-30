@@ -61,7 +61,32 @@ class FirstUseMessageTests(unittest.TestCase):
         err = self.refused("--repo", str(self.repo), "search", "--json", "{query: x}")
         self.assertIn("not valid JSON", err)
         self.assertIn("--file", err)
+        self.assertIn("PowerShell", err)
         self.assertNotIn("query", err)
+
+    def test_input_hints_follow_where_the_input_came_from(self):
+        self.init()
+        utf16 = self.root / "args.json"
+        utf16.write_bytes(json.dumps({"query": "x"}).encode("utf-16"))
+        # A named file: the file itself needs fixing; no quoting or pipe advice.
+        err = self.refused("--repo", str(self.repo), "search", "--file", str(utf16))
+        self.assertIn("save the file as UTF-8", err)
+        self.assertNotIn("pipe", err)
+        bad = self.root / "bad.json"
+        bad.write_text('{"query": "x",\n  oops}', encoding="utf-8")
+        err = self.refused("--repo", str(self.repo), "search", "--file", str(bad))
+        self.assertIn("not valid JSON (line 2, column 3)", err)
+        self.assertIn("fix the file", err)
+        self.assertNotIn("PowerShell may strip quotes", err)
+        self.assertNotIn("oops", err)
+        # stdin: the pipe's encoding is the usual cause; a UTF-8 file passed by path avoids it.
+        err = self.refused("--repo", str(self.repo), "search", "--file", "-", data=utf16.read_bytes())
+        self.assertIn("pipe", err)
+        self.assertIn("--file PATH", err)
+        err = self.refused("--repo", str(self.repo), "search", "--file", "-", data=b"{oops}")
+        self.assertIn("stdin is not valid JSON", err)
+        self.assertNotIn("PowerShell may strip quotes", err)
+        self.assertNotIn("oops", err)
 
     def test_non_empty_init_target_says_it_is_not_empty(self):  # FU-03
         self.repo.mkdir()

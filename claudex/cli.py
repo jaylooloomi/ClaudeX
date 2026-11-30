@@ -232,12 +232,22 @@ def read_arguments(opts):
     except FileNotFoundError:
         raise ValueError("the --file path was not found; check it, or use --file - to read stdin") from None
     except UnicodeDecodeError:
-        raise ValueError("the JSON input is not UTF-8 (UTF-16 or a legacy code page?); "
-                         "save it as UTF-8 and pass it with --file") from None
+        # The hint follows the source: a named file needs re-saving; a pipe usually carries the shell's encoding.
+        if opts.file == "-":
+            raise ValueError("stdin is not UTF-8 (the pipe's encoding, as in Windows PowerShell, is UTF-16 or a "
+                             "legacy code page); write the JSON to a UTF-8 file and pass it with --file PATH") from None
+        raise ValueError("the --file content is not UTF-8 (UTF-16 or a legacy code page?); "
+                         "save the file as UTF-8") from None
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as error:
-        raise ValueError(f"the JSON input is not valid JSON (line {error.lineno}, column {error.colno}); "
+        where = f"(line {error.lineno}, column {error.colno})"
+        if opts.file == "-":
+            raise ValueError(f"stdin is not valid JSON {where}; check what the pipe writes, "
+                             "or write the JSON to a UTF-8 file and pass it with --file PATH") from None
+        if opts.file:
+            raise ValueError(f"the --file content is not valid JSON {where}; fix the file at that spot") from None
+        raise ValueError(f"the JSON input is not valid JSON {where}; "
                          "shells such as PowerShell may strip quotes from --json, so write it to a UTF-8 file "
                          "and pass it with --file") from None
     if not isinstance(data, dict):
