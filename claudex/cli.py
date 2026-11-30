@@ -23,7 +23,7 @@ COMMANDS = {
                 "distiller-check"),
     "migrate": ("layout-migrate",),
     "runtime": ("runtime-plan", "runtime-apply"),
-    "worker": ("hook-status",),
+    "worker": ("hook-status", "distill-next", "distill-submit"),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
 READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
@@ -32,7 +32,10 @@ ACTIONS = {action: module for module, actions in COMMANDS.items() for action in 
 # Design 4.5: with CLAUDECODE set (a process started by Claude Code), only these actions run.
 UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
              "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
-             "runtime-plan", "review-plan", "hook-status", "mcp"}
+             "runtime-plan", "review-plan", "hook-status", "mcp",
+             # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
+             # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task.
+             "distill-next", "distill-submit"}
 # Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
 INTAKE = {"pending", "review-plan", "review"}
 RUNTIME = {"runtime-plan", "runtime-apply"}
@@ -40,9 +43,9 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp", "hook-status"}
-# These need no --repo: runtime and distiller actions have none, and hook-status reads it from hooks.json.
-REPOLESS = RUNTIME | {"hook-status", "hosts", "distiller-login", "distiller-check"}
+CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit"}
+# These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
+REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "hosts", "distiller-login", "distiller-check"}
 
 
 def dispatch(action, repo, context, args):
@@ -137,7 +140,7 @@ def main(argv=None):
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
-                        help="memory repo root (optional for hosts, runtime-*, distiller-* and hook-status)")
+                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-* and hook-status)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -154,7 +157,8 @@ def main(argv=None):
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
                                        "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
-    parser.add_argument("--config", type=Path, help="mcp, hook-status: the Claude Code hooks.json")
+    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit: "
+                                                    "the Claude Code hooks.json")
     opts = parser.parse_args(argv)
     if opts.config is not None and opts.action not in CONFIGURED:
         parser.error(f"--config applies to {', '.join(sorted(CONFIGURED))} only")
@@ -189,7 +193,7 @@ def main(argv=None):
         for name, value in flags.items():
             if args.setdefault(name, value) != value:
                 raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
-        if opts.action == "hook-status":
+        if opts.action in CONFIGURED - {"mcp"}:
             from .runtime import default_root
             args.setdefault("config", str(opts.config or default_root() / "claude-code" / "hooks.json"))
         report = intake(repo) if opts.action in INTAKE else None

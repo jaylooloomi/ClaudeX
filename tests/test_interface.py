@@ -253,11 +253,12 @@ class InterfaceTests(unittest.TestCase):
             refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
             self.assertEqual(refused.returncode, 2, action)
             self.assertIn("CLAUDECODE", refused.stderr, action)
-        # Design 4.5's read-only list, plus mcp, the host channel itself.
+        # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
+        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30).
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
-                                         "hook-status", "mcp"})
+                                         "hook-status", "distill-next", "distill-submit", "mcp"})
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
