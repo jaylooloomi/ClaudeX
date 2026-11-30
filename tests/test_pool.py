@@ -394,6 +394,18 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(saved["feedback"][-1]["event_id"], "new")
         self.assertLessEqual(len(pool.canonical(saved).encode()), 65536)
 
+    def test_correction_preview_shows_rotated_feedback(self):
+        # The owner approves the entry Git stores: records a correction rotates out are in the reviewed diff.
+        path = self.full_log()
+        self.host_propose("fix", entry(body="Revised check " + "y" * 2000))
+        review = self.run_action("preview", event_id="fix")
+        kept = [r["event_id"] for r in review["proposal"]["feedback"]]
+        self.assertNotIn("old-0", kept)
+        self.assertIn('-      "event_id": "old-0",', review["diff"].splitlines())
+        self.assertEqual(self.run_action("approve", event_id="fix", digest=review["digest"])["status"], "approved")
+        saved = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))[0]
+        self.assertEqual(pool._content(saved), review["proposal"])
+
     def test_rotation_keeps_inapplicable_feedback(self):
         # An inapplicable report is a search exclusion label, not just history; rotation drops other reports first.
         path = self.full_log(first="inapplicable")

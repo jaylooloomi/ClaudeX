@@ -432,7 +432,6 @@ def _approve(repo, row, context, review_digest):
                 "review retirement of the superseded entry first")
     item["proposed_at"] = row["proposed_at"]
     item["approved_at"] = now()
-    item = _rotate(item)
     validate(item, stored=True)
     path = layout.destination(item)
     source = _find(repo, view["base"], item["id"], path)
@@ -559,7 +558,8 @@ def _propose(repo, context, args):
     found, hidden = _scoped_match(repo, base, item, context)
     original = _content(found[1]) if found else None
     if original and original.get("feedback"):
-        item["feedback"] = original["feedback"]
+        # CORE-8: fit the log here so the reviewed diff already shows any record a correction rotates out.
+        item = _rotate(dict(item, feedback=original["feedback"]), limit=ENTRY_LIMIT - SYSTEM_ROOM)
     # CORE-5: content identical to HEAD is a duplicate whatever base the proposer saw.
     current, hidden_now = (found, hidden) if base == version else _scoped_match(repo, version, item, context)
     # A corrected classification or scope is high impact and needs a fresh human review.
@@ -678,7 +678,9 @@ def _rotate(item, limit=ENTRY_LIMIT, keep=0):
 
 
 def _carry_feedback(row, entry, effective):
-    """CORE-3: keep the current feedback log plus the feedback this candidate itself adds or removes."""
+    """CORE-3: keep the current feedback log plus the feedback this candidate itself adds or removes.
+
+    The log is fitted to the entry limit here, before review, never at approval (CORE-8)."""
     old = (row["original"] or {}).get("feedback", [])
     mine = row["entry"].get("feedback", [])
     log = [f for f in (effective or {}).get("feedback", []) if f in mine or f not in old]
@@ -686,7 +688,7 @@ def _carry_feedback(row, entry, effective):
     item = _without_feedback(entry)
     if log:
         item["feedback"] = log
-    return item
+    return _rotate(item, limit=ENTRY_LIMIT - SYSTEM_ROOM)
 
 
 def _rebase(repo, row, context, args):
