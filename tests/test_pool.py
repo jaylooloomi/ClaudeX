@@ -202,6 +202,7 @@ class PoolTest(unittest.TestCase):
         self.assertEqual([r["effect"] for r in log], ["+", "-", "=", "="])
         self.assertEqual({r["version"] for r in log}, {original})
         self.assertEqual(self.run_action("feedback-list")["revoked"], [])
+        before_revert = repository.head(self.repo)
         undone = self.run_action("feedback-revert", event_id="observation-1", why="measurement invalid")
         listed = self.run_action("feedback-list")
         self.assertEqual(len(listed["feedback"]), 3)
@@ -217,6 +218,12 @@ class PoolTest(unittest.TestCase):
         self.approved("changed", entry(body="updated"))
         self.assertEqual(len(self.run_action("feedback-list")["feedback"]), 3)
         self.assertEqual(len(self.run_action("feedback-list")["revoked"]), 1)
+        # Restoring a snapshot from before the feedback-revert puts the record back in effect: not also revoked.
+        review = repository.dispatch("revert-preview", self.repo, self.owner, {"version": before_revert})
+        repository.dispatch("revert", self.repo, self.owner, review)
+        listed = self.run_action("feedback-list")
+        self.assertIn("observation-1", [r["event_id"] for r in listed["feedback"]])
+        self.assertEqual(listed["revoked"], [])
 
     def test_feedback_replay_on_another_device(self):
         v1 = self.approved("a", entry())["version"]

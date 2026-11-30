@@ -967,7 +967,10 @@ def dispatch(action, repo, context, args):
                 for entry in parse_topic(text):
                     if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
                         records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
-            return {"version": version, "feedback": records, "revoked": _revoked_feedback(repo, context, args)}
+            # A revert to an older snapshot can put a revoked record back in effect; list it only once, as active.
+            active = {(r["id"], r.get("event_id")) for r in records}
+            revoked = [r for r in _revoked_feedback(repo, context, args) if (r["id"], r.get("event_id")) not in active]
+            return {"version": version, "feedback": records, "revoked": revoked}
         row = _event(repo, args.get("event_id"), context)
         if action == "preview":
             require("original" in row, "duplicate event; preview the canonical event")
