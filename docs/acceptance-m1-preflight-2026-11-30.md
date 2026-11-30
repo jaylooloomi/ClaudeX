@@ -57,6 +57,7 @@
 
 ## 4. 目前安裝狀態與還原
 
+- 安裝根目錄為 `C:/Users/User/.claudex`（明確指定 `--root`／`root`）。原先的預設 `%LOCALAPPDATA%/claudex` 在實機上分裂成兩份：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具看到的 `%LOCALAPPDATA%` 被導向 `%LOCALAPPDATA%/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/`，一般終端機看到真正的資料夾；結果 Desktop 以外的會話找不到 hook 指令的執行環境、終端機無法執行擁有者指令，`hook-status` 也讀不到 hooks 寫的狀態。以明確根目錄重新安裝後正常。之後預設改為 `CLAUDEX_HOME`，未設定時 Windows 為 `%USERPROFILE%/.claudex`；根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕，位於 `%LOCALAPPDATA%` 其他位置時計畫會提出警告（`b91d6b7`、`06da8bf`）。
 - `hooks.json` 為 `capture` 模式；提煉程序未登入，因此不會呼叫任何模型，只記錄受阻原因。
 - hooks 對所有 Claude Code 會話都會啟動，但允許清單外 15 ms 內無聲結束、不留紀錄。
 - 完整移除：以同一份 `D:/claudex-m1/evidence/adapter.json` 加上 `"remove": true` 執行 `adapter-plan`／`adapter-apply`（runtime 直譯器、一般終端機）；沙盒已驗證移除後 settings.json 與原檔位元組相同。

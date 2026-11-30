@@ -47,7 +47,7 @@ PY
 
 CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先從 `hosts` 核對能取得的版本；GUI 或預覽版缺少可驗證版本時，維持未驗。上例的合成版本只用來測試比對機制。新來源、新 commit、權限、雜湊、配置、執行目的地或現有檔案一旦變更，就需要重新預覽。包在同一份已核准 manifest 的操作，會依項目逐一報告。
 
-備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為使用者的 `XDG_STATE_HOME/claudex/restore`、`~/.local/state/claudex/restore` 或 Windows 的 `LOCALAPPDATA/claudex/restore`。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。
+備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為 ClaudeX 根目錄下的 `restore`（根目錄見[執行環境](#執行環境)）。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。
 
 ## 設定宿主
 
@@ -77,7 +77,7 @@ python -m claudex runtime-plan --commit FULL_REVIEWED_SHA
 python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PLAN_ID
 ```
 
-可加 `--checkout`（預設為目前產品）與 `--root`（預設 `%LOCALAPPDATA%/claudex`）。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。
+可加 `--checkout`（預設為目前產品）與 `--root`（預設為 ClaudeX 根目錄：有設定 `CLAUDEX_HOME` 時用它；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`）。不用 `%LOCALAPPDATA%`：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具寫入 `%LOCALAPPDATA%` 會被導向套件資料夾，與一般終端機看到的不同。根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫以 `warnings` 提醒。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。
 
 ## Claude Code
 
@@ -93,7 +93,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 }
 ```
 
-選填 `root`（預設 `%LOCALAPPDATA%/claudex`）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |

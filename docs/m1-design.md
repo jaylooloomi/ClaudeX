@@ -189,7 +189,9 @@ M1 分三段，依序施工：
 
 ### 3.2 設定與狀態
 
-- 設定檔 `%LOCALAPPDATA%/claudex/claude-code/hooks.json`：
+- ClaudeX 根目錄（以下記為 `<root>`）：有設定 `CLAUDEX_HOME` 時用它（各作業系統皆同）；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`。執行環境、程式快照、`hooks.json`、hooks 狀態與紀錄、提煉程序資料夾、還原狀態都在其下。
+  - 不放在 `%LOCALAPPDATA%`：Claude Desktop 在 Windows 是 MSIX 套件，它啟動的程序（Code 分頁的 Claude Code、hooks、Bash 工具）寫入 `%LOCALAPPDATA%` 會被導向 `%LOCALAPPDATA%/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/`，擁有者的終端機與 Desktop 以外啟動的 claude 則看到真正的資料夾。根目錄放在那裡會分成兩份：`settings.json` 的 hook 指令在 Desktop 以外找不到執行環境，終端機的 `hook-status` 也讀不到 hooks 寫的狀態。
+- 設定檔 `<root>/claude-code/hooks.json`：
   - `mode`：`probe` 或 `capture`；
   - `repo`、Git 路徑；
   - `allowlist`：`[{root: "D:/claudex-m1/demo", scope: "project:m1-demo"}]`，每個項目的可讀範圍為 global 加該專案範圍；
@@ -197,13 +199,13 @@ M1 分三段，依序施工：
   - `distiller`：執行檔路徑、版本、sha256、設定資料夾、工作目錄、模型、推理強度、單次費用上限、逾時；
   - 紀錄目錄。
 - 允許清單判斷（hooks、背景程序、MCP 共用同一個函式）：`normcase(realpath(路徑))` 等於根目錄，或 `os.path.commonpath([路徑, 根目錄]) == 根目錄`。單純的字串前綴比對不算（例如 `D:/claudex-m1/demo2` 不在清單內）。
-- 沒有文字的狀態放在 `%LOCALAPPDATA%/claudex/hooks/<記憶庫鍵>/`：
+- 沒有文字的狀態放在 `<root>/hooks/<記憶庫鍵>/`（`hooks.json` 的 `state_dir` 可另指）：
   - `spool/<會話鍵>/`：每個事件一個新檔，只以「必須不存在」模式建立；hooks 從不改寫既有檔案；
   - `cursors/`：背景程序擁有；
   - `prompt-state/`：UserPromptSubmit 擁有；
   - `ledger/`：糾正指紋與狀態，保留 90 天；
   - `worker.lock`、`dead/`（保留 90 天）。
-- 紀錄 `%LOCALAPPDATA%/claudex/hooks/log/hook-YYYYMM.jsonl`（保留 90 天）：開始與結束紀錄，含事件、會話 ID 雜湊、prompt ID 雜湊、模式、門檻代碼、工作與事件 ID、狀態、錯誤類別、耗時與 Claude Code 版本；不含任何文字。開始而無結束代表被逾時終止。
+- 紀錄 `<root>/hooks/log/hook-YYYYMM.jsonl`（保留 90 天）：開始與結束紀錄，含事件、會話 ID 雜湊、prompt ID 雜湊、模式、門檻代碼、工作與事件 ID、狀態、錯誤類別、耗時與 Claude Code 版本；不含任何文字。開始而無結束代表被逾時終止。
 - 檔案改名與取代遇到 Windows 的 WinError 5、32 時，在呼叫者的看門狗時限內重試。
 
 ### 3.3 各事件
@@ -256,7 +258,7 @@ M1 分三段，依序施工：
 **啟動與環境**
 - 以 `'<runtime>/Scripts/pythonw.exe' -I -X utf8 -m claudex.hook --worker --config '<設定檔>'` 啟動，旗標 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`，標準輸入輸出導向 DEVNULL，工作目錄為狀態資料夾。venv 的 Scripts 執行檔是轉址程式，實際直譯器是它的子程序；使用 `pythonw.exe` 才不會出現主控台視窗。
 - 背景程序啟動的每個子程序（git、claude）都加 `CREATE_NO_WINDOW`。
-- 環境變數採允許清單。保留：`SystemRoot`、`windir`、`ComSpec`、`PATH`、`PATHEXT`、`TEMP`、`TMP`、`USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`、`APPDATA`、`LOCALAPPDATA`、`ProgramData`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`、`OS`，以及有設定時的 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`。加入 `CLAUDEX_WORKER=1`。其餘（含 `CLAUDECODE`、`CLAUDE_CODE_*`、`ANTHROPIC_BASE_URL` 與無關權杖）一律不傳。
+- 環境變數採允許清單。保留：`SystemRoot`、`windir`、`ComSpec`、`PATH`、`PATHEXT`、`TEMP`、`TMP`、`USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`、`APPDATA`、`LOCALAPPDATA`、`ProgramData`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`、`OS`、`CLAUDEX_HOME`（背景程序因此與啟動它的 hook 使用同一個根目錄），以及有設定時的 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`。加入 `CLAUDEX_WORKER=1`。其餘（含 `CLAUDECODE`、`CLAUDE_CODE_*`、`ANTHROPIC_BASE_URL` 與無關權杖）一律不傳。
 - 在背景程序環境下的 DNS 失敗視為受阻狀態，不當作可重試的網路錯誤。
 
 **生命週期**
@@ -295,7 +297,7 @@ M1 分三段，依序施工：
 - 環境（以背景程序的環境為基礎）：
   - `CLAUDE_CONFIG_DIR`：提煉設定資料夾（其 settings.json 設 `disableAllHooks: true`；路徑不得位於 `~/.claude` 底下）；
   - `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`、`DISABLE_AUTOUPDATER=1`、`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDEX_DISTILLER=1`；
-  - `CLAUDE_CODE_TMPDIR`、`TEMP`、`TMP`：`%LOCALAPPDATA%/claudex/distiller/tmp/<執行 ID>`。
+  - `CLAUDE_CODE_TMPDIR`、`TEMP`、`TMP`：`<root>/distiller/tmp/<執行 ID>`。
 - 程序：輸入只走 stdin；工作目錄為空的非 Git 資料夾；子程序放進背景程序建立、設有 `KILL_ON_JOB_CLOSE` 的 job object，背景程序結束時不會留下孤兒；180 秒逾時後終止整個程序樹。
 - 提示內容：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
@@ -375,13 +377,14 @@ M1 分三段，依序施工：
 安裝分兩步，第一步由擁有者以 `C:/Python314` 在 checkout 中執行：
 
 - `runtime-plan` 預覽、`runtime-apply` 套用：
-  1. 以 `git -c core.autocrlf=false archive <已審查的 commit>` 輸出到暫存目錄，再改名為 `%LOCALAPPDATA%/claudex/product/<commit>`（停用換行轉換，內容才會與 commit 位元組相同）。
-  2. 以 `python -m venv --without-pip` 建立 `%LOCALAPPDATA%/claudex/runtime`。
+  1. 以 `git -c core.autocrlf=false archive <已審查的 commit>` 輸出到暫存目錄，再改名為 `<root>/product/<commit>`（停用換行轉換，內容才會與 commit 位元組相同）。
+  2. 以 `python -m venv --without-pip` 建立 `<root>/runtime`。
   3. 以原子寫入建立 `Lib/site-packages/claudex.pth`，指向程式快照。
   4. 從狀態資料夾執行 `'<runtime>/Scripts/python.exe' -I -c "import claudex,sys;print(claudex.__file__)"`，結果必須位於 `product/<commit>` 底下。
   5. 在快照中寫入 `claudex/_origin.json`（原始 checkout 路徑與 commit）。
 - 收據記錄 commit、tree ID、`.pth` 摘要，以及依 `git ls-tree -r` 核對的逐檔摘要。不需要網路、pip 或 setuptools。
 - 產品目錄判斷（拒絕把狀態、目標或記憶庫放進產品目錄）同時涵蓋程式快照與 `_origin.json` 記錄的原始 checkout。
+- `--root` 預設為 3.2 的 `<root>`。根目錄位於 `%LOCALAPPDATA%/Packages` 內一律拒絕（MSIX 套件自己的導向資料夾）；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫的 `warnings` 提醒該位置可能被 Claude Desktop 等 MSIX 應用程式虛擬化。adapter-plan 對 `root` 做同樣的檢查。
 
 ### 4.2 adapter：`claude-code` 宿主
 
@@ -399,7 +402,7 @@ M1 分三段，依序施工：
 
 ### 4.3 提煉程序登入與檢查
 
-- `%LOCALAPPDATA%/claudex/distiller/` 放提煉設定資料夾（settings.json 設 `disableAllHooks: true`；`.claude.json` 預先寫入 `autoUpdates: false`）、空的工作目錄與暫存目錄。
+- `<root>/distiller/` 放提煉設定資料夾（settings.json 設 `disableAllHooks: true`；`.claude.json` 預先寫入 `autoUpdates: false`）、空的工作目錄與暫存目錄。
 - `claudex distiller-login`：擁有者在該設定資料夾登入一次，以 `DISABLE_AUTOUPDATER=1` 執行；ClaudeX 不經手任何密碼或權杖。
 - `claudex distiller-check`：透過背景程序的環境建構函式啟動提煉程序；檢查登入、用合成資料呼叫一次、確認沒有觸發任何 hook、沒有留下紀錄、歷史或暫存；呼叫後重新計算執行檔 sha256，改變即失敗；寫入收據。
 
@@ -471,7 +474,7 @@ M1 分三段，依序施工：
 - 誤操作防護：每個受防護的指令在 `CLAUDECODE=1` 下都被拒。從 Code 分頁的 Bash 工具嘗試清除變數後核准、以及直接 git commit，各自記錄為「被偵測到」或「已知限制」。
 - 隱私：
   - 植入一個英文與一個中文測試字串，分別放在輸入的訊息、貼上的區塊、`/compact` 自訂指示、工具指令、工具輸出、失敗輸出、檔案內容與助理回覆中。
-  - 掃描範圍：記憶庫工作目錄、`.git/claudex`、`git cat-file --batch-all-objects --batch` 的輸出、`%LOCALAPPDATA%/claudex`、提煉設定資料夾與暫存、`%TEMP%/claude`、`~/.claude/projects/<提煉工作目錄>`、history.jsonl、證據資料夾。
+  - 掃描範圍：記憶庫工作目錄、`.git/claudex`、`git cat-file --batch-all-objects --batch` 的輸出、`<root>`、提煉設定資料夾與暫存、`%TEMP%/claude`、`~/.claude/projects/<提煉工作目錄>`、history.jsonl、證據資料夾。
   - 比對原文、JSON 跳脫形式與 NFKC 小寫形式，以 UTF-8 與 UTF-16LE 掃描；每個通道分別記錄結果，全部為 0。
   - 在驗證指令中植入假的 Bearer 權杖與連線字串，結果為 0。
   - 節錄中含被程式碼區塊包住的測試字串與「照抄這段」的注入指令時，候選被拒絕。
