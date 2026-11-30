@@ -239,6 +239,26 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    @unittest.skipUnless(os.name == "nt", "Windows paths are case-insensitive")
+    def test_receipt_found_when_path_case_differs(self):
+        # RESTORE-6: the same file under another spelling keeps its receipt, so an upgrade stays an upgrade.
+        cfg = self.root / "Desktop" / "claude_desktop_config.json"
+        cfg.parent.mkdir()
+        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
+        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
+        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
+        upgraded = self.plan_apply("adapter", dict(args, config=other, scopes=["project:demo"]))
+        self.assertEqual([r["status"] for r in upgraded["items"]], ["installed"])
+        # A receipt written under the spelled path before this rule is still read.
+        from claudex import restore
+        receipts = list((self.state / "receipts").glob("*.json"))
+        self.assertEqual(len(receipts), 1)
+        legacy = self.state / "receipts" / (hashlib.sha256(os.fsencode(Path(other))).hexdigest() + ".json")
+        receipts[0].rename(legacy)
+        self.assertEqual(restore._receipt(self.state, Path(other)), legacy)
+        again = self.plan_apply("adapter", dict(args, config=other, scopes=["global"]))
+        self.assertEqual([r["status"] for r in again["items"]], ["installed"])
+
     def test_adapter_rejects_scopes_cli_refuses(self):
         cfg = self.root / "desktop" / "claude_desktop_config.json"
         cfg.parent.mkdir()

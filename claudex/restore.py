@@ -213,7 +213,12 @@ def _compatible(item, host, version):
 
 
 def _receipt(state, target):
-    return state / "receipts" / (_digest(os.fsencode(target)) + ".json")
+    """RESTORE-6: keyed by the normalized path, so another case or slash spelling on Windows finds the same receipt.
+    A receipt kept under the spelled path from before this rule stays in use until it is replaced."""
+    folder = state / "receipts"
+    path = folder / (_digest(os.fsencode(os.path.normcase(os.path.normpath(str(target))))) + ".json")
+    legacy = folder / (_digest(os.fsencode(target)) + ".json")
+    return legacy if legacy != path and not path.exists() and legacy.exists() else path
 
 
 def _before(path):
