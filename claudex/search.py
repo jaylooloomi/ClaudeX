@@ -26,7 +26,8 @@ _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
 MAX_QUERY_TERMS = 256
 # The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
 # claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
-INDEX_FILE = "search-v2.sqlite3"
+# A v2 file has no applicability words (BENCH-1), so it is never opened either.
+INDEX_FILE = "search-v3.sqlite3"
 # RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
 _MEMORY = {}
 _MEMORY_LOCK = threading.Lock()
@@ -106,7 +107,8 @@ def _schema(conn):
         CREATE TABLE IF NOT EXISTS entries (
             id TEXT PRIMARY KEY, path TEXT REFERENCES topics ON DELETE CASCADE,
             scope TEXT NOT NULL, status TEXT NOT NULL, stamp TEXT NOT NULL,
-            excluded TEXT NOT NULL, data TEXT NOT NULL
+            excluded TEXT NOT NULL, data TEXT NOT NULL,
+            applies TEXT NOT NULL  -- the applicability's words, space-separated (BENCH-1)
         );
         CREATE INDEX IF NOT EXISTS entry_path ON entries(path);
         CREATE TABLE IF NOT EXISTS terms (
@@ -131,9 +133,10 @@ def _insert_entry(conn, path, entry):
     ref = entry.get("code_ref")
     if ref and entry["scope"] != "project:" + ref["repo"]:
         raise ValueError("code references require the matching project scope")
-    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", (
+    # Task fit reads these stored words, so a query never tokenizes each candidate's applicability.
+    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?)", (
         entry["id"], path, entry["scope"], entry["status"], stamp,
-        _exclusions(entry), json.dumps(entry, ensure_ascii=False),
+        _exclusions(entry), json.dumps(entry, ensure_ascii=False), " ".join(words(entry["applies"])),
     ))
     weights = {}
     # A match in tags, title or stated applicability outranks a passing mention.
@@ -310,21 +313,17 @@ def _lookup(conn, action, args, context, version):
 
 def _rank(conn, conditions, params, terms, task, query, limit):
     """Rank by matched terms, then task fit, then term weight, then ID, skipping task exclusions.
-    BENCH-1: SQL only counts and filters. Task fit and exclusions run on the candidates that can still
-    reach the limit, and payloads are read for the kept entries only, so a loose query stays cheap."""
+    BENCH-1: SQL only counts and filters. Task fit runs over the applicability words stored at index
+    time and exclusions over the candidates that can still reach the limit; payloads are read for the
+    kept entries only, so a loose query stays cheap."""
     marks = ",".join("?" for _ in terms)
-    applies = ",json_extract(e.data,'$.applies')" if task else ""
+    applies = ",e.applies" if task else ""
     rows = conn.execute(
         f"""SELECT e.id,h.hits,h.weight,e.excluded{applies} FROM
             (SELECT id,count(*) AS hits,sum(weight) AS weight FROM terms WHERE word IN ({marks}) GROUP BY id) h
             JOIN entries e USING(id) WHERE {" AND ".join(conditions)}""", [*terms, *params]).fetchall()
     excluded = _exclusion_test(task + " " + query)
-    task_words, fit = words(task), {}
-
-    def fitness(applies):
-        if applies not in fit:
-            fit[applies] = len(words(applies) & task_words)
-        return fit[applies]
+    task_words = words(task)
     rows.sort(key=lambda r: -r[1])
     keep, start = [], 0
     # A tier of equal matched-term counts is ordered on its own; a later tier never outranks it.
@@ -332,8 +331,8 @@ def _rank(conn, conditions, params, terms, task, query, limit):
         end = start
         while end < len(rows) and rows[end][1] == rows[start][1]:
             end += 1
-        tier = sorted(rows[start:end], key=(lambda r: (-fitness(r[4]), -r[2], r[0])) if task
-                      else (lambda r: (-r[2], r[0])))
+        tier = sorted(rows[start:end], key=(lambda r: (-len(task_words.intersection(r[4].split())), -r[2], r[0]))
+                      if task else (lambda r: (-r[2], r[0])))
         for row in tier:
             if len(keep) == limit:
                 break
