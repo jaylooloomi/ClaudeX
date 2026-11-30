@@ -4,6 +4,7 @@
 
 - 程式版本：`m1a-storage-foundation` @ `093c2d0`（全套 280 個測試通過，746 秒）。
 - 實機環境：Windows 10、Code 分頁內建 Claude Code 2.1.309（`Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.309/9078b9c1d466/claude.exe`）、提煉程序釘選 `~/.local/bin/claude.exe` 2.1.322。
+- 之後的變更：擁有者 2026-11-30 決定不再使用另外登入的提煉程序，改由 Claude app 的排程任務提煉（[排程提煉](scheduled-distill.md)）。下方記錄的是變更前的 `claude -p` 模式；第 3、4 節已註明影響。
 - 合成資料：專案 `D:/claudex-m1/demo`、相鄰資料夾 `D:/claudex-m1/demo2` 與 `D:/claudex-m1-demo`、記憶庫 `D:/claudex-m1/pool`。證據放在 `D:/claudex-m1/evidence/`。
 
 ## 1. 沙盒預驗收（假 HOME、假 claude）
@@ -51,13 +52,13 @@
 
 ## 3. 仍待擁有者的項目
 
-1. `distiller-login`（一般終端機執行一次，在專用設定資料夾登入）：之後才能跑 `distiller-check` 與真實提煉（S1.2、S1.3 的真實候選）。
+1. ~~`distiller-login`（一般終端機執行一次，在專用設定資料夾登入）：之後才能跑 `distiller-check` 與真實提煉（S1.2、S1.3 的真實候選）。~~ 依擁有者 2026-11-30 的決定改為排程提煉，不再需要：以 `"distill_mode": "scheduled"` 重跑 `adapter-plan`／`adapter-apply`，再依[排程提煉](scheduled-distill.md)在 Claude app 建立排程任務。S1.2 的候選改在下一次排程執行後出現；探測 13 改驗排程會話（工作資料夾在允許清單外、hooks 無聲、兩個動作在 `CLAUDECODE=1` 下可執行）。
 2. 在 Code 分頁開 `D:/claudex-m1/demo` 的會話，親自完成：一個有驗證的任務（S1.2）、「以後……」糾正與對照組（S1.4）、手動 `/compact` 與封存（S1.3、探測 5、7、8）、`hook-status` 確認。
 3. 探測清單中無法無人值守的項目：6（背景程序撐過封存、關閉視窗、結束 Desktop）、7 的自動壓縮、8 的各種結束方式、10 的 MCP 載入時機、13 提煉程序隱私、15 設定重載。
 
 ## 4. 目前安裝狀態與還原
 
 - 安裝根目錄為 `C:/Users/User/.claudex`（明確指定 `--root`／`root`）。原先的預設 `%LOCALAPPDATA%/claudex` 在實機上分裂成兩份：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具看到的 `%LOCALAPPDATA%` 被導向 `%LOCALAPPDATA%/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/`，一般終端機看到真正的資料夾；結果 Desktop 以外的會話找不到 hook 指令的執行環境、終端機無法執行擁有者指令，`hook-status` 也讀不到 hooks 寫的狀態。以明確根目錄重新安裝後正常。之後預設改為 `CLAUDEX_HOME`，未設定時 Windows 為 `%USERPROFILE%/.claudex`；根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕，位於 `%LOCALAPPDATA%` 其他位置時計畫會提出警告（`b91d6b7`、`06da8bf`）。
-- `hooks.json` 為 `capture` 模式；提煉程序未登入，因此不會呼叫任何模型，只記錄受阻原因。
+- `hooks.json` 為 `capture` 模式；提煉程序未登入，因此不會呼叫任何模型，只記錄受阻原因。（2026-11-30 之後：程式已支援排程提煉，實機安裝尚未切換，切換前仍是 `claude -p` 模式的受阻狀態。）
 - hooks 對所有 Claude Code 會話都會啟動，但允許清單外 15 ms 內無聲結束、不留紀錄。
 - 完整移除：以同一份 `D:/claudex-m1/evidence/adapter.json` 加上 `"remove": true` 執行 `adapter-plan`／`adapter-apply`（runtime 直譯器、一般終端機）；沙盒已驗證移除後 settings.json 與原檔位元組相同。

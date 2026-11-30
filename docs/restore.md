@@ -1,6 +1,6 @@
 # 還原與宿主接入
 
-還原由記憶庫擁有者從 CLI 發起，請在一般終端機執行：Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽，`restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
+還原由記憶庫擁有者從 CLI 發起，請在一般終端機執行：Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽，`restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕（排程提煉的 `distill-next`、`distill-submit` 例外，見[排程提煉](scheduled-distill.md)）。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
 
 ## 從 CLI 重現合成範例
 
@@ -93,11 +93,11 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 }
 ```
 
-選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#提煉程序)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |
-| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
+| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，`distill_mode` 為 `scheduled`（或已存的模式為 `scheduled` 且未給 `distill_mode`）時 `distiller` 寫成 `{"mode": "scheduled"}`，不釘選 claude；否則給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄；`distill_mode` 為 `claude-p` 時加上 `mode`）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
 | `inbox-scopes` | 把每個允許清單的專案範圍加入記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`。 |
 | `guide:<scope>` | 在專案的 `CLAUDE.md` 寫入 ClaudeX 區塊（記憶庫路徑、先讀 `<記憶庫>/RULES.md`、專案範圍），其他位元組不變。 |
 | `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。 |
@@ -109,7 +109,9 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 ### 提煉程序
 
-擷取模式的背景程序以隔離的 `claude -p` 提煉候選，使用自己的設定資料夾 `<root>/distiller/config`（`settings.json` 設 `disableAllHooks: true`，`.claude.json` 設 `autoUpdates: false`）、空的工作與暫存目錄。
+依擁有者 2026-11-30 的決定，新安裝以 `"distill_mode": "scheduled"` 執行 `adapter-plan`／`adapter-apply`：擷取模式的背景程序不啟動 claude，把工作停放進只含指標的佇列，由 Claude app 的排程任務（已透過 app 登入的一般 Claude Code 會話）以 `distill-next`／`distill-submit` 提煉。不需要專用設定資料夾、`distiller-login` 或 `distiller-check`（兩者在此模式拒絕執行），`hook-status` 的登入狀態為 `not-needed`。給了 `claude` 時仍用它登記 MCP。指令與排程提示見[排程提煉](scheduled-distill.md)。
+
+既有設定（沒有 `mode` 或 `mode` 為 `claude-p`）沿用以下的 `claude -p` 模式：擷取模式的背景程序以隔離的 `claude -p` 提煉候選，使用自己的設定資料夾 `<root>/distiller/config`（`settings.json` 設 `disableAllHooks: true`，`.claude.json` 設 `autoUpdates: false`）、空的工作與暫存目錄。
 
 - `claudex distiller-login`：建立上述資料夾，以 `CLAUDE_CONFIG_DIR` 與 `DISABLE_AUTOUPDATER=1` 在空的工作目錄啟動 claude，擁有者在其中執行 `/login` 再 `/exit`；ClaudeX 不經手密碼或權杖，結束後刪除登入會話的紀錄資料夾。
 - `claudex distiller-check`：透過背景程序的環境以合成資料呼叫一次，檢查 sha256 是否與固定值相同、已登入、呼叫成功、輸出格式正確、沒有觸發 hook、沒有留下紀錄、工作或暫存檔、`history.jsonl` 不變、呼叫後 sha256 仍相同；寫入 `<root>/distiller/check.json`，有任何一項失敗時結束碼為 1。`hook-status` 會讀這份收據判斷登入狀態。
