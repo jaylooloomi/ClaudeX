@@ -220,6 +220,34 @@ class SubmitTest(ScheduledBase):
         self.run_jobs(1400.0, Distiller())
         self.assertEqual(len(self.queue()), 1)
 
+    def test_a_git_timeout_or_an_unavailable_pool_keeps_the_parked_job(self):
+        self.park_stop()
+        (path,) = self.queue()
+        answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
+        # As the worker's _attempt: a Git timeout or the memory lock is retried later, never a lost job.
+        timeout = ValueError("Git unavailable or timed out; inspect local status before retry")
+        with patch.object(worker.repository, "git", side_effect=timeout):
+            served = worker.distill_next(self.config, config_path=self.config_path, now=300.0)
+            result = worker.distill_submit(self.config, path.stem, answer, now=300.0)
+        self.assertEqual((served["jobs"], served["dropped"], served["deferred"], served["remaining"]),
+                         ([], [], [{"job": path.stem, "code": "retry"}], 1))
+        self.assertEqual((result["status"], result["code"], result["candidates"]), ("deferred", "retry", []))
+        # An unavailable pool blocks the run and shows in hook-status like the worker's own block.
+        unavailable = ValueError(worker.UNAVAILABLE + "; run claudex init")
+        with patch.object(worker.repository, "git", side_effect=unavailable):
+            served = worker.distill_next(self.config, config_path=self.config_path, now=310.0)
+            result = worker.distill_submit(self.config, path.stem, answer, now=310.0)
+        self.assertEqual((served["jobs"], served["dropped"], served["deferred"]),
+                         ([], [], [{"job": path.stem, "code": "pool-unavailable"}]))
+        self.assertEqual((result["status"], result["code"]), ("blocked", "pool-unavailable"))
+        self.assertEqual(self.status()["blocked"], "pool-unavailable")
+        self.assertEqual((self.queue(), list((self.state / "dead").glob("*.json"))), ([path], []))
+        self.assertNotIn("gates", self.status())
+        # Once Git answers again the same job is served and submitted.
+        self.assertEqual(len(worker.distill_next(self.config, config_path=self.config_path, now=320.0)["jobs"]), 1)
+        self.assertEqual(worker.distill_submit(self.config, path.stem, answer, now=330.0)["status"], "submitted")
+        self.assertIsNone(self.status()["blocked"])
+
     def test_invalid_answers_are_rejected_and_recorded(self):
         self.park_stop()
         (path,) = self.queue()

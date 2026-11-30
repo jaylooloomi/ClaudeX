@@ -732,7 +732,8 @@ def _park(config, key, job, cursor, picked, item, now):
 
 def _rebuild(config, record):
     """A parked job's window read again from its transcript: (job, picked, item, composed), or a drop code when the
-    allowlist, the compaction prefix (design 3.12) or the gates no longer pass, or the source cannot be read."""
+    allowlist, the compaction prefix (design 3.12) or the gates no longer pass, or the source cannot be read.
+    A Git timeout, the memory lock or an unavailable pool raises as in the worker's _attempt: the job stays queued."""
     job = {"kind": record["kind"], "events": record["events"]}
     item = _allowed(config, record["events"][-1].get("root"))
     if not item or item["scope"] != record["scope"]:
@@ -743,8 +744,20 @@ def _rebuild(config, record):
             return picked["code"]
         submitted = _cursor(config["state"], record["session"])["submitted"]
         return job, picked, item, _compose(config, job, picked, item, submitted, record["version"])
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
+    except ValueError as exc:
+        if str(exc).startswith(RETRYABLE) or str(exc).startswith(UNAVAILABLE):
+            raise
         return "source-unreadable"
+    except (OSError, KeyError, TypeError, IndexError):
+        return "source-unreadable"
+
+
+def _held(config, exc, now):
+    """The text-free code for a parked job that waits instead of dropping: retry, or a blocked pool noted."""
+    if str(exc).startswith(UNAVAILABLE):
+        _note(config["state"], "blocked", "pool-unavailable", now)
+        return "pool-unavailable"
+    return "retry"
 
 
 def _receipt(state, name, data, now):
@@ -795,11 +808,17 @@ def distill_next(config, limit=3, config_path=None, now=None):
     from the transcript now and returned only to the caller. Jobs whose checks fail are dropped and listed."""
     now = time.time() if now is None else now
     dropped = [{"job": r["job"], "code": r["code"]} for r in _expire(config, now)]
-    jobs = []
+    jobs, deferred = [], []
     for path, record in _queued(config["state"]):
         if len(jobs) >= limit:
             break
-        built = _rebuild(config, record)
+        try:
+            built = _rebuild(config, record)
+        except ValueError as exc:  # left queued for a later run; an unavailable pool stops this one
+            deferred.append({"job": record["job"], "code": _held(config, exc, now)})
+            if deferred[-1]["code"] == "pool-unavailable":
+                break
+            continue
         if isinstance(built, str):
             dropped.append({"job": record["job"], "code": _drop(config, path, record, built, now)["code"]})
         else:
@@ -808,7 +827,8 @@ def distill_next(config, limit=3, config_path=None, now=None):
     submit_command = (f"'{Path(sys.executable).as_posix()}' -I -m claudex --config '{config_path.as_posix()}' "
                       "distill-submit --file -")
     return {"instructions": INSTRUCTIONS, "system": distill.SYSTEM, "schema": distill.SCHEMA, "submit": submit_command,
-            "jobs": jobs, "dropped": dropped, "remaining": len(_queued(config["state"])) - len(jobs)}
+            "jobs": jobs, "dropped": dropped, "deferred": deferred,
+            "remaining": len(_queued(config["state"])) - len(jobs)}
 
 
 def _answer(output):
@@ -833,7 +853,12 @@ def distill_submit(config, name, output, now=None):
         return {"job": name, "status": "rejected", "candidates": [], "rejected": [{"index": None, "fields": ["output"]}]}
     if now >= record["expires"]:
         return _drop(config, path, record, "expired", now)
-    built = _rebuild(config, record)
+    try:
+        built = _rebuild(config, record)
+    except ValueError as exc:  # the job stays queued, as the worker keeps a job on a Git timeout or a blocked pool
+        code = _held(config, exc, now)
+        return {"job": name, "status": "blocked" if code == "pool-unavailable" else "deferred", "code": code,
+                "candidates": [], "rejected": []}
     if isinstance(built, str):
         return _drop(config, path, record, built, now)
     job, picked, item, composed = built

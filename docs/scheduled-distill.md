@@ -25,11 +25,12 @@
 '<root>/runtime/Scripts/python.exe' -I -m claudex --config '<root>/claude-code/hooks.json' distill-submit --file - < answer.json
 ```
 
-- `distill-next`：`limit` 為 1–20，預設 3。輸出 `{instructions, system, schema, submit, jobs: [{job, kind, prompt}], dropped: [{job, code}], remaining}`。`instructions` 是固定的操作說明；`system` 是舊提煉程序的系統提示；`schema` 是輸出結構；`submit` 是可直接執行的送件指令。只讀取，不會消耗工作：同一工作在送件前可以重複取得。
+- `distill-next`：`limit` 為 1–20，預設 3。輸出 `{instructions, system, schema, submit, jobs: [{job, kind, prompt}], dropped: [{job, code}], deferred: [{job, code}], remaining}`。`instructions` 是固定的操作說明；`system` 是舊提煉程序的系統提示；`schema` 是輸出結構；`submit` 是可直接執行的送件指令。只讀取，不會消耗工作：同一工作在送件前可以重複取得。Git 逾時或記憶庫鎖忙碌時，工作留在佇列並列在 `deferred`（`retry`）；記憶庫無法使用時列為 `pool-unavailable`、本次停止，`hook-status` 顯示受阻，與背景程序相同。
 - `distill-submit`：stdin 或 `--json` 為 `{"job": "<工作 ID>", "output": <模型產生的 JSON 物件>}`。回傳 `{job, status, candidates: [cc- 事件 ID], rejected: [{index, fields}]}`：
   - `submitted`：已送件，`candidates` 列出新的待審候選；未通過 `distill.check` 的候選只列欄位名稱；`decision: none` 時 `candidates` 為空。
   - `rejected`：`output` 不是 `{decision, reason, candidates}` 結構，工作留在佇列，可以重答。
-  - `deferred`：該專案當日候選額度已滿，工作留到之後的執行。
+  - `deferred`：該專案當日候選額度已滿，工作留到之後的執行。Git 逾時或記憶庫鎖忙碌時也回傳 `deferred`（`code: retry`）。
+  - `blocked`（`code: pool-unavailable`）：記憶庫無法使用，工作留在佇列。
   - `dropped`：工作已過期，或重新檢查時不通過（`outside-allowlist`、`compact-rewrote`、門檻代碼、`source-unreadable`）。
   - 同一工作再次送件時回傳先前的收據並加上 `repeat: true`，不新增任何東西。收據不含文字，保留 90 天。
 
