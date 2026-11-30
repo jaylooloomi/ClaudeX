@@ -664,10 +664,15 @@ def _without_feedback(item):
 def _rotate(item, limit=ENTRY_LIMIT, keep=0):
     """CORE-8: drop the oldest feedback records until the entry fits; Git history keeps every dropped record.
 
-    keep protects the newest records, so a new report is refused rather than rotated away."""
+    keep protects the newest records, so a new report is refused rather than rotated away.
+    An inapplicable record is never dropped: its context is a search exclusion label (search._exclusions),
+    and losing it would bring the entry back into the task it was reported unfit for."""
     log = list(item.get("feedback", []))
-    while len(log) > keep and len(canonical(item).encode()) > limit:
-        log.pop(0)
+    while len(canonical(item).encode()) > limit:
+        old = [i for i, f in enumerate(log[:len(log) - keep]) if f["outcome"] != "inapplicable"]
+        if not old:
+            break
+        del log[old[0]]
         item = dict(item, feedback=log) if log else _without_feedback(item)
     return item
 
