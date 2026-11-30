@@ -290,6 +290,15 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("feedback-revert", top.stdout)
         self.assertIn("claudex <action> --help", " ".join(top.stdout.split()))
 
+    def test_user_docs_show_line_separator_escapes(self):
+        # The docs describe how topic files escape U+2028/U+2029; they show the escapes, never the raw characters.
+        docs = [PRODUCT / "README.md", *sorted((PRODUCT / "docs").glob("*.md"))]
+        for path in docs:
+            text = path.read_text(encoding="utf-8")
+            self.assertFalse({"\u2028", "\u2029"} & set(text), path.name)
+        pool_doc = (PRODUCT / "docs" / "pool.md").read_text(encoding="utf-8")
+        self.assertIn("`\\u2028`／`\\u2029`", pool_doc)
+
     def test_layout_migrate_previews_read_only_and_applies_with_its_digest(self):
         legacy = pool.format_topic([dict(pool.validate(ENTRY), proposed_at=pool.now(), approved_at=pool.now())])
         (self.repo / "rules").mkdir(exist_ok=True)
