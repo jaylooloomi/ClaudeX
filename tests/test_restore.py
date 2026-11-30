@@ -239,6 +239,23 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    def test_acceptance_restores_the_four_host_configs_in_a_sandbox(self):
+        # RESTORE-10: the Windows restore acceptance also plans and applies every host's config, hermetically.
+        folder = str(PRODUCT / "acceptance")
+        sys.path.insert(0, folder)
+        self.addCleanup(sys.path.remove, folder)
+        import windows_restore
+        sandbox = self.root / "sandbox"
+        sandbox.mkdir()
+        env = windows_restore.sandbox_env(sandbox)
+        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "CLAUDEX_HOME"):
+            self.assertTrue(Path(env[key]).is_relative_to(sandbox), key)
+        self.assertFalse([k for k in env if k.upper().startswith(("CLAUDE_", "CLAUDECODE", "PYTHON"))])
+        report = windows_restore.verify_adapters(sandbox, self.python, self.repo, env)
+        self.assertEqual(set(report), {"codex", "claude-desktop", "antigravity", "claude-code"})
+        self.assertEqual(report["codex"]["installed"], ["config", "guide"])
+        self.assertTrue((sandbox / "home" / ".claudex" / "claude-code" / "hooks.json").is_file())
+
     def test_rollback_lists_and_removes_files_only_the_newer_revision_installed(self):
         # RESTORE-3: receipts name the files this destination got; one the older manifest lacks is an orphan.
         self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])

@@ -129,3 +129,5 @@ Linux x86_64、Python 3.12.14。以 `python3 -B -m unittest discover -s tests -p
 | 中斷故障注入 | 以受控例外中止最後收據寫入，實際 CLI 重試，再升級同一檔案。 |
 | 設定檔整合 | 真實讀寫合成 JSON、TOML 和 AGENTS.md。既有內容、其他 server 與備份保留；重跑零變更。 |
 | 可用環境 | VM 的 Codex CLI 回傳 `0.172.0-alpha.2`。本組測試沒有呼叫模型、連接真實宿主或測試 hook。未在該 VM 偵測到 Claude Desktop 或 Antigravity。Windows、macOS、真實 GUI 接入及原生套件安裝仍待實機驗收。 |
+
+2026-11-30，Windows 10 22H2 x64（19045）、Python 3.11.15、Git 2.52.0.windows.1。`acceptance/windows_restore.py --host-version 1.2` 通過。所有子程序的 HOME、USERPROFILE、LOCALAPPDATA、APPDATA 與 `CLAUDEX_HOME` 都指向臨時目錄，並去掉 Claude Code 會話與 Python 的環境變數。除了還原兩個檔案，腳本另對 codex（`config.toml` 與 `AGENTS.md`）、claude-desktop、antigravity 的合成設定執行 `adapter-plan`／`adapter-apply`：既有設定與其他 server 保留、備份可重讀、重跑全為 `satisfied`，並以寫入的啟動指令實際啟動 MCP 列出 `search`、`get`、`propose`。claude-code 在合成 `settings.json` 寫入五個事件的 hooks、`hooks.json`、收件範圍與專案 `CLAUDE.md`，再以 `remove` 移除，`settings.json` 逐位元組恢復。未給 Codex 執行檔，因此沒有原生讀回；乾淨 Windows VM 仍待擁有者提供。
