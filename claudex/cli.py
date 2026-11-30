@@ -255,6 +255,17 @@ def read_arguments(opts):
     return data
 
 
+FLAG_VALUES = {"digest": "DIGEST", "commit": "SHA", "checkout": "PATH", "root": "PATH", "plan_id": "ID"}
+
+
+def _usage(action):
+    """The usage line with only what this action accepts: mcp reads JSON-RPC on stdin, not --json or --file."""
+    parts = [] if action == "mcp" else ["[--json OBJECT | --file PATH]"]
+    parts += [f"[--{name.replace('_', '-')} {FLAG_VALUES[name]}]" for name in FLAGS if action in FLAGS[name]]
+    parts += ["[--config PATH]"] if action in CONFIGURED else []
+    return " ".join(["claudex [options]", action, *parts])
+
+
 def _help_action(argv):
     """The action next to -h or --help, skipping option values; None leaves the global help to argparse."""
     action, asked, tokens = None, False, iter(argv)
@@ -299,7 +310,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     action = _help_action(argv)
     if action is not None:
-        _say(f"usage: claudex [options] {action} [--json OBJECT | --file PATH]\n\n{HELP[action]}")
+        _say(f"usage: {_usage(action)}\n\n{HELP[action]}")
         return 0
     opts = parser.parse_args(argv)
     if opts.config is not None and opts.action not in CONFIGURED:

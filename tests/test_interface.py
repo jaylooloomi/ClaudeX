@@ -281,6 +281,15 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(search.returncode, 0, search.stderr)
         self.assertIn("query", search.stdout)
         self.assertIn("domains", search.stdout)
+        # The usage line offers only what the action accepts: mcp reads stdin, runtime-* and others add flags.
+        usage = {action: self.claudex(action, "--help").stdout.splitlines()[0]
+                 for action in ("mcp", "runtime-apply", "layout-migrate", "hook-status")}
+        self.assertEqual(usage["mcp"], "usage: claudex [options] mcp [--config PATH]")
+        self.assertIn("[--json OBJECT | --file PATH] [--commit SHA] [--checkout PATH] [--root PATH] [--plan-id ID]",
+                      usage["runtime-apply"])
+        self.assertIn("[--digest DIGEST]", usage["layout-migrate"])
+        self.assertIn("[--config PATH]", usage["hook-status"])
+        self.assertNotIn("--commit", approve.stdout.splitlines()[0])
         guarded = self.claudex("--repo", str(self.repo), "approve", "--help", env=dict(ENV, CLAUDECODE="1"))
         self.assertEqual((guarded.returncode, guarded.stderr), (0, ""))
         # The global help still lists every action.
