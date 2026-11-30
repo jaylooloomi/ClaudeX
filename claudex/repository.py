@@ -136,10 +136,13 @@ def lock(repo, wait=None):
     path = private_dir(repo) / "writer.lock"
     if path.is_symlink():
         raise ValueError("invalid writer lock")
-    with path.open("a+b") as stream:
+    # Unbuffered, so a refused padding write leaves nothing for close() to flush.
+    with path.open("a+b", buffering=0) as stream:
         if os.name == "nt" and stream.seek(0, os.SEEK_END) == 0:
-            stream.write(b"\0")
-            stream.flush()
+            try:
+                stream.write(b"\0")
+            except PermissionError:
+                pass  # another writer already holds byte 0 of the still-empty file; wait for it below
         deadline, delay = time.monotonic() + wait, 0.02
         while True:
             try:

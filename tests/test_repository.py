@@ -376,6 +376,26 @@ class MemoryGitTests(unittest.TestCase):
             with r.lock(self.one, r.LOCK_WAIT_MAX + 1):
                 pass
 
+    @unittest.skipUnless(os.name == "nt", "byte-range locks on an empty file are a Windows case")
+    def test_lock_on_a_fresh_empty_file_waits_instead_of_failing(self):
+        # Two writers can both find writer.lock empty; the one that locks first holds byte 0 before the other
+        # pads the file, and that padding write must count as contention, not end in PermissionError.
+        import msvcrt
+        path = r.private_dir(self.one) / "writer.lock"
+        path.write_bytes(b"")
+        with path.open("r+b") as holder:
+            msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                with self.assertRaisesRegex(ValueError, "memory lock"):
+                    with r.lock(self.one, 0.2):
+                        pass
+            finally:
+                holder.seek(0)
+                msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, 1)
+        with r.lock(self.one, 0.2):
+            pass
+        self.assertEqual(path.stat().st_size, 1)
+
     def test_private_config_defaults_atomic_write_and_unknown_keys(self):
         version = r.head(self.one)
         private = r.private_dir(self.one)
