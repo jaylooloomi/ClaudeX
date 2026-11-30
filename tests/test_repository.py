@@ -283,6 +283,19 @@ class MemoryGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different memory identity"):
             self.call("sync")
 
+    def test_push_accepts_another_spelling_of_the_approved_path(self):
+        # CORE-11: forward slashes or another drive letter case still name the approved local remote.
+        self.online()
+        spellings = [Path(self.remote).as_posix(), self.remote + os.sep + "."]
+        if os.name == "nt":
+            spellings.append(self.remote[0].swapcase() + self.remote[1:])
+        for n, spelling in enumerate(spellings):
+            self.add(self.one, f"spelling-{n}", "synthetic")
+            self.assertEqual(self.call("sync", push=True, expected_remote=spelling)["status"], "synchronized")
+        for other in (str(self.base / "different.git"), "synthetic.git", ""):
+            with self.assertRaisesRegex(ValueError, "exact approved remote"):
+                self.call("sync", push=True, expected_remote=other)
+
     def test_lock_is_released_by_exiting_process(self):
         signature = r.head(self.one)
         with r.lock(self.one), patch.object(r, "LOCK_WAIT", 0.1):
