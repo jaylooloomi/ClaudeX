@@ -265,6 +265,31 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
         self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
 
+    def test_each_action_has_its_own_help(self):
+        # FU-01: `<action> --help` names the action's purpose and JSON fields instead of only the global usage.
+        self.assertEqual(set(cli.HELP), {*cli.ACTIONS, "mcp"})
+        for action, text in cli.HELP.items():
+            self.assertIn("docs/", text, action)
+        approve = self.claudex("approve", "--help")
+        self.assertEqual(approve.returncode, 0, approve.stderr)
+        self.assertIn("claudex [options] approve", approve.stdout)
+        self.assertIn("event_id", approve.stdout)
+        self.assertIn("digest", approve.stdout)
+        self.assertIn("docs/pool.md", approve.stdout)
+        # Options before the action, -h, and a Claude Code process all show the same text; nothing runs.
+        search = self.claudex("--repo", str(self.repo), "search", "-h", env=dict(ENV, CLAUDECODE="1"))
+        self.assertEqual(search.returncode, 0, search.stderr)
+        self.assertIn("query", search.stdout)
+        self.assertIn("domains", search.stdout)
+        guarded = self.claudex("--repo", str(self.repo), "approve", "--help", env=dict(ENV, CLAUDECODE="1"))
+        self.assertEqual((guarded.returncode, guarded.stderr), (0, ""))
+        # The global help still lists every action.
+        top = self.claudex("--help")
+        self.assertEqual(top.returncode, 0, top.stderr)
+        self.assertIn("usage: claudex", top.stdout)
+        self.assertIn("feedback-revert", top.stdout)
+        self.assertIn("claudex <action> --help", " ".join(top.stdout.split()))
+
     def test_layout_migrate_previews_read_only_and_applies_with_its_digest(self):
         legacy = pool.format_topic([dict(pool.validate(ENTRY), proposed_at=pool.now(), approved_at=pool.now())])
         (self.repo / "rules").mkdir(exist_ok=True)
