@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, mcp, pool, repository
+from claudex import layout, mcp, pool, repository, search
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -361,6 +361,60 @@ class PoolTest(unittest.TestCase):
         self.assertEqual([r["event_id"] for r in self.run_action("feedback-list", id="delivery")["feedback"]], ["obs"])
         saved = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))[0]
         self.assertEqual(saved["body"], "Revised check")
+
+    def full_log(self, first="pass"):
+        # Commit a feedback log within 100 bytes of the 64 KiB entry limit; old-0 reports the given outcome.
+        v1 = self.approved("a", entry())["version"]
+        path, stored = pool._find(self.repo, v1, "delivery", None)
+        log = []
+        while True:
+            outcome = "pass" if log else first
+            record = {"event_id": f"old-{len(log)}", "version": v1, "context": f"task-{len(log)}", "outcome": outcome,
+                      "why": "x" * 1500, "evidence": "fixture proof", "attributable": True,
+                      "effect": "+" if outcome == "pass" else "="}
+            if len(pool.canonical(dict(stored, feedback=log + [record])).encode()) > 65536 - 100:
+                break
+            log.append(record)
+        # Pad the newest record so fewer than 100 bytes stay free.
+        log[-1]["why"] += "x" * (65536 - 100 - len(pool.canonical(dict(stored, feedback=log)).encode()))
+        (self.repo / path).write_text(pool.format_topic([dict(stored, feedback=log)]), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "commit", "-qam", "Synthetic full feedback log")
+        return path
+
+    def test_full_feedback_log_rotates_instead_of_refusing(self):
+        # CORE-8: a log at the 64 KiB entry limit drops its oldest records; new feedback and corrections still land.
+        path = self.full_log()
+        self.feedback("new", repository.head(self.repo))
+        events = [r["event_id"] for r in self.run_action("feedback-list", id="delivery")["feedback"]]
+        self.assertEqual(events[-1], "new")
+        self.assertNotIn("old-0", events)
+        self.assertEqual(self.approved("fix", entry(body="Revised check " + "y" * 2000))["status"], "approved")
+        saved = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))[0]
+        self.assertEqual(saved["body"], "Revised check " + "y" * 2000)
+        self.assertEqual(saved["feedback"][-1]["event_id"], "new")
+        self.assertLessEqual(len(pool.canonical(saved).encode()), 65536)
+
+    def test_correction_preview_shows_rotated_feedback(self):
+        # The owner approves the entry Git stores: records a correction rotates out are in the reviewed diff.
+        path = self.full_log()
+        self.host_propose("fix", entry(body="Revised check " + "y" * 2000))
+        review = self.run_action("preview", event_id="fix")
+        kept = [r["event_id"] for r in review["proposal"]["feedback"]]
+        self.assertNotIn("old-0", kept)
+        self.assertIn('-      "event_id": "old-0",', review["diff"].splitlines())
+        self.assertEqual(self.run_action("approve", event_id="fix", digest=review["digest"])["status"], "approved")
+        saved = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))[0]
+        self.assertEqual(pool._content(saved), review["proposal"])
+
+    def test_rotation_keeps_inapplicable_feedback(self):
+        # An inapplicable report is a search exclusion label, not just history; rotation drops other reports first.
+        path = self.full_log(first="inapplicable")
+        self.feedback("new", repository.head(self.repo))
+        events = [r["event_id"] for r in self.run_action("feedback-list", id="delivery")["feedback"]]
+        self.assertEqual((events[0], events[-1]), ("old-0", "new"))
+        self.assertNotIn("old-1", events)
+        saved = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))[0]
+        self.assertIn("task-0", search._exclusions(saved).splitlines())
 
     def test_rebased_feedback_row_keeps_its_own_record(self):
         v1 = self.approved("a", entry())["version"]

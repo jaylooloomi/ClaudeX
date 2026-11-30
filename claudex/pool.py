@@ -33,6 +33,10 @@ LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085":
 CHANNELS = frozenset({"owner-cli", "mcp", "inbox", "claude-code-hook"})
 # None: no write channel may use the prefix. feedback-revert derives its undo- key without this check.
 RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
+# Canonical JSON bytes of one stored entry, feedback log and system timestamps included.
+ENTRY_LIMIT = 65536
+# Room kept for proposed_at and approved_at, which approval adds after a feedback log is fitted.
+SYSTEM_ROOM = 256
 # C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
 INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
@@ -140,7 +144,7 @@ def validate(entry, stored=False):
         for k in SYSTEM:
             string(item.get(k), k)
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
-    require(len(canonical(item).encode()) <= 65536, "entry exceeds 64 KiB")
+    require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
 
 
@@ -554,7 +558,8 @@ def _propose(repo, context, args):
     found, hidden = _scoped_match(repo, base, item, context)
     original = _content(found[1]) if found else None
     if original and original.get("feedback"):
-        item["feedback"] = original["feedback"]
+        # CORE-8: fit the log here so the reviewed diff already shows any record a correction rotates out.
+        item = _rotate(dict(item, feedback=original["feedback"]), limit=ENTRY_LIMIT - SYSTEM_ROOM)
     # CORE-5: content identical to HEAD is a duplicate whatever base the proposer saw.
     current, hidden_now = (found, hidden) if base == version else _scoped_match(repo, version, item, context)
     # A corrected classification or scope is high impact and needs a fresh human review.
@@ -644,8 +649,8 @@ def _feedback(repo, context, args):
             require(previous == feedback, "feedback event already has different evidence")
             return {"event_id": event, "id": entry_id, "status": "duplicate",
                     "version": current, "effect": previous["effect"]}
-    item = dict(original, feedback=[*original.get("feedback", []), feedback])
-    require(len(canonical(item).encode()) <= 65536 and not SECRET.search(canonical(feedback)),
+    item = _rotate(dict(original, feedback=[*original.get("feedback", []), feedback]), limit=ENTRY_LIMIT - SYSTEM_ROOM, keep=1)
+    require(len(canonical(item).encode()) <= ENTRY_LIMIT - SYSTEM_ROOM and not SECRET.search(canonical(feedback)),
             "feedback exceeds limits or contains sensitive content")
     # Feedback context becomes a search exclusion label, so it follows the candidate rule.
     require(not INVISIBLE.search(canonical(feedback)), "invisible or control character in feedback fields")
@@ -656,8 +661,26 @@ def _without_feedback(item):
     return {k: v for k, v in item.items() if k != "feedback"}
 
 
+def _rotate(item, limit=ENTRY_LIMIT, keep=0):
+    """CORE-8: drop the oldest feedback records until the entry fits; Git history keeps every dropped record.
+
+    keep protects the newest records, so a new report is refused rather than rotated away.
+    An inapplicable record is never dropped: its context is a search exclusion label (search._exclusions),
+    and losing it would bring the entry back into the task it was reported unfit for."""
+    log = list(item.get("feedback", []))
+    while len(canonical(item).encode()) > limit:
+        old = [i for i, f in enumerate(log[:len(log) - keep]) if f["outcome"] != "inapplicable"]
+        if not old:
+            break
+        del log[old[0]]
+        item = dict(item, feedback=log) if log else _without_feedback(item)
+    return item
+
+
 def _carry_feedback(row, entry, effective):
-    """CORE-3: keep the current feedback log plus the feedback this candidate itself adds or removes."""
+    """CORE-3: keep the current feedback log plus the feedback this candidate itself adds or removes.
+
+    The log is fitted to the entry limit here, before review, never at approval (CORE-8)."""
     old = (row["original"] or {}).get("feedback", [])
     mine = row["entry"].get("feedback", [])
     log = [f for f in (effective or {}).get("feedback", []) if f in mine or f not in old]
@@ -665,7 +688,7 @@ def _carry_feedback(row, entry, effective):
     item = _without_feedback(entry)
     if log:
         item["feedback"] = log
-    return item
+    return _rotate(item, limit=ENTRY_LIMIT - SYSTEM_ROOM)
 
 
 def _rebase(repo, row, context, args):

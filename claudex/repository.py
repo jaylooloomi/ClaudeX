@@ -414,6 +414,15 @@ def _check_route(repo, remote):
         raise ValueError("Git URL rewriting changes the destination; review the effective URL first")
 
 
+def _names_remote(expected, remote):
+    """CORE-11: any spelling of the approved local path names it (slashes, drive letter case); URLs match exactly."""
+    if expected == remote:
+        return True
+    if not (isinstance(expected, str) and os.path.isabs(expected) and os.path.isabs(remote)):
+        return False
+    return os.path.normcase(str(Path(expected).resolve())) == os.path.normcase(remote)
+
+
 def _remote_head(repo, remote, branch):
     _check_route(repo, remote)
     lines = git(repo, "ls-remote", "--heads", "--", remote, f"refs/heads/{branch}")
@@ -500,7 +509,7 @@ def _sync(repo, args):
     if git(repo, "symbolic-ref", "-q", "HEAD") != f"refs/heads/{branch}":
         raise ValueError("switch to the approved local branch before synchronizing")
     push = args.get("push", False)
-    if not isinstance(push, bool) or (push and args.get("expected_remote") != remote):
+    if not isinstance(push, bool) or (push and not _names_remote(args.get("expected_remote"), remote)):
         raise ValueError("a push requires the exact approved remote as expected_remote")
     advertised = _remote_head(repo, remote, branch)
     if advertised:
