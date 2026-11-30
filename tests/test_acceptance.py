@@ -134,6 +134,8 @@ class M4OwnerKit(unittest.TestCase):
         self.assertEqual([(r["order"], r["task"], r["arm"]) for r in rows],
                          [(str(r["order"]), r["task"], r["arm"]) for r in KIT["schedule"]])
         self.assertTrue((self.root / "owner" / "checklist.md").is_file())
+        rules = (self.root / "owner" / "rules.md").read_text(encoding="utf-8")
+        self.assertTrue(all(rule["entry"]["id"] in rules for rule in KIT["rules"]))
         self.assertIn("需求變更", (self.root / "owner" / "schedule.md").read_text(encoding="utf-8"))
         self.assertIn("use a new", script(self.env, M4 / "setup.py", self.root, expect=1))
 

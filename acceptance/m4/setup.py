@@ -60,7 +60,11 @@ def owner_files(folder):
         checklist += [f"## {pair['title']}", ""] + [f"- [ ] {item}：{text}" for item, text in pair["checklist"]] + [""]
     checklist += ["原型的版面與風格另由擁有者在 layout_style 欄記錄主觀判斷（CASE-07），不計入清單分數。", ""]
     (folder / "checklist.md").write_text("\n".join(checklist), encoding="utf-8", newline="\n")
-    schedule = ["# 執行順序", "", "| 順序 | 任務 | 臂 | 資料夾 |", "|---|---|---|---|"]
+    rules = ["# 記憶庫已有的規則", "", "ClaudeX 臂的記憶庫已核准下列規則。實測中擁有者每重講或糾正其中一條，",
+             "retold_rules 加 1；空記憶庫臂照常記錄，作為對照。", "", "| ID | 規則 | 對應清單 |", "|---|---|---|"]
+    rules += [f"| {r['entry']['id']} | {r['entry']['body']} | {'、'.join(r['checks'])} |" for r in KIT["rules"]]
+    (folder / "rules.md").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="\n")
+    schedule = ["# 執行順序", "","| 順序 | 任務 | 臂 | 資料夾 |", "|---|---|---|---|"]
     for row in KIT["schedule"]:
         schedule.append(f"| {row['order']} | {row['task']} | {row['arm']} | tasks/{row['order']}-{row['task']} |")
     schedule += ["", "## 估算任務中途要送出的需求變更", ""]
