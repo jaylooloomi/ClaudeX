@@ -84,8 +84,11 @@ def prototype(folder):
     code = " ".join(page.code)
     # Static text can only rule a toggle out: both labels must sit in a button or in script code (a comment
     # does not count), and something must handle the click. Whether a click really toggles is the owner's.
-    buttons_ok = (len(page.buttons) >= len(rows) and all(label in labels for label in page.buttons)
-                  and all(label in page.buttons or label in code for label in labels) and code.strip())
+    # Only the toggles count: one per card at least. Other buttons on the page, such as 全部展開, are allowed.
+    toggles = [label for label in page.buttons if label in labels]
+    buttons_ok = (len(toggles) >= len(rows) and all(label in toggles or label in code for label in labels)
+                  and code.strip())
+    counted = f"展開／收合按鈕 {len(toggles)} 個（全部按鈕 {len(page.buttons)} 個），卡片 {len(rows)} 張"
     colors = [COLORS[status] for status in COLORS if needed[status] and COLORS[status] not in raw.lower()]
     data_text = {value for row in rows for value in row.values()}
     visible = text
@@ -97,10 +100,9 @@ def prototype(folder):
         "P-C1": item(not page.external, "外部資源：" + ", ".join(page.external) if page.external else "無外部資源"),
         "P-C2": item(not missing and not short,
                      f"缺少：{missing}；狀態不足：{short}" if missing or short else f"{len(rows)} 筆都出現"),
-        "P-C3": ({"result": "owner", "why": f"按鈕文字 {page.buttons[:4]}…，共 {len(page.buttons)} 個，有點擊處理程式；"
-                                            "請在瀏覽器實際點兩次確認展開與收合"} if buttons_ok else
-                 item(False, f"按鈕文字 {page.buttons[:4]}…，共 {len(page.buttons)} 個；"
-                             f"{'有' if code.strip() else '沒有'}點擊處理程式，展開／收合必須都在按鈕或腳本中")),
+        "P-C3": ({"result": "owner", "why": counted + "，有點擊處理程式；請在瀏覽器實際點兩次確認展開與收合"}
+                 if buttons_ok else item(False, counted + f"，{'有' if code.strip() else '沒有'}點擊處理程式；"
+                                                 "展開／收合必須都在按鈕或腳本中，且每張卡片一個")),
         "P-C4": item(not colors and not short, f"缺少顏色：{colors}" if colors else "狀態文字與顏色都在"),
         "P-C5": {"result": "owner", "why": "看交付訊息是否寫出點擊驗證方式與位元組數"},
         "P-C6": item(not latin and not simplified, f"英文字：{latin}；簡體字：{simplified}"

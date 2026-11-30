@@ -183,6 +183,16 @@ class M4OwnerKit(unittest.TestCase):
         report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
         self.assertEqual(report["P-C3"]["result"], "fail", report["P-C3"])
 
+    def test_prototype_check_allows_buttons_besides_the_card_toggles(self):
+        # A page-wide button such as 全部展開 or a filter is extra, not a broken per-card toggle.
+        folder = self.tmp / "proto-extra"
+        shutil.copytree(self.task("P1"), folder)
+        data = json.loads((folder / "data.json").read_text(encoding="utf-8"))
+        page = prototype_html(data).replace("<main>", '<main><button type="button" id="all">全部展開</button>')
+        (folder / "prototype.html").write_text(page, encoding="utf-8")
+        report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
+        self.assertEqual(report["P-C3"]["result"], "owner", report["P-C3"])
+
     def test_estimate_check_recomputes_the_arithmetic(self):
         folder = self.tmp / "estimate"
         folder.mkdir()
