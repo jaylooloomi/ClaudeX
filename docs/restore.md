@@ -107,6 +107,60 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫。確認探測結果後，由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
 
+### hooks.json 欄位
+
+`hooks.json` 是 hooks、背景程序、MCP 與 `hook-status` 共用的設定，一般由 `adapter-apply` 的 `hooks-json` 項目產生。欄位：
+
+| 欄位 | 必要 | 內容 |
+| --- | --- | --- |
+| `repo` | 是 | 記憶庫的絕對路徑。 |
+| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的專案不擷取、MCP 回覆「此專案未啟用 ClaudeX」。 |
+| `mode` | 是 | `probe`（只記事件類別，不碰記憶庫）或 `capture`。 |
+| `mcp_scope` | 否 | `local`（預設）或 `user`。 |
+| `state_dir` | 否 | 狀態與紀錄的上層資料夾，預設 `<ClaudeX 根目錄>/hooks`；實際狀態放在其下以記憶庫路徑雜湊命名的子資料夾。 |
+| `state` | 否 | 直接指定狀態資料夾，覆蓋上一欄的推導。 |
+| `runtime` | 否 | 執行環境（虛擬環境）資料夾；背景程序以其中的 `pythonw.exe` 啟動。 |
+| `distiller` | 否 | 排程模式為 `{"mode": "scheduled"}`；`claude -p` 模式為 `exe`、`sha256`、`version`、`config_dir`、`workdir`、`tmp`（可加 `"mode": "claude-p"`）。 |
+| `verified_version` | 否 | 探測清單核對過的 Code 分頁 claude 版本。 |
+| `budgets` | 否 | 覆蓋 `daily_candidates`（預設 8）、`daily_calls`（40）、`pending_pause`（10）。 |
+
+`hook-status` 找不到 `hooks.json` 時會回報「尚未安裝」並提示執行 `adapter-plan`／`adapter-apply` 或以 `--config` 指定路徑；所有其他欄位都來自這個檔案，所以不會有部分報告。
+
+### 在沙箱試用（不改真實宿主）
+
+`claude-code` 的計畫可以全部指向沙箱：`config` 可以是任何名為 `settings.json` 的絕對路徑，`hooks.json` 寫在 `root`（或 `CLAUDEX_HOME`）底下，收據寫在 `state`。**省略 `claude`** 時不登記 MCP，因此不會執行 `claude mcp add-json`，也不會讀寫 `~/.claude.json`。計畫拒絕位於 `~/.claude` 底下的允許清單根目錄。以下步驟只在沙箱資料夾內寫檔（Git Bash；`$SB` 換成新的空資料夾的絕對路徑）：
+
+```sh
+SB=/d/claudex-sandbox                       # 任意新的空資料夾，不在任何 Git checkout 內
+export CLAUDEX_HOME="$SB/home"              # hooks.json 與 restore 收據都留在沙箱
+mkdir -p "$SB/host" "$SB/project"
+python -m venv --without-pip "$SB/venv"     # adapter-plan 要求直譯器能以 -I 匯入 ClaudeX
+echo "/absolute/path/to/claudex-checkout" > "$SB/venv/Lib/site-packages/claudex.pth"   # 其他系統為 lib/python3.X/site-packages
+PY="$SB/venv/Scripts/python.exe"            # 其他系統為 $SB/venv/bin/python
+"$PY" -m claudex --repo "$SB/pool" init
+cat > "$SB/plan.json" <<JSON
+{"host": "claude-code", "config": "$SB/host/settings.json",
+ "allowlist": [{"root": "$SB/project", "scope": "project:sandbox"}], "distill_mode": "scheduled"}
+JSON
+"$PY" -m claudex --repo "$SB/pool" adapter-plan --file "$SB/plan.json"
+# 核對各項目的目的地都在 $SB 內，再把回傳的 plan_id 加進同一份 JSON 後執行 adapter-apply
+"$PY" -m claudex hook-status
+```
+
+套用後，`$SB/home/claude-code/hooks.json`、`$SB/host/settings.json`、`$SB/project/CLAUDE.md` 與沙箱記憶庫的 `inbox_scopes` 會更新，其他位置不變。Windows 上沙箱位於 `%LOCALAPPDATA%` 底下（例如系統暫存資料夾）時，計畫會以 `warnings` 提醒 MSIX 虛擬化，沙箱測試可以忽略。
+
+只想讓 `hook-status`、`distill-next` 讀到設定時，也可以手寫最小的 `hooks.json`，以 `--config` 指定：
+
+```json
+{
+  "repo": "/absolute/path/to/sandbox/pool",
+  "allowlist": [{"root": "/absolute/path/to/sandbox/project", "scope": "project:sandbox"}],
+  "mode": "probe",
+  "distiller": {"mode": "scheduled"},
+  "state_dir": "/absolute/path/to/sandbox/hooks"
+}
+```
+
 ### 提煉程序
 
 依擁有者 2026-11-30 的決定，新安裝以 `"distill_mode": "scheduled"` 執行 `adapter-plan`／`adapter-apply`：擷取模式的背景程序不啟動 claude，把工作停放進只含指標的佇列，由 Claude app 的排程任務（已透過 app 登入的一般 Claude Code 會話）以 `distill-next`／`distill-submit` 提煉。不需要專用設定資料夾、`distiller-login` 或 `distiller-check`（兩者在此模式拒絕執行），`hook-status` 的登入狀態為 `not-needed`。給了 `claude` 時仍用它登記 MCP。指令與排程提示見[排程提煉](scheduled-distill.md)。

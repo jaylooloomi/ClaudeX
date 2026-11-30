@@ -92,7 +92,7 @@ MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/
 
 ### 執行環境與 Claude Code 狀態
 
-`runtime-plan`／`runtime-apply` 把已審查的 commit 匯出成程式快照並建立專用虛擬環境（見[環境還原](restore.md#執行環境)），不需要 `--repo`。`hook-status` 以 `--config <hooks.json>`（預設 `<ClaudeX 根目錄>/claude-code/hooks.json`；根目錄為 `CLAUDEX_HOME`，未設定時 Windows 為 `%USERPROFILE%/.claudex`，見[環境還原](restore.md#執行環境)）讀取 Claude Code 自動沉澱的狀態：設定、允許清單、執行環境收據、記憶庫與 HEAD、提煉程序（`claude -p` 模式：是否存在、sha256、設定資料夾、登入狀態取自背景程序的受阻原因或最近一次 `distiller-check`；排程模式為 `{"mode": "scheduled", "login": "not-needed"}`）、各事件最後一筆紀錄、已驗證與實際的 Claude Code 版本、待辦、逾期、待送、失敗、受阻與延後數量、排程佇列（`work.queue` 的數量與最舊一筆的等待秒數）、帳本狀態、當日預算、待審候選、收件匣錯誤、未列管 commit 與自動提升。它唯讀、不含任何文字，也可在 Claude Code 中執行；記憶庫無法讀取時仍回報其他部分。
+`runtime-plan`／`runtime-apply` 把已審查的 commit 匯出成程式快照並建立專用虛擬環境（見[環境還原](restore.md#執行環境)），不需要 `--repo`。`hook-status` 以 `--config <hooks.json>`（預設 `<ClaudeX 根目錄>/claude-code/hooks.json`；根目錄為 `CLAUDEX_HOME`，未設定時 Windows 為 `%USERPROFILE%/.claudex`，見[環境還原](restore.md#執行環境)）讀取 Claude Code 自動沉澱的狀態：設定、允許清單、執行環境收據、記憶庫與 HEAD、提煉程序（`claude -p` 模式：是否存在、sha256、設定資料夾、登入狀態取自背景程序的受阻原因或最近一次 `distiller-check`；排程模式為 `{"mode": "scheduled", "login": "not-needed"}`）、各事件最後一筆紀錄、已驗證與實際的 Claude Code 版本、待辦、逾期、待送、失敗、受阻與延後數量、排程佇列（`work.queue` 的數量與最舊一筆的等待秒數）、帳本狀態、當日預算、待審候選、收件匣錯誤、未列管 commit 與自動提升。它唯讀、不含任何文字，也可在 Claude Code 中執行；記憶庫無法讀取時仍回報其他部分。`hooks.json` 本身不存在時表示尚未安裝，只回報這一點與安裝方式。欄位說明與不改真實宿主的沙箱做法見[環境還原](restore.md#hooksjson-欄位)。
 
 依擁有者 2026-11-30 的決定，新安裝以 Claude app 的排程任務提煉，不再需要 `distiller-login`：背景程序把通過門檻的工作停放進只含指標的佇列，排程會話以 `distill-next` 取得提示、以 `distill-submit` 送回模型的 JSON，候選在下一次排程執行後出現在 `review`。設定方式、指令與可直接貼上的排程提示見[排程提煉](scheduled-distill.md)。
 
