@@ -38,7 +38,7 @@ Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建
 
 ## 2026-11-28 續驗交付
 
-從公開願景版本 `cbc6114` 快轉接續。先於 [0995723](https://github.com/jaylooloomi/ClaudeX/commit/099572390c970b65d3188e941348902b8b511e0b) 固定合成任務、比較臂及評分；[928572f](https://github.com/jaylooloomi/ClaudeX/commit/928572f22546aad160027c903c0638b449a30b4c) 修正實驗中暴露的唯讀掛載故障。本次文件提交收錄工作者實際作答、匿名盲評、計量、41/41 完整回歸及 15 項具體前置條件。
+從公開願景版本 `cbc6114` 快轉接續。先於 [0995723](https://github.com/jaylooloomi/ClaudeX/commit/099572390c970b65d3188e941348902b8b511e0b) 固定合成任務、比較臂及文字版評分原則（評分程式與工具隨結果在 `6fd0252` 提交，不算事前登記）；[928572f](https://github.com/jaylooloomi/ClaudeX/commit/928572f22546aad160027c903c0638b449a30b4c) 修正實驗中暴露的唯讀掛載故障。本次文件提交收錄工作者實際作答、匿名盲評、計量、41/41 完整回歸及 15 項具體前置條件。
 
 - 真實 Dot 會話先用舊交付規則，提出長期修正後由獨立審查者核准，在下一份檔案自行讀到新版並核對實際 bytes。另一新 Dot 會話經 MCP stdio 取得相同新版本，也完成新檔的檢查。
 - 後續兩批共四份盲評初稿全通過，有經驗／空池組的重問分別為 0／2，修正次數均 0；真人主動時間與提供者總 Token 尚待獲准的實測環境。
@@ -48,7 +48,7 @@ Git CLI 的 HTTPS push 缺少登入；依當次授權使用 GitHub connector 建
 
 ## 2026-11-29 Windows 續驗
 
-修正 Windows LF／CRLF 庫識別與範例雜湊問題，完整回歸 43／43。現有 Windows 上用新建 Python 環境從固定的合成 Git 版本還原兩個檔案，核對雜湊並驗證重跑零安裝。Codex 0.144.6／0.164.0 原生工具通道皆通過提案、核准、同一及新會話讀回。0.164.0 的新模型會話自行讀取指定條目並驗證合成檔，通過 HOST-07，也通過 CASE-05 同一模型回合的新版讀回。本機 SSH／HTTPS 傳輸以及授權自架端點的備份復原通過 GIT-08／09。Codex 已驗證原生 hooks，Antigravity CLI 已驗證 stdio 與工具列舉。首版目前 80 項通過、5 項部分已測、7 項受阻。[Windows 續驗證據](docs/recheck-2026-11-29-windows.md)
+修正 Windows LF／CRLF 庫識別與範例雜湊問題，完整回歸 43／43。現有 Windows 上用新建 Python 環境從固定的合成 Git 版本還原兩個檔案，核對雜湊並驗證重跑零安裝。Codex 0.144.6／0.164.0 原生工具通道皆通過提案、核准、同一及新會話讀回。0.164.0 的新模型會話自行讀取指定條目並驗證合成檔，通過 HOST-07，也通過 CASE-05 同一模型回合的新版讀回。本機 SSH／HTTPS 傳輸以及授權自架端點的備份復原通過 GIT-08／09。Codex hooks 只在隔離後端以暫存測試 hook 通過，未接產品 hook，Codex 桌面自動沉澱尚未通過；Antigravity CLI 已驗證 stdio 與工具列舉。首版目前 80 項通過、5 項部分已測、7 項受阻。[Windows 續驗證據](docs/recheck-2026-11-29-windows.md)
 
 - Windows Codex 桌面完全重開後，原有對話已直接呼叫唯讀 ClaudeX MCP `search`、`get` 並核對來源及版本。明選對話亦透過 ClaudeX 在獨立測試庫驗證手動沉澱、候選送件及待審預覽。
 - 桌面隨附後端在獨立設定、合成資料下通過完成、壓縮前和明確糾正三種送件。已驗證手動／自動壓縮、重送去重及單次例外。日常桌面介面的掛鉤信任至實際送件仍待驗，HOST-05 維持部分已測。[桌面與後端分項證據](docs/recheck-2026-11-29-windows.md#codex-桌面唯讀查詢與手動沉澱) · [桌面接入與沉澱需求](docs/codex-desktop-distillation.md)
