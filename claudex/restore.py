@@ -226,6 +226,39 @@ def _before(path):
     return None if data is None else _digest(data)
 
 
+def _same_path(a, b):
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def _orphans(state, dest, destinations, operations):
+    """RESTORE-3: files that receipts say a restore put into dest and that the selected manifest no longer lists,
+    such as those of a newer revision when rolling back. Unchanged ones are removed on apply (with a backup); an
+    edited one is a local change and stays. Receipts from before receipts named their file are not listed."""
+    rows = []
+    folder = state / "receipts"
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+        try:
+            receipt = _json(_read(_absolute(path)) or b"{}")
+            if not isinstance(receipt, dict) or not isinstance(receipt.get("path"), str) \
+                    or not isinstance(receipt.get("root"), str) or not _same_path(receipt["root"], dest):
+                continue
+            target = _absolute(receipt["path"])
+            relative = target.relative_to(dest).as_posix()
+        except (ValueError, OSError):
+            continue
+        if relative.casefold() in destinations or not target.exists():
+            continue
+        destinations.add(relative.casefold())
+        actual = _before(target)
+        key = "orphan:" + relative
+        status = "remove" if actual in (receipt.get("installed"), receipt.get("pending")) else "local-changes"
+        rows.append({"id": key, "kind": "orphan", "destination": relative, "receipt_id": receipt.get("id"),
+                     "before": actual, "sha256": None, "status": status})
+        if status == "remove":
+            operations[key] = (target, None)
+    return sorted(rows, key=lambda r: r["destination"])
+
+
 def _plan_restore(repo, args, state):
     revision = args.get("revision", "")
     if not isinstance(revision, str) or not COMMIT.fullmatch(revision):
@@ -325,6 +358,7 @@ def _plan_restore(repo, args, state):
             status = "unavailable"
             row["reason"] = str(exc)
         row["status"] = status
+    records.extend(_orphans(state, dest, destinations, operations))
     return {"revision": revision, "destination": str(dest), "host": host,
             "host_version": host_version, "os": platform.system(), "arch": platform.machine(),
             "artifacts": str(_absolute(args["artifacts"])) if "artifacts" in args else None,
@@ -1301,12 +1335,14 @@ def dispatch(action, repo: Path, context: dict, args: dict):
         plan["repo"] = str(repo)
         plan["state"] = str(state)
         plan["plan_id"] = _digest(_packed(plan))
-        plan["ok"] = all(row["status"] in ("ready", "upgrade", "satisfied") for row in plan["items"])
+        plan["ok"] = all(row["status"] in ("ready", "upgrade", "satisfied", "remove") for row in plan["items"])
         if not apply:
             return plan
         if plan["plan_id"] != args.get("plan_id"):
             raise ValueError("review a fresh plan; inputs or destination changed")
-        completed = []
+        completed, removed = [], []
+        # Restore receipts name their file and destination, so a later rollback can find what this one installed.
+        where = {"root": plan["destination"]} if "revision" in plan else {}
         for row in plan["items"]:
             key = row["id"]
             if key not in ops:
@@ -1332,14 +1368,29 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                     if _before(backup) != row["before"]:
                         _atomic(backup, current)
                     row["backup"] = str(backup)
+                rec_path = _receipt(state, target)
+                if payload is None:  # an orphan: the backup above keeps it; then the file and its receipt go
+                    target.unlink()
+                    for parent in target.parents:
+                        if parent == Path(plan["destination"]) or not parent.is_relative_to(plan["destination"]):
+                            break
+                        with contextlib.suppress(OSError):
+                            parent.rmdir()
+                    rec_path.unlink(missing_ok=True)
+                    row["status"] = "removed"
+                    removed.append(key)
+                    continue
                 receipt = {"id": key, "installed": row["sha256"], "managed": row.get("managed"),
                            "revision": plan.get("revision"), "plan": plan["plan_id"]}
+                if where:
+                    receipt.update(where, path=str(target))
                 # Persist intent first. A crash between replacement and the final
                 # receipt leaves both reviewed hashes available for recovery.
-                rec_path = _receipt(state, target)
                 previous = _json(_read(rec_path) or b"{}")
                 intent = {"id": key, "installed": row["before"], "pending": row["sha256"],
                           "managed": previous.get("managed"), "pending_managed": row.get("managed")}
+                if where:
+                    intent.update(where, path=str(target))
                 _atomic(rec_path, _packed(intent))
                 _atomic(target, payload)
                 if _before(target) != row["sha256"]:
@@ -1352,6 +1403,8 @@ def dispatch(action, repo: Path, context: dict, args: dict):
                 row["reason"] = str(exc)
                 plan["ok"] = False
         plan["installed"] = completed
-        if completed or not plan["ok"]:
+        if "revision" in plan:
+            plan["removed"] = removed
+        if completed or removed or not plan["ok"]:
             _atomic(state / "logs" / (plan["plan_id"] + ".json"), _packed(plan))
         return plan

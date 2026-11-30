@@ -239,6 +239,43 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(blocked["installed"], [])
         self.assertEqual(guide.read_text(encoding="utf-8"), text)
 
+    def test_rollback_lists_and_removes_files_only_the_newer_revision_installed(self):
+        # RESTORE-3: receipts name the files this destination got; one the older manifest lacks is an orphan.
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["check-delivery", "checklist"])
+        extra = self.repo / "skills/extra/SKILL.md"
+        extra.parent.mkdir()
+        extra.write_bytes(b"# Extra\n")
+
+        def add(items):
+            items.append(dict(items[0], id="extra", source="skills/extra/SKILL.md", destination="skills/extra/SKILL.md",
+                              sha256=hashlib.sha256(b"# Extra\n").hexdigest()))
+        self.update(add)
+        newer = self.inputs["revision"]
+        self.assertEqual(self.plan_apply("restore", self.inputs)["installed"], ["extra"])
+        installed = self.env / "skills/extra/SKILL.md"
+        self.assertTrue(installed.is_file())
+
+        older = dict(self.inputs, revision=self.pin)
+        preview = self.cli("restore-plan", older)
+        self.assertTrue(preview["ok"])
+        self.assertEqual([(r["id"], r["status"]) for r in preview["items"]],
+                         [("check-delivery", "satisfied"), ("checklist", "satisfied"), ("orphan:skills/extra/SKILL.md", "remove")])
+        self.assertTrue(installed.is_file())
+        rollback = self.cli("restore-apply", dict(older, plan_id=preview["plan_id"]))
+        self.assertTrue(rollback["ok"])
+        self.assertEqual((rollback["installed"], rollback["removed"]), ([], ["orphan:skills/extra/SKILL.md"]))
+        self.assertFalse(installed.parent.exists())
+        self.assertEqual(Path(rollback["items"][2]["backup"]).read_bytes(), b"# Extra\n")
+        again = self.cli("restore-plan", older)
+        self.assertEqual([r["status"] for r in again["items"]], ["satisfied", "satisfied"])
+
+        # An orphan the owner edited stays in place for review.
+        self.assertEqual(self.plan_apply("restore", dict(self.inputs, revision=newer))["installed"], ["extra"])
+        installed.write_bytes(b"owner edits")
+        kept = self.plan_apply("restore", older, 1)
+        self.assertEqual(kept["items"][2]["status"], "local-changes")
+        self.assertEqual(installed.read_bytes(), b"owner edits")
+
     def test_crlf_skill_hashed_before_autocrlf_commit(self):
         # RESTORE-5: with autocrlf the author hashes the CRLF working file, while Git stores LF.
         self.git("config", "core.autocrlf", "true")
