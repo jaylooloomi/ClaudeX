@@ -21,7 +21,7 @@ from .pool import SCOPE
 from . import repository
 from .hook import ASYNC_EVENTS, HOST_TIMEOUT
 from .repository import MARKER, _parse_identity, git_bytes, require_memory
-from .runtime import RECEIPT as RUNTIME_RECEIPT, default_root, product_roots
+from .runtime import RECEIPT as RUNTIME_RECEIPT, default_root, product_roots, root_warnings
 
 HOSTS = ("codex", "claude-desktop", "antigravity", "claude-code")
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -957,6 +957,7 @@ def _plan_claude_code(repo, args, state):
         raise ValueError("expected the Claude Code settings.json")
     root = _absolute(args["root"]) if "root" in args else _absolute(default_root())
     _outside_git(root)
+    warnings = root_warnings(root)
     hooks_json = root / "claude-code" / "hooks.json"
     read_only, remove = _flag(args, "read_only"), _flag(args, "remove")
     mcp_scope = args.get("mcp_scope", "local")
@@ -1057,9 +1058,12 @@ def _plan_claude_code(repo, args, state):
             row["status"] = statuses[row["id"]] = "dependency-blocked"
             ops.pop(row["id"], None)
     mcp = None if launch is None else {"scope": mcp_scope, "launch": launch, **distiller}
-    return {"host": "claude-code", "settings": str(settings), "hooks_config": str(hooks_json), "root": str(root),
+    plan = {"host": "claude-code", "settings": str(settings), "hooks_config": str(hooks_json), "root": str(root),
             "commands": commands, "mcp": mcp, "module": module, "read_only": read_only, "remove": remove,
-            "items": rows}, ops
+            "items": rows}
+    if warnings:
+        plan["warnings"] = warnings
+    return plan, ops
 
 
 # ---- distiller login and check (design 4.3) ------------------------------------------------------------------

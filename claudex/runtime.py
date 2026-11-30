@@ -87,6 +87,22 @@ def default_root(env=None):
     return root / "claudex"
 
 
+def root_warnings(root, env=None):
+    """Design 4.1: refuse a root inside %LOCALAPPDATA%/Packages, the MSIX apps' own redirected folders. On Windows
+    any other root under %LOCALAPPDATA% gets a warning: Claude Desktop's Code tab, its hooks and its Bash tools
+    would see another folder there than the owner's terminal does."""
+    env = os.environ if env is None else env
+    local = env.get("LOCALAPPDATA")
+    if not local or not os.path.isabs(local):
+        return []
+    require(not within(root, Path(local) / "Packages"),
+            "keep the ClaudeX root out of %LOCALAPPDATA%/Packages, which MSIX apps such as Claude Desktop virtualize")
+    if os.name == "nt" and within(root, local):
+        return [f"the root {root} is under %LOCALAPPDATA% and may be virtualized for MSIX apps such as Claude Desktop;"
+                " prefer %USERPROFILE%/.claudex or set CLAUDEX_HOME"]
+    return []
+
+
 def product_roots(product=None):
     """The running product, plus the checkout that claudex/_origin.json records when it is a runtime snapshot.
     Checks that keep state, targets and memory out of the product cover every returned folder (design 4.1)."""
@@ -118,6 +134,7 @@ def _places(args, repo):
     require(not any(within(root, place) or within(place, root) for place in guarded),
             "keep the runtime root apart from the product, the checkout and the memory repository")
     require(not any((place / ".git").exists() for place in (root, *root.parents)), "keep the runtime root outside Git")
+    root_warnings(root)
     return checkout, root
 
 
@@ -279,6 +296,9 @@ def _plan(args, repo):
     plan = {"commit": commit, "tree": repository.git(checkout, "rev-parse", commit + "^{tree}"),
             "checkout": str(checkout), "root": str(root), "python": sys.executable, "interpreter": str(python),
             "files": len(files), "items": items}
+    warnings = root_warnings(root)
+    if warnings:
+        plan["warnings"] = warnings
     plan["plan_id"] = _digest(_json(plan))
     plan["ok"] = all(item["status"] in READY for item in items)
     return plan, {"files": files, "origin": origin, "pth": wanted, "digests": digests,

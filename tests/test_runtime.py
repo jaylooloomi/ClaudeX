@@ -82,6 +82,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.root.parent.exists())
         default = runtime.runtime_plan({"commit": self.first, "checkout": str(self.checkout)})
         self.assertTrue(within(default["items"][0]["destination"], self.base / "claudex-home"))
+        self.assertNotIn("warnings", default)
 
     def test_apply_installs_a_verified_snapshot_and_an_isolated_runtime(self):
         result = self.install(self.first)
@@ -291,6 +292,21 @@ class RuntimeTests(unittest.TestCase):
                 runtime.default_root({"USERPROFILE": "relative"})
         else:
             self.assertEqual(runtime.default_root(local), self.base / "xdg" / "claudex")
+
+    def test_plan_refuses_msix_package_folders_and_warns_under_localappdata(self):
+        local = self.base / "localappdata"
+        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "claudex"
+        for action in (runtime.runtime_plan, runtime.runtime_apply):
+            with self.assertRaisesRegex(ValueError, "Packages"):
+                action(self.args(self.first, root=str(packaged), plan_id="0" * 64))
+        plan = runtime.runtime_plan(self.args(self.first, root=str(local / "claudex")))
+        if os.name == "nt":
+            self.assertEqual(len(plan["warnings"]), 1)
+            self.assertIn("may be virtualized for MSIX apps such as Claude Desktop", plan["warnings"][0])
+        else:
+            self.assertNotIn("warnings", plan)
+        self.assertNotIn("warnings", runtime.runtime_plan(self.args(self.first)))
+        self.assertFalse(local.exists())
 
 if __name__ == "__main__":
     unittest.main()

@@ -238,7 +238,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.cli("adapter-plan", dict(self.inputs, allowlist=[{"root": str(self.project), "scope": "global"}]), code=1)
         self.cli("adapter-plan", dict(self.inputs, config=str(self.tmp / "other.json")), code=1)
 
-    def test_default_root_follows_claudex_home(self):
+    def test_default_root_follows_claudex_home_and_msix_folders_are_refused(self):
         # Design 4.1: without root the plan uses CLAUDEX_HOME (the profile's .claudex on Windows otherwise), never
         # %LOCALAPPDATA%, which MSIX apps such as Claude Desktop redirect for the processes they start.
         local, home = self.tmp / "localappdata", self.tmp / "claudex-home"
@@ -246,6 +246,15 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         inputs = {k: v for k, v in self.inputs.items() if k != "root"}
         plan = self.cli("adapter-plan", inputs, env=env)
         self.assertEqual((plan["root"], plan["hooks_config"]), (str(home), str(home / "claude-code" / "hooks.json")))
+        self.assertNotIn("warnings", plan)
+        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "claudex"
+        self.assertIn("Packages", self.cli("adapter-plan", dict(inputs, root=str(packaged)), code=1, env=env))
+        plan = self.cli("adapter-plan", dict(inputs, root=str(local / "claudex")), env=env)
+        if os.name == "nt":
+            self.assertEqual(len(plan["warnings"]), 1)
+            self.assertIn("may be virtualized for MSIX apps such as Claude Desktop", plan["warnings"][0])
+        else:
+            self.assertNotIn("warnings", plan)
         self.assertFalse(local.exists())
         self.assertFalse(home.exists())
         # The restore state and hook-status's hooks.json default to the same root.
