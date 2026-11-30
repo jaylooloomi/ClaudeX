@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import stat
 import tempfile
 import unicodedata
 from urllib.parse import urlsplit
@@ -303,12 +304,20 @@ def _diff(before, after):
     return "".join(difflib.unified_diff(pretty(before), pretty(after), "current", "proposal"))
 
 
+def _junction(path):
+    """RESTORE-7: Path.is_junction exists only from Python 3.12; the junction tag is read from lstat instead."""
+    try:
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
 def _target(repo, path):
     """A working-tree path whose every folder is a real one: no link or junction anywhere below the pool."""
     target, current = repo / path, repo
     for part in Path(path).parts:
         current = current / part
-        require(not current.is_symlink() and not current.is_junction(), "unsafe topic path")
+        require(not current.is_symlink() and not _junction(current), "unsafe topic path")
     require(target.resolve().is_relative_to(repo.resolve()), "unsafe topic path")
     return target
 
