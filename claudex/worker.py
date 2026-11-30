@@ -723,15 +723,15 @@ def _park(config, key, job, cursor, picked, item, now):
     path = state / "queue" / f"{name}.json"
     if not path.exists():
         _write(path, {"v": 1, "job": name, "session": key, "kind": job["kind"], "events": events, "cursor": frozen,
-                      "gate": picked["code"], "scope": item["scope"], "version": repository.head(Path(config["repo"])),
-                      "queued_at": now, "expires": now + QUEUE_TTL})
+                      "gate": picked["code"], "scope": item["scope"], "queued_at": now, "expires": now + QUEUE_TTL})
     distilled = {r.get("promptId") for r in picked["records"] if r.get("promptId")} if job["kind"] == "stop" else ()
     _advance(state, key, job, picked, distilled)
     return "done"
 
 
-def _rebuild(config, record):
-    """A parked job's window read again from its transcript: (job, picked, item, composed), or a drop code when the
+def _rebuild(config, record, version=None):
+    """A parked job's window read again from its transcript and the pool at version (default HEAD now, as claude -p
+    read it at call time): (job, picked, item, composed), or a drop code when the
     allowlist, the compaction prefix (design 3.12) or the gates no longer pass, or the source cannot be read.
     A Git timeout, the memory lock or an unavailable pool raises as in the worker's _attempt: the job stays queued."""
     job = {"kind": record["kind"], "events": record["events"]}
@@ -743,7 +743,7 @@ def _rebuild(config, record):
         if not picked["passed"]:
             return picked["code"]
         submitted = _cursor(config["state"], record["session"])["submitted"]
-        return job, picked, item, _compose(config, job, picked, item, submitted, record["version"])
+        return job, picked, item, _compose(config, job, picked, item, submitted, version)
     except ValueError as exc:
         if str(exc).startswith(RETRYABLE) or str(exc).startswith(UNAVAILABLE):
             raise
@@ -823,6 +823,8 @@ def distill_next(config, limit=3, config_path=None, now=None):
             dropped.append({"job": record["job"], "code": _drop(config, path, record, built, now)["code"]})
         else:
             jobs.append({"job": record["job"], "kind": record["kind"], "prompt": built[3]["text"]})
+            if record.get("served") != built[3]["version"]:  # distill-submit checks the answer against this HEAD
+                _write(path, dict(record, served=built[3]["version"]))
     config_path = Path(config_path or runtime.default_root() / "claude-code" / "hooks.json")
     submit_command = (f"'{Path(sys.executable).as_posix()}' -I -m claudex --config '{config_path.as_posix()}' "
                       "distill-submit --file -")
@@ -854,7 +856,7 @@ def distill_submit(config, name, output, now=None):
     if now >= record["expires"]:
         return _drop(config, path, record, "expired", now)
     try:
-        built = _rebuild(config, record)
+        built = _rebuild(config, record, record.get("served"))
     except ValueError as exc:  # the job stays queued, as the worker keeps a job on a Git timeout or a blocked pool
         code = _held(config, exc, now)
         return {"job": name, "status": "blocked" if code == "pool-unavailable" else "deferred", "code": code,

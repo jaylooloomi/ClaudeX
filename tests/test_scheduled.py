@@ -60,7 +60,7 @@ class ParkTest(ScheduledBase):
         self.assertEqual(path.stem, record["job"])
         self.assertEqual((record["kind"], record["session"], record["scope"], record["gate"]),
                          ("stop", "s1", "project:m1-demo", "g1"))
-        self.assertEqual(record["version"], repository.head(self.repo))
+        self.assertNotIn("version", record)  # the pool is read when distill-next runs, as claude -p read it at call time
         self.assertEqual(record["cursor"], {"stop": 0, "handoff": 0, "distilled": []})
         self.assertEqual(record["events"][0]["transcript"], str(self.transcript))
         self.assertEqual(record["expires"], record["queued_at"] + worker.QUEUE_TTL)
@@ -247,6 +247,28 @@ class SubmitTest(ScheduledBase):
         self.assertEqual(len(worker.distill_next(self.config, config_path=self.config_path, now=320.0)["jobs"]), 1)
         self.assertEqual(worker.distill_submit(self.config, path.stem, answer, now=330.0)["status"], "submitted")
         self.assertIsNone(self.status()["blocked"])
+
+    def test_the_pool_is_read_at_run_time_not_when_the_job_was_parked(self):
+        self.park_stop("p1", at=100.0)
+        self.park_stop("p2", at=1000.0)
+        first, second = sorted(self.queue(), key=lambda p: json.loads(p.read_text("utf-8"))["queued_at"])
+        answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
+        (event,) = worker.distill_submit(self.config, first.stem, answer, now=1200.0)["candidates"]
+        # The owner approves it after the second job was parked, as claude -p would have seen at call time.
+        owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:m1-demo"]}
+        digest = worker.pool.dispatch("preview", self.repo, owner, {"event_id": event})["digest"]
+        worker.pool.dispatch("approve", self.repo, owner, {"event_id": event, "digest": digest})
+        head, entry = repository.head(self.repo), self.record(event)["entry"]["id"]
+        (job,) = worker.distill_next(self.config, config_path=self.config_path, now=1300.0)["jobs"]
+        related = next(line for line in job["prompt"].splitlines() if line.startswith("Related approved entries: "))
+        self.assertIn(entry, related)
+        # The HEAD the prompt was built from is kept for distill-submit; the queue stays text-free.
+        self.assertEqual(json.loads(second.read_text("utf-8"))["served"], head)
+        self.assert_text_free(self.state)
+        update = test_distill.candidate(target_id=entry, title="Verify exports and columns before reporting")
+        result = worker.distill_submit(self.config, second.stem, dict(answer, candidates=[update]), now=1400.0)
+        self.assertEqual((result["status"], result["rejected"], len(result["candidates"])), ("submitted", [], 1))
+        self.assertEqual(self.record(result["candidates"][0])["base"], head)
 
     def test_invalid_answers_are_rejected_and_recorded(self):
         self.park_stop()
