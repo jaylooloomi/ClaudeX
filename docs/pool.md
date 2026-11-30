@@ -70,6 +70,22 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp` 與 `inbox` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
+### 不可見字元的範圍
+
+所有通道（CLI、MCP、收件匣、Claude Code 背景程序）的候選欄位、評審紀錄與回饋文字都以同一條規則檢查。以下範圍會被拒絕，錯誤為「invisible or control character in candidate fields」（回饋為「… in feedback fields」），訊息不會回顯原文：
+
+| 範圍 | 內容 |
+|---|---|
+| U+0000–U+001F（`\n`、`\t` 除外） | C0 控制字元，錯誤為「control character in <欄位>」 |
+| U+0080–U+009F | C1 控制字元，包括 U+0085（NEL） |
+| U+200B–U+200F | 零寬空格、零寬非連接、零寬連接（ZWJ，U+200D）、LRM、RLM |
+| U+202A–U+202E | 雙向嵌入與覆寫 |
+| U+2066–U+2069 | 雙向隔離 |
+
+- **ZWJ emoji 會被拒**：👩‍💻、👨‍👩‍👧 這類組合 emoji 以 U+200D 連接，因此整筆候選會被拒絕。請改用單一 emoji（例如 💻）或文字描述。單一碼位的 emoji 與一般中日韓文字不受影響。
+- **U+2028／U+2029 會被接受**：行分隔符與段落分隔符不在拒絕範圍內。寫入主題檔時以 ` `／` ` 跳脫，讓每個條目維持單行；`review-plan` 也以 `\uXXXX` 顯示，審查者看得到它們。
+- 其他未列出的格式字元（例如 U+00AD 軟連字號、U+FEFF）不在拒絕範圍內，審查時請留意差異。
+
 ## Commit 紀錄
 
 ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、回饋、回饋撤銷、自動提升、回復、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`），以及每一次自動提升（`auto_promotions`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。

@@ -32,6 +32,8 @@ claudex --repo "$pool" preview --json '{"event_id":"demo-verify-1"}'
 
 `init` 建立入口檔 `CLAUDE.md`／`AGENTS.md`、規範 `RULES.md`、精簡索引 `MEMORY.md` 與 `.gitignore`；條目依類型存到 `preferences/`、`rules/`、`workflows/` 或 `experiences/<主領域>/`（見[記憶審查](pool.md)）。舊版記憶庫可用 `layout-migrate` 遷移（見 [Git 流程](git.md#版面遷移)）。
 
+候選欄位拒絕控制字元、零寬字元與雙向控制字元，所以含零寬連接字元（U+200D）的組合 emoji（例如 👩‍💻）會被拒；U+2028／U+2029 會接受，寫入時跳脫顯示。完整範圍見[不可見字元的範圍](pool.md#不可見字元的範圍)。
+
 核對差異、來源、scope、基準版本，將上一個輸出的 `digest` 代入下一個指令。待審候選較多時可改用批次審查：`review-plan` 列出所有候選，`review` 一次送出決定；在真正的主控台執行 `claudex --repo "$pool" review` 會逐筆詢問，在 Git Bash 或管線中則以 `--file`／`--json` 提供 `{"decisions":[...]}`。`pending`、`review-plan` 與 `review` 會先收取 `inbox/` 的候選檔，結果的 `inbox` 欄位列出收件報告與錯誤。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
 
 ```sh
