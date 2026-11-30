@@ -312,6 +312,34 @@ class SearchTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.call("search", args)
 
+    def test_loose_query_order_and_exclusions_across_rank_tiers(self):
+        # BENCH-1 moved task fit and exclusions out of SQL; the order stays matched terms, task fit, weight, ID.
+        self.save("checks", [
+            record("a-both", body="Check output review."),  # two matched terms
+            record("b-both-excluded", body="Check output review.", excludes="draft, prototype run"),
+            record("c-fit", applies="prototype delivery"), record("d-plain"), record("e-plain"),
+            record("f-tagged", tags=["output"]), record("g-scope", scope="project:other"),
+        ])
+        def ids(**args):
+            return [r["id"] for r in self.call("search", {"query": "output review", **args})["results"]]
+        self.assertEqual(ids(), ["a-both", "b-both-excluded", "f-tagged", "c-fit", "d-plain"])
+        self.assertEqual(ids(task="prototype run"), ["a-both", "c-fit", "f-tagged", "d-plain", "e-plain"])
+        self.assertEqual(ids(task="prototype run", limit=2), ["a-both", "c-fit"])
+        self.assertEqual(ids(task="a prototype runner"), ["a-both", "b-both-excluded", "c-fit", "f-tagged", "d-plain"])
+        self.assertEqual(ids(task="draft", limit=10), ["a-both", "f-tagged", "c-fit", "d-plain", "e-plain"])
+
+    def test_task_fit_reads_indexed_applicability_words(self):
+        # BENCH-1: a loose task query fits every candidate; tokenizing each applies text per query cost
+        # about 90 ms at 10,000 entries, so fit counts words stored at index time instead.
+        self.save("checks", [record(f"n-{i:02d}", applies=f"delivery area{i:02d}" + (" review" if i % 4 else ""))
+                             for i in range(12)])
+        self.call("reindex", {})
+        for context in (self.owner, {**self.owner, "read_only": True}):
+            with patch.object(search, "words", wraps=search.words) as tokenize:
+                found = self.call("search", {"query": "output", "task": "delivery review", "limit": 3}, context)
+            self.assertEqual([r["id"] for r in found["results"]], ["n-01", "n-02", "n-03"])
+            self.assertLessEqual(tokenize.call_count, 1)  # the task itself, never a candidate's applies
+
     def test_legacy_topic_with_raw_separator_is_searchable(self):
         # Older writers left U+2028/U+2029 raw inside the front matter JSON.
         item = record("legacy", title="Delivery\u2028file check", why="Older\u2029writer")
@@ -406,19 +434,23 @@ class SearchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.call("search", {"query": "delivery"})
 
-    def test_v1_index_file_is_never_consulted(self):
+    def test_older_index_files_are_never_consulted(self):
         # A v1 index covered memory/ and rules/ only: at the same HEAD it would hide the new directories.
+        # A v2 index has no applicability words (BENCH-1), so every task would fit nothing.
         self.save("tone", [record("tone", "tone", type="preference")], folder="preferences")
-        stale = repository.private_dir(self.repo) / "search-v1.sqlite3"
-        with closing(sqlite3.connect(stale)) as conn:
-            search._schema(conn)
-            conn.execute("INSERT INTO metadata VALUES('version',?)", (repository.head(self.repo),))
-            conn.commit()
-        before = stale.read_bytes()
-        for context in ({**self.owner, "read_only": True}, self.owner):
-            self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"}, context)["results"]], ["tone"])
-        self.assertEqual(stale.read_bytes(), before)
-        self.assertEqual(search.INDEX_FILE, "search-v2.sqlite3")
+        for name in ("search-v1.sqlite3", "search-v2.sqlite3"):
+            stale = repository.private_dir(self.repo) / name
+            with closing(sqlite3.connect(stale)) as conn:
+                search._schema(conn)
+                conn.execute("INSERT INTO metadata VALUES('version',?)", (repository.head(self.repo),))
+                conn.commit()
+            before = stale.read_bytes()
+            for context in ({**self.owner, "read_only": True}, self.owner):
+                self.assertEqual([r["id"] for r in self.call("search", {"query": "delivery"}, context)["results"]],
+                                 ["tone"])
+            self.assertEqual(stale.read_bytes(), before)
+            search.forget()
+        self.assertEqual(search.INDEX_FILE, "search-v3.sqlite3")
 
     def test_domains_filter_matches_primary_and_related_domains(self):
         # An entry without domains matches no domain filter, not even general: that name only

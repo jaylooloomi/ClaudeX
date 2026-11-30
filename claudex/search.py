@@ -26,7 +26,8 @@ _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
 MAX_QUERY_TERMS = 256
 # The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
 # claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
-INDEX_FILE = "search-v2.sqlite3"
+# A v2 file has no applicability words (BENCH-1), so it is never opened either.
+INDEX_FILE = "search-v3.sqlite3"
 # RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
 _MEMORY = {}
 _MEMORY_LOCK = threading.Lock()
@@ -106,7 +107,8 @@ def _schema(conn):
         CREATE TABLE IF NOT EXISTS entries (
             id TEXT PRIMARY KEY, path TEXT REFERENCES topics ON DELETE CASCADE,
             scope TEXT NOT NULL, status TEXT NOT NULL, stamp TEXT NOT NULL,
-            excluded TEXT NOT NULL, data TEXT NOT NULL
+            excluded TEXT NOT NULL, data TEXT NOT NULL,
+            applies TEXT NOT NULL  -- the applicability's words, space-separated (BENCH-1)
         );
         CREATE INDEX IF NOT EXISTS entry_path ON entries(path);
         CREATE TABLE IF NOT EXISTS terms (
@@ -131,9 +133,10 @@ def _insert_entry(conn, path, entry):
     ref = entry.get("code_ref")
     if ref and entry["scope"] != "project:" + ref["repo"]:
         raise ValueError("code references require the matching project scope")
-    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", (
+    # Task fit reads these stored words, so a query never tokenizes each candidate's applicability.
+    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?)", (
         entry["id"], path, entry["scope"], entry["status"], stamp,
-        _exclusions(entry), json.dumps(entry, ensure_ascii=False),
+        _exclusions(entry), json.dumps(entry, ensure_ascii=False), " ".join(words(entry["applies"])),
     ))
     weights = {}
     # A match in tags, title or stated applicability outranks a passing mention.
@@ -186,23 +189,31 @@ def _domains_arg(args):
     return pool.domains(args["domains"])
 
 
-def _excluded(excludes, task):
+def _exclusion_test(task):
+    """A test of an entry's exclusions against one task context, memoized per exclusions text."""
     # Exclusions are literal context labels or phrases, separated by comma/semicolon.
     # Free-form applicability and why are also returned for host judgement.
-    if not task:
-        return False
     context = unicodedata.normalize("NFKC", task).casefold()
-    phrases = re.split(r"[,;，；\n]+", excludes)
-    for phrase in phrases:
-        term = unicodedata.normalize("NFKC", phrase).casefold().strip()
-        if not term:
-            continue
-        if re.search(fr"[{_CJK}]", term):
-            if term in context:
-                return True
-        elif re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", context):
-            return True
-    return False
+    seen = {}
+
+    def excluded(excludes):
+        if excludes not in seen:
+            seen[excludes] = False
+            for phrase in re.split(r"[,;，；\n]+", excludes):
+                term = unicodedata.normalize("NFKC", phrase).casefold().strip()
+                # A phrase that is not even a substring of the context cannot match: skip its pattern.
+                if not term or term not in context:
+                    continue
+                if re.search(fr"[{_CJK}]", term) or re.search(
+                        r"(?<!\w)" + re.escape(term) + r"(?!\w)", context):
+                    seen[excludes] = True
+                    break
+        return seen[excludes]
+    return excluded
+
+
+def _excluded(excludes, task):
+    return bool(task) and _exclusion_test(task)(excludes)
 
 
 def _freshness(entry, context):
@@ -249,7 +260,7 @@ def _lookup(conn, action, args, context, version):
         limit = args.get("limit", 5)
         if type(limit) is not int or not 1 <= limit <= 10:
             raise ValueError("limit must be 1 to 10")
-        conn.create_function("excluded_here", 1, lambda s: _excluded(s, task))
+        conn.create_function("excluded_here", 1, _exclusion_test(task))
         where = " AND ".join(conditions)
         rows = conn.execute(
             f"SELECT e.path,e.data FROM entries e WHERE {where} AND NOT excluded_here(e.excluded) "
@@ -282,21 +293,7 @@ def _lookup(conn, action, args, context, version):
         params.extend(domains)
     ranked = []
     if terms and scopes:
-        terms_sql = ",".join("?" for _ in terms)
-        conditions.append(f"t.word IN ({terms_sql})")
-        where = " AND ".join(conditions)
-        # Fetch payloads only after scope, status, time and task exclusions.
-        conn.create_function("excluded_here", 1, lambda s: _excluded(s, task + " " + query))
-        order = "count(*) DESC, sum(t.weight) DESC, e.id"
-        if task:
-            task_words = words(task)
-            conn.create_function("task_fit", 1, lambda applies: len(words(applies) & task_words))
-            order = "count(*) DESC, task_fit(json_extract(e.data,'$.applies')) DESC, sum(t.weight) DESC, e.id"
-        sql = f"""SELECT e.path,e.data FROM terms t JOIN entries e USING(id)
-                  WHERE {where} AND NOT excluded_here(e.excluded)
-                  GROUP BY e.id ORDER BY {order} LIMIT ?"""
-        ranked = [(path, json.loads(data)) for path, data in
-                  conn.execute(sql, [*params, *terms, limit])]
+        ranked = _rank(conn, conditions, params, terms, task, query, limit)
     if action == "export":
         sections = [
             f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
@@ -312,6 +309,41 @@ def _lookup(conn, action, args, context, version):
     if len(found) > len(terms):
         result["truncated_terms"] = len(found) - len(terms)
     return result
+
+
+def _rank(conn, conditions, params, terms, task, query, limit):
+    """Rank by matched terms, then task fit, then term weight, then ID, skipping task exclusions.
+    BENCH-1: SQL only counts and filters. Task fit runs over the applicability words stored at index
+    time and exclusions over the candidates that can still reach the limit; payloads are read for the
+    kept entries only, so a loose query stays cheap."""
+    marks = ",".join("?" for _ in terms)
+    applies = ",e.applies" if task else ""
+    rows = conn.execute(
+        f"""SELECT e.id,h.hits,h.weight,e.excluded{applies} FROM
+            (SELECT id,count(*) AS hits,sum(weight) AS weight FROM terms WHERE word IN ({marks}) GROUP BY id) h
+            JOIN entries e USING(id) WHERE {" AND ".join(conditions)}""", [*terms, *params]).fetchall()
+    excluded = _exclusion_test(task + " " + query)
+    task_words = words(task)
+    rows.sort(key=lambda r: -r[1])
+    keep, start = [], 0
+    # A tier of equal matched-term counts is ordered on its own; a later tier never outranks it.
+    while start < len(rows) and len(keep) < limit:
+        end = start
+        while end < len(rows) and rows[end][1] == rows[start][1]:
+            end += 1
+        tier = sorted(rows[start:end], key=(lambda r: (-len(task_words.intersection(r[4].split())), -r[2], r[0]))
+                      if task else (lambda r: (-r[2], r[0])))
+        for row in tier:
+            if len(keep) == limit:
+                break
+            if not excluded(row[3]):
+                keep.append(row[0])
+        start = end
+    if not keep:
+        return []
+    found = {ident: (path, json.loads(data)) for ident, path, data in conn.execute(
+        f"SELECT id,path,data FROM entries WHERE id IN ({','.join('?' for _ in keep)})", keep)}
+    return [found[ident] for ident in keep]
 
 
 def _historical(repo, context, args):
