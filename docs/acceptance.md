@@ -12,11 +12,11 @@
 python3 -m claudex --version
 python3 acceptance/demo.py
 python3 -B -m unittest discover -s tests -v
-python3 acceptance/prototype.py --ui-python /usr/bin/python3
+python3 acceptance/git_transports.py --out /absolute/new-record.json
 python3 -m benchmarks.retrieval
 ```
 
-`acceptance/demo.py` 只建立新合成庫。欲保留資料，可加 `--keep-new /absolute/new-test-pool`。安裝、建庫、連接、歷史沉澱、設定 MCP 及人工審查請依[操作手冊](usage.md)。規格內部允許替代技術，採 Python 標準函式庫與系統 Git，免公共服務或套件註冊表。Git 是正式版本；索引可重建。宿主負責理解自然語言、動態選取經驗。外部材料按來源、版本及授權進候選，宿主讀取經驗並不取得新的外部操作權限。
+`acceptance/git_transports.py` 在一個新暫存資料夾內以 loopback 重跑 GIT-08 的 HTTPS、SSH 與 GIT-09 的備份還原，需要 Git for Windows 隨附的 openssl 與 Windows OpenSSH sshd。原型與 M4 實測需要宿主與擁有者操作，步驟見 [M4 擁有者實測套件](m4-owner-kit.md)。`acceptance/demo.py` 只建立新合成庫。欲保留資料，可加 `--keep-new /absolute/new-test-pool`。安裝、建庫、連接、歷史沉澱、設定 MCP 及人工審查請依[操作手冊](usage.md)。規格內部允許替代技術，採 Python 標準函式庫與系統 Git，免公共服務或套件註冊表。Git 是正式版本；索引可重建。宿主負責理解自然語言、動態選取經驗。外部材料按來源、版本及授權進候選，宿主讀取經驗並不取得新的外部操作權限。
 
 ## 產品與整合證據
 
@@ -61,7 +61,9 @@ Windows 換機尚無乾淨實機。Windows 的合成 SSH／HTTPS 及自架備份
 
 評分核對工作項、基準與變更後算式、兩個備選方案及取捨、實際測試與證據層級、未知與排除範圍。原始結果含可執行檢查及金額，B 兩組各自通過。這個樣本中取用記憶多用 23 秒，同樣達標，未觀察到節省時間或減少糾正。實驗各臂只有一次，參與者不同、輸出語言不同、控制組讀到了評分條件。Token 採 tiktoken 0.12.0 cl100k_base 對存檔全文計數；模型整次呼叫包含隱藏推理及工具流量的用量未知。[A 使用紀錄](../acceptance/runs/a-assisted.md) · [B 使用紀錄](../acceptance/runs/b-assisted.md) · [B 對照紀錄](../acceptance/runs/b-control.md)
 
-原型案例經 CLI 取用 `test-prototype` 與 `check-delivery`，理由為需要驗證互動及交付檔。Qt 5.15.15 的實際按鈕收到兩次離屏滑鼠事件後，詳細資訊依序隱藏、顯示、隱藏。修正交付規則後驗證相同 ID 的新 commit，檔案 1,372 bytes；轉換成本估算目標時命中另一條方法。Chromium 的本機啟動器缺少執行檔，臨時 headless 元件下載收到 HTTP 403，因此使用 VM 已有的 Qt。這是測試程序驅動的可點原型；實際使用者對版面、風格的主觀驗收仍需本人操作。[驗收程式](../acceptance/prototype.py) · [可操作原型](../acceptance/reading_room.py)
+原型案例經 CLI 取用 `test-prototype` 與 `check-delivery`，理由為需要驗證互動及交付檔。Qt 5.15.15 的實際按鈕收到兩次離屏滑鼠事件後，詳細資訊依序隱藏、顯示、隱藏。修正交付規則後驗證相同 ID 的新 commit，檔案 1,372 bytes；轉換成本估算目標時命中另一條方法。Chromium 的本機啟動器缺少執行檔，臨時 headless 元件下載收到 HTTP 403，因此使用 VM 已有的 Qt。這是測試程序驅動的可點原型；實際使用者對版面、風格的主觀驗收仍需本人操作。[可操作原型](../acceptance/reading_room.py)
+
+上段的「交付物」是把現成的 `reading_room.py` 複製過去（ACC-6），不是 Agent 做出來的原型，因此不算 S2.4 證據。2026-11-30 起 [acceptance/prototype.py](../acceptance/prototype.py) 改為準備兩個任務資料夾（Claude Code 做原型、另一宿主做估算），核對宿主自己交付的 `prototype.html`、`estimate.json` 與各自寫回的待審教訓，複製的檔案會被判定失敗。跨宿主實際執行仍待擁有者，見 [M4 擁有者實測套件](m4-owner-kit.md#跨宿主的兩種任務s24)。
 
 ## 檢索效能
 
@@ -74,3 +76,15 @@ Windows 換機尚無乾淨實機。Windows 的合成 SSH／HTTPS 及自架備份
 | 10,000 | 4.76 ms | 1,189.17 ms | 16.40 ms | 1,509,004 | 263 |
 
 兩個有答案的查詢在三種規模下都命中全部人工標註的條目，無答案查詢回傳空集合，未見越界。10,000 條時全量掃描 p95 為 660.14 ms，第一次建索引的冷查詢較慢；已有索引的互動查詢符合事前 p95 <250 ms 的門檻。此小型標註集無法推論陌生專案的語意召回率。[門檻及重現方法](../benchmarks/README.md) · [含 p50/p95 的原始數據](../benchmarks/results.json)
+
+## 傳輸與備份的原始紀錄
+
+GIT-08、GIT-09 在 11-29 改為通過時只有文字敘述（ACC-2）。2026-11-30 補上 [acceptance/git_transports.py](../acceptance/git_transports.py)，並在同一台 Windows（Python 3.14.2、Git 2.52.0、OpenSSL 3.5.4、Windows OpenSSH sshd 9.5p1）重跑，原始輸出存於 [git-transports-2026-11-30.json](../acceptance/runs/git-transports-2026-11-30.json)。這是重跑的新紀錄，不是 11-29 那次的原始輸出；11-29 的 SHA 無法再核對。
+
+| 項目 | 2026-11-30 重跑結果 |
+|---|---|
+| GIT-08 HTTPS | `git http-backend` 經 Python TLS 提供。推送、全新 `connect`、端點與條目 SHA 一致，遠端健康檢查為 matching commit；錯誤 CA 被拒且未留下半成品 |
+| GIT-08 SSH | Windows OpenSSH sshd 只監聽 127.0.0.1，暫時 ED25519 金鑰。推送與全新 `connect` SHA 一致；錯誤主機金鑰、未授權用戶端金鑰皆被拒且未留下半成品 |
+| GIT-09 備份 | bundle 放在只授權目前帳號的資料夾，還原到新 bare 端點並通過 `git fsck --strict`。雙向 TLS 拒絕無用戶端憑證；唯讀用戶端讀到相同 SHA 但推送被拒，端點不變；授權用戶端可推送；待審候選未隨備份搬移 |
+
+HOST-07 的模型會話紀錄仍只有文字，需要擁有者以自己的 Codex 登入重跑才能補存，Agent 不碰 `~/.codex`。
