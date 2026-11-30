@@ -91,7 +91,12 @@ def _default_state(environ):
     """<ClaudeX root>/hooks for a configuration without state_dir; the root comes from runtime.default_root, imported
     only on this path so a configured hook loads no more than before."""
     from .runtime import default_root
-    return os.path.join(default_root(environ), "hooks")
+    try:
+        return os.path.join(default_root(environ), "hooks")
+    except (ValueError, RuntimeError):
+        # A relative CLAUDEX_HOME or no profile folder: still leave the record, beside the user's home if any.
+        home = environ.get("USERPROFILE") or environ.get("HOME") or os.path.expanduser("~")
+        return os.path.join(home, ".claudex", "hooks")
 
 
 class _Run:

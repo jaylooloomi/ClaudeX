@@ -182,6 +182,11 @@ class HookTest(unittest.TestCase):
         self.assertEqual([(r["event"], r["phase"]) for r in rows if r.get("mode") == "probe"],
                          [("SessionEnd", "start"), ("SessionEnd", "end")])
         self.assertFalse(self.local.exists())
+        # A relative CLAUDEX_HOME cannot name the root; the record still lands under the user's home.
+        self.env["CLAUDEX_HOME"] = "relative-home"
+        self.config.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.call("Stop", self.payload("Stop")), (0, b""))
+        self.assertEqual(ends(self.home / ".claudex" / "hooks" / "log"), [("Stop", "end", "error", "config-invalid")])
 
     def test_recursion_guard_and_bad_arguments_end_quietly(self):
         class Untouchable:
