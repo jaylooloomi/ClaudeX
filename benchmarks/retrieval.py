@@ -24,7 +24,8 @@ GOLD = {
 GRANT = {"actor": "owner", "scopes": ["global", "project:studio"]}
 # BENCH-1: every synthetic body holds these words, so ranking, task fit and exclusion run over every
 # authorized entry instead of a few exact title matches. All fixture entries weigh the same, so the
-# expected order is by ID; every seventh entry carries the "archived batch 3" exclusion.
+# expected order is by task fit, then ID: every fifth entry's applicability also names review, and every
+# seventh entry carries the "archived batch 3" exclusion.
 LOOSE = [
     {"query": "inspect output decision"},
     {"query": "inspect the output and retain the decision", "task": "synthetic development review"},
@@ -42,7 +43,9 @@ def sample(i):
     return {"id": f"sample-{i:05d}", "topic": f"topic-{i // 50:04d}", "type": "lesson",
             "status": "active", "scope": scope, "title": title, "tags": [],
             "body": f"{title}. Inspect the output and retain the justified decision.",
-            "applies": "synthetic development", "excludes": f"archived batch {i % 7}",
+            # Each entry has its own applies and excludes text, so no per-text memo collapses the work.
+            "applies": f"synthetic development area{i:05d}" + (" review" if i % 5 == 0 else ""),
+            "excludes": f"archived batch {i % 7}; legacy import{i:05d}",
             "why": "Support repeatable review.",
             "source_ref": f"fixture-{i}", "evidence": f"Synthetic check {i} passed.",
             "approved_at": "2026-11-28T10:00:00Z", "proposed_at": "2026-11-28T09:00:00Z"}
@@ -124,7 +127,10 @@ def measure(repo, size, token_count):
         matched = [s for s in map(sample, range(size)) if s["scope"] in GRANT["scopes"] and terms & search.words(
             " ".join((s["title"], s["body"], s["why"], s["applies"], *s["tags"])))]
         context = case.get("task", "") + " " + case["query"]
-        expected = sorted(s["id"] for s in matched if not search._excluded(s["excludes"], context))[:5]
+        task = search.words(case.get("task", ""))
+        expected = [s["id"] for s in sorted(
+            (s for s in matched if not search._excluded(s["excludes"], context)),
+            key=lambda s: (-len(search.words(s["applies"]) & task), s["id"]))][:5]
         latencies = []
         for _ in range(10):
             elapsed, data = timed(lambda: search.dispatch("search", repo, GRANT, case))

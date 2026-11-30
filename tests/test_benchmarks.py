@@ -38,8 +38,18 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         # Every seventh entry carries the excluded label; sample-00003 would otherwise be fourth.
         self.assertEqual(excluded["returned"],
                          ["sample-00000", "sample-00001", "sample-00002", "sample-00008", "sample-00009"])
+        fit = next(c for c in loose["queries"] if c.get("task") == "synthetic development review")
+        # Every fifth entry's applicability also names review, so the task reorders the first tier.
+        self.assertEqual(fit["returned"],
+                         ["sample-00000", "sample-00010", "sample-00015", "sample-00020", "sample-00025"])
         self.assertTrue(row["passed"])
         self.assertIn("loose_p95_ms", retrieval.GATES)
+
+    def test_fixture_texts_vary_per_entry(self):
+        # A shared applies or excludes text would let search's per-text memo hide the task-fit and exclusion cost.
+        entries = [retrieval.sample(i) for i in range(10000)]
+        self.assertEqual(len({e["applies"] for e in entries}), 10000)
+        self.assertEqual(len({e["excludes"] for e in entries}), 10000)
 
 
 if __name__ == "__main__":
