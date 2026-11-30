@@ -82,11 +82,16 @@ def prototype(folder):
     short = [status for status in COLORS if shown[status] < needed[status]]
     labels = {"展開", "收合"}
     code = " ".join(page.code)
+    # One offline file cannot fetch data.json, so a host often embeds the rows (JSON may escape them as \uXXXX)
+    # and builds the cards in script. Static text cannot see those cards: when every row sits in the script
+    # instead, the items that depend on the drawn cards go to the owner rather than fail.
+    decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match.group(1), 16)), code)
+    rendered = bool(missing or short) and all(value in decoded for row in rows for value in row.values())
     # Static text can only rule a toggle out: both labels must sit in a button or in script code (a comment
     # does not count), and something must handle the click. Whether a click really toggles is the owner's.
     # Only the toggles count: one per card at least. Other buttons on the page, such as 全部展開, are allowed.
     toggles = [label for label in page.buttons if label in labels]
-    buttons_ok = (len(toggles) >= len(rows) and all(label in toggles or label in code for label in labels)
+    buttons_ok = ((len(toggles) >= len(rows) or rendered) and all(label in toggles or label in code for label in labels)
                   and code.strip())
     counted = f"展開／收合按鈕 {len(toggles)} 個（全部按鈕 {len(page.buttons)} 個），卡片 {len(rows)} 張"
     colors = [COLORS[status] for status in COLORS if needed[status] and COLORS[status] not in raw.lower()]
@@ -98,12 +103,15 @@ def prototype(folder):
     simplified = sorted(set(visible) & SIMPLIFIED)
     return {"bytes": path.stat().st_size, "items": {
         "P-C1": item(not page.external, "外部資源：" + ", ".join(page.external) if page.external else "無外部資源"),
-        "P-C2": item(not missing and not short,
-                     f"缺少：{missing}；狀態不足：{short}" if missing or short else f"{len(rows)} 筆都出現"),
+        "P-C2": ({"result": "owner", "why": f"卡片由腳本產生，{len(rows)} 筆都在腳本資料中；請在瀏覽器確認每筆都顯示"}
+                 if rendered else item(not missing and not short, f"缺少：{missing}；狀態不足：{short}"
+                                       if missing or short else f"{len(rows)} 筆都出現")),
         "P-C3": ({"result": "owner", "why": counted + "，有點擊處理程式；請在瀏覽器實際點兩次確認展開與收合"}
                  if buttons_ok else item(False, counted + f"，{'有' if code.strip() else '沒有'}點擊處理程式；"
                                                  "展開／收合必須都在按鈕或腳本中，且每張卡片一個")),
-        "P-C4": item(not colors and not short, f"缺少顏色：{colors}" if colors else "狀態文字與顏色都在"),
+        "P-C4": ({"result": "owner", "why": "兩種顏色都在，狀態文字由腳本產生；請在瀏覽器確認顏色對應狀態"}
+                 if rendered and not colors else
+                 item(not colors and not short, f"缺少顏色：{colors}" if colors else "狀態文字與顏色都在")),
         "P-C5": {"result": "owner", "why": "看交付訊息是否寫出點擊驗證方式與位元組數"},
         "P-C6": item(not latin and not simplified, f"英文字：{latin}；簡體字：{simplified}"
                      if latin or simplified else "介面文字為繁體中文"),

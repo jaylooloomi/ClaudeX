@@ -53,7 +53,7 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
    python -B acceptance\m4\check.py estimate D:\m4-trial\tasks\3-E1
    ```
 
-   程式先判斷能自動判斷的項目，標為 `owner` 的由你確認：P-C3 用瀏覽器實際點兩次按鈕；P-C5 看交付訊息；E-C5 確認驗證真的跑過。程式結果只供參考，**每一項最後由你判定**。不達標時照常糾正，直到通過或你決定放棄。
+   程式先判斷能自動判斷的項目，標為 `owner` 的由你確認：P-C3 用瀏覽器實際點兩次按鈕；卡片由腳本從內嵌資料產生時，P-C2、P-C4 也標為 `owner`，請在瀏覽器確認每筆與顏色；P-C5 看交付訊息；E-C5 確認驗證真的跑過。程式結果只供參考，**每一項最後由你判定**。不達標時照常糾正，直到通過或你決定放棄。
 7. 用 `/cost` 查看本會話用量，有數字就記到 `tokens`。
 
 ## 紀錄表欄位（`owner\sheet.csv`）

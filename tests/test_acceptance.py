@@ -73,6 +73,21 @@ def prototype_html(data, buttons=("展開", "收合"), extra=""):
             f"<body><main>{cards}</main><script>{script_text}</script></body></html>")
 
 
+def rendered_html(data):
+    """The same page as a host often writes it offline: data embedded as a script array, cards built in script."""
+    script_text = ("const items=" + json.dumps(data["items"]) + ";"
+                   "const main=document.querySelector('main');for(const row of items){"
+                   "const card=document.createElement('article');const b=document.createElement('button');"
+                   "b.textContent='展開';const d=document.createElement('div');d.hidden=true;"
+                   "d.textContent=row['樓層']+'，'+row['狀態'];"
+                   "b.addEventListener('click',()=>{d.hidden=!d.hidden;b.textContent=d.hidden?'展開':'收合';});"
+                   "card.innerHTML='<h2>'+row['編號']+'</h2><p>'+row['樓層']+'</p><p class=\"s'+"
+                   "(row['狀態']==='可用'?'a':'b')+'\">'+row['狀態']+'</p>';card.append(b,d);main.append(card);}")
+    return ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>原型</title>'
+            "<style>.sa{color:#2f855a}.sb{color:#718096}</style></head>"
+            f"<body><main></main><script>{script_text}</script></body></html>")
+
+
 def estimate(hours=(6, 10, 4)):
     items = [{"name": name, "hours": h} for name, h in zip(("欄位對應", "匯出程式", "測試"), hours)]
     total = sum(hours)
@@ -182,6 +197,23 @@ class M4OwnerKit(unittest.TestCase):
         (folder / "prototype.html").write_text(dead, encoding="utf-8")
         report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
         self.assertEqual(report["P-C3"]["result"], "fail", report["P-C3"])
+
+    def test_prototype_check_leaves_script_built_cards_to_the_owner(self):
+        # One offline file cannot fetch data.json, so the cards are often built from an embedded array (here
+        # JSON-escaped). Static text cannot see them: the items it cannot judge go to the owner, not to fail.
+        folder = self.tmp / "proto-rendered"
+        shutil.copytree(self.task("P1"), folder)
+        data = json.loads((folder / "data.json").read_text(encoding="utf-8"))
+        (folder / "prototype.html").write_text(rendered_html(data), encoding="utf-8")
+        report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
+        self.assertEqual({k: v["result"] for k, v in report.items()},
+                         {"P-C1": "pass", "P-C2": "owner", "P-C3": "owner", "P-C4": "owner", "P-C5": "owner",
+                          "P-C6": "pass"})
+        # A row missing from the embedded data still fails.
+        data["items"].pop()
+        (folder / "prototype.html").write_text(rendered_html(data), encoding="utf-8")
+        report = script(self.env, M4 / "check.py", "prototype", folder)["items"]
+        self.assertEqual(report["P-C2"]["result"], "fail", report["P-C2"])
 
     def test_prototype_check_allows_buttons_besides_the_card_toggles(self):
         # A page-wide button such as 全部展開 or a filter is extra, not a broken per-card toggle.
