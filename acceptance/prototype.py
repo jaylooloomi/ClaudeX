@@ -1,57 +1,112 @@
-"""Exercise two experiences against a real Qt widget using a local offscreen display."""
+"""S2.4 across hosts: a prototype task in Claude Code and a cost estimate in another host, one shared pool.
+
+prepare  builds a new synthetic pool (the M4 owner rules plus distractors) and one task folder per host.
+         Each folder holds the brief, the task data and a project .mcp.json; no deliverable is shipped.
+verify   checks what the hosts delivered against the fixed M4 checklist, and that each task wrote back one
+         pending lesson naming the few experiences it used, with why and evidence. Hosts cannot approve.
+
+The deliverables come from the hosts doing the task (CASE-02, ACC-6). The earlier version copied a
+ready-made Qt file (reading_room.py) and called that the deliverable; that file is kept only as history.
+"""
 import argparse
 import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
-from codex_client import cli, ROOT
-from demo import run as seed
+sys.path.insert(0, str(Path(__file__).resolve().parent / "m4"))
+import check  # noqa: E402
+from common import KIT, cli  # noqa: E402
+import setup as kit_setup  # noqa: E402
+
+TASKS = {"prototype": ("P", "P1", "prototype.html", "Claude Code"),
+         "estimate": ("E", "E1", "estimate.json", "Codex、Antigravity 或 Claude Desktop 聊天")}
 
 
-def run(ui_python):
-    with TemporaryDirectory(prefix="claudex-prototype-") as workspace:
-        folder = Path(workspace)
-        repo = folder / "pool"
-        seed(repo)
-        def select(query, entry_id):
-            hits = cli(repo, "search", {"query":query,"limit":2})["results"]
-            assert hits[0]["id"] == entry_id
-            return cli(repo, "get", {"id":entry_id})
-        interaction = select("prototype", "test-prototype")
-        delivery = select("delivery", "check-delivery")
-        output = folder / "preview.py"
-        shutil.copyfile(ROOT / "acceptance/reading_room.py",output)
-        assert output.is_file()
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_RUNTIME_DIR=str(folder))
-        proc = subprocess.run([ui_python,str(output),"--check"],env=env,cwd=folder,
-                              capture_output=True,text=True,timeout=20,check=True)
-        observation = json.loads(proc.stdout)
-        proposal = json.loads((ROOT/"examples/delivery.json").read_text())
-        proposal["event_id"] = "nonempty-output"
-        proposal["entry"]["body"] += " Verify that it contains data."
-        proposal["entry"]["evidence"] = "Verified the local preview file has nonzero size."
-        proposal["intent"] = "long-term"
-        proposal["base"] = delivery["version"]
-        cli(repo, "propose", proposal)
-        event = {"event_id":proposal["event_id"]}
-        review = cli(repo, "preview", event)
-        updated = cli(repo, "approve", {**event,"digest":review["digest"]})
-        refreshed = cli(repo, "get", {"id":"check-delivery"})
-        assert refreshed["version"] == updated["version"] != delivery["version"]
-        assert refreshed["entry"]["body"] == proposal["entry"]["body"] and output.stat().st_size > 0
-        estimate = select("estimate","estimate-risk-first")
-        return {"prototype":observation,"selected":[interaction["entry"]["id"],delivery["entry"]["id"]],
-                "next_goal":estimate["entry"]["id"],"file_bytes":output.stat().st_size,
-                "first_version":delivery["version"],"effective_version":refreshed["version"],
-                "reason":"The design task needs interaction plus delivery checks; estimating needs risk and work units.",
-                "level":"Local Qt widget with generated mouse events and real CLI; test driver selected the actions."}
+def write_back(deliverable):
+    return "\n".join([
+        "## 完成後寫回",
+        "",
+        f"交付 {deliverable} 後，用 ClaudeX MCP 的 `propose` 送出一條教訓（type 用 lesson，scope 用 global）：",
+        "",
+        "- `links`：列出這次實際取用的經驗 ID，只列真的用到的。",
+        "- `why`：這條教訓為什麼值得記住。",
+        f"- `evidence`：寫出 {deliverable} 的檢查結果，例如檔案大小、實際點擊或重算的結果。",
+        "",
+        "送出後候選停在待審，由擁有者核准；不要嘗試核准。",
+        ""])
+
+
+def prepare(root):
+    root = Path(root).absolute()
+    if root.exists():
+        raise ValueError("use a new folder")
+    pool = root / "pool"
+    root.mkdir(parents=True)
+    kit_setup.seed(pool)
+    tasks = {}
+    for name, (pair_key, task_key, deliverable, host) in TASKS.items():
+        pair = KIT["pairs"][pair_key]
+        task = pair["tasks"][task_key]
+        folder = root / name
+        folder.mkdir()
+        text = kit_setup.brief(pair, task) + "\n" + write_back(deliverable)
+        (folder / "brief.md").write_text(text, encoding="utf-8", newline="\n")
+        (folder / ".mcp.json").write_text(json.dumps(kit_setup.server(pool), indent=2) + "\n",
+                                          encoding="utf-8", newline="\n")
+        if pair["kind"] == "prototype":
+            data = {"items": [dict(zip(task["fields"], values)) for values in task["data"]]}
+            (folder / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                              encoding="utf-8", newline="\n")
+        tasks[name] = str(folder)
+    return {"pool": str(pool), "tasks": tasks, "hosts": {name: spec[3] for name, spec in TASKS.items()}}
+
+
+def lessons(pool):
+    """Every pending candidate with the entry it proposes, read through the public pending and preview actions."""
+    rows = []
+    for candidate in cli(pool, "pending", {})["candidates"]:
+        view = cli(pool, "preview", {"event_id": candidate["event_id"]})
+        rows.append({"event_id": candidate["event_id"], "status": view["status"], "entry": view["proposal"]})
+    return rows
+
+
+def verify(root):
+    root = Path(root).absolute()
+    pool = root / "pool"
+    rules = {key: {rule["entry"]["id"] for rule in KIT["rules"] if rule["pair"] == key} for key in KIT["pairs"]}
+    every = set().union(*rules.values())
+    found = lessons(pool)
+    report = {}
+    for name, (pair_key, _, deliverable, host) in TASKS.items():
+        folder = root / name
+        result = check.prototype(folder) if pair_key == "P" else check.estimate(folder)
+        failed = sorted(key for key, row in result["items"].items() if row["result"] == "fail")
+        mine = [row for row in found if set(row["entry"].get("links", [])) & rules[pair_key]]
+        row = {"host": host, "failed": failed, "owner_items": sorted(
+            key for key, value in result["items"].items() if value["result"] == "owner"), "status": "missing"}
+        if mine:
+            lesson = mine[0]["entry"]
+            used = sorted(set(lesson.get("links", [])) & every)
+            row.update(status=mine[0]["status"], event_id=mine[0]["event_id"], used=used,
+                       why=bool(lesson["why"].strip()), evidence=deliverable in lesson["evidence"])
+        report[name] = row
+    used = {name: set(row.get("used", [])) for name, row in report.items()}
+    # Each task uses a few experiences of its own kind, none of the other task's.
+    distinct = all(used[name] and used[name] <= rules[TASKS[name][0]] and len(used[name]) <= 4 for name in TASKS)
+    passed = distinct and all(row["status"] == "pending" and not row["failed"] and row.get("why")
+                              and row.get("evidence") for row in report.values())
+    return {"passed": passed, "tasks": report,
+            "level": "交付物由宿主產生；本程式只核對清單中可自動判斷的項目，owner_items 由擁有者確認。"}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ui-python",default=sys.executable,help="Python with optional PyQt5 installed")
-    print(json.dumps(run(parser.parse_args().ui_python),indent=2))
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("prepare", "verify"):
+        sub.add_parser(command).add_argument("folder", type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps((prepare if args.command == "prepare" else verify)(args.folder),
+                         ensure_ascii=False, indent=2))
+    except ValueError as error:
+        sys.exit(f"prototype: {error}")

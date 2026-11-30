@@ -217,5 +217,86 @@ class M4OwnerKit(unittest.TestCase):
         self.assertEqual((blank["passed"], blank["complete"]), (False, False))
 
 
+class CrossHostTasks(unittest.TestCase):
+    """S2.4 (CASE-02, ACC-6): two different tasks on two hosts, each a real deliverable plus a written-back lesson."""
+
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.tmp = Path(work.name)
+        cls.env = hermetic_env(cls.tmp)
+        cls.prepared_root = cls.tmp / "s24"
+        cls.original = script(cls.env, PRODUCT / "acceptance" / "prototype.py", "prepare", cls.prepared_root)
+
+    def setUp(self):
+        # Seeding takes a minute; each test works on its own copy of the prepared folder.
+        self.root = self.tmp / self.id().rsplit(".", 1)[-1]
+        shutil.copytree(self.prepared_root, self.root)
+        def moved(path):
+            return str(self.root / Path(path).relative_to(self.prepared_root))
+        self.prepared = {"pool": moved(self.original["pool"]),
+                         "tasks": {name: moved(path) for name, path in self.original["tasks"].items()}}
+        self.pool = Path(self.prepared["pool"])
+
+    def write_back(self, name, used, evidence):
+        # What a host sends through MCP propose after its task; the owner approves later, never the host.
+        entry = {"id": f"s24-{name}-lesson", "topic": "lessons", "type": "lesson", "scope": "global",
+                 "title": f"{name} 任務的教訓", "body": "交付前先跑檢查。", "why": "這次檢查抓到漏掉的欄位。",
+                 "source_ref": f"s24-{name}-session", "applies": name, "excludes": "其他任務",
+                 "evidence": evidence, "links": used}
+        result = subprocess.run([sys.executable, "-B", "-m", "claudex", "--repo", str(self.pool), "propose",
+                                 "--file", "-"], input=json.dumps({"event_id": f"s24-{name}", "entry": entry}),
+                                cwd=PRODUCT, env=self.env, capture_output=True, text=True, encoding="utf-8",
+                                timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def deliver(self, prototype_text):
+        folders = {name: Path(path) for name, path in self.prepared["tasks"].items()}
+        data = json.loads((folders["prototype"] / "data.json").read_text(encoding="utf-8"))
+        (folders["prototype"] / "prototype.html").write_text(prototype_text(data), encoding="utf-8")
+        (folders["estimate"] / "estimate.json").write_text(json.dumps(estimate(), ensure_ascii=False),
+                                                           encoding="utf-8")
+        size = (folders["prototype"] / "prototype.html").stat().st_size
+        self.write_back("prototype", ["prototype-toggle-check", "delivery-size-report"],
+                        f"prototype.html {size} bytes，點兩次確認收合→展開→收合。")
+        self.write_back("estimate", ["estimate-rate", "csv-quote-test"], "estimate.json 的 cost = total_hours × 80。")
+
+    def test_prepare_gives_each_host_its_own_task_folder_against_one_pool(self):
+        tasks = self.original["tasks"]
+        self.assertEqual(sorted(tasks), ["estimate", "prototype"])
+        for folder in tasks.values():
+            server = json.loads((Path(folder) / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["claudex-m4"]
+            self.assertEqual(server["args"][server["args"].index("--repo") + 1], self.original["pool"])
+            self.assertIn("propose", (Path(folder) / "brief.md").read_text(encoding="utf-8"))
+        # Nothing ready-made: the prototype folder holds the data, never a deliverable.
+        self.assertFalse((Path(tasks["prototype"]) / "prototype.html").exists())
+
+    def test_verify_accepts_real_deliverables_and_distinct_written_back_lessons(self):
+        self.deliver(prototype_html)
+        report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
+        self.assertTrue(report["passed"], report)
+        self.assertEqual(report["tasks"]["prototype"]["used"], ["delivery-size-report", "prototype-toggle-check"])
+        self.assertEqual(report["tasks"]["estimate"]["used"], ["csv-quote-test", "estimate-rate"])
+        # Written back but only pending: the hosts cannot approve.
+        self.assertEqual({row["status"] for row in report["tasks"].values()}, {"pending"})
+
+    def test_verify_rejects_a_copied_file(self):
+        self.deliver(lambda data: (PRODUCT / "acceptance" / "reading_room.py").read_text(encoding="utf-8"))
+        report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
+        self.assertFalse(report["passed"])
+        self.assertIn("P-C2", report["tasks"]["prototype"]["failed"])
+
+    def test_verify_needs_a_lesson_from_each_task(self):
+        folders = {name: Path(path) for name, path in self.prepared["tasks"].items()}
+        data = json.loads((folders["prototype"] / "data.json").read_text(encoding="utf-8"))
+        (folders["prototype"] / "prototype.html").write_text(prototype_html(data), encoding="utf-8")
+        (folders["estimate"] / "estimate.json").write_text(json.dumps(estimate(), ensure_ascii=False),
+                                                           encoding="utf-8")
+        report = script(self.env, PRODUCT / "acceptance" / "prototype.py", "verify", self.root)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["tasks"]["prototype"]["status"], "missing")
+
+
 if __name__ == "__main__":
     unittest.main()
