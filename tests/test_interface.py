@@ -292,7 +292,8 @@ class InterfaceTests(unittest.TestCase):
         repository.git(checkout, "add", "--all")
         repository.git(checkout, "commit", "-qm", "Synthetic product")
         commit = repository.head(checkout)
-        env = dict(ENV, LOCALAPPDATA=str(self.repo.parent / "localappdata"))
+        env = dict(ENV, LOCALAPPDATA=str(self.repo.parent / "localappdata"),
+                   CLAUDEX_HOME=str(self.repo.parent / "claudex-home"))
         planned = self.claudex("runtime-plan", "--commit", commit, "--checkout", str(checkout), "--root", str(root), env=env)
         self.assertEqual(planned.returncode, 0, planned.stderr)
         plan = json.loads(planned.stdout)

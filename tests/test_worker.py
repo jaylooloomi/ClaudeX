@@ -38,14 +38,16 @@ class SpawnTest(Base):
     def test_environment_keeps_only_the_allowlist(self):
         source = {"SystemRoot": "C:/Windows", "Path": "C:/bin", "TEMP": "C:/t", "USERPROFILE": "C:/Users/u",
                   "https_proxy": "http://proxy:8080", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
-                  "ANTHROPIC_BASE_URL": "http://x", "GITHUB_TOKEN": "t", "PYTHONPATH": "C:/evil"}
+                  "ANTHROPIC_BASE_URL": "http://x", "GITHUB_TOKEN": "t", "PYTHONPATH": "C:/evil",
+                  "CLAUDEX_HOME": "D:/claudex-home"}
+        # CLAUDEX_HOME passes so the worker finds the same default root as the hook that started it.
         self.assertEqual(worker.environment(source),
                          {"SystemRoot": "C:/Windows", "PATH": "C:/bin", "TEMP": "C:/t", "USERPROFILE": "C:/Users/u",
-                          "HTTPS_PROXY": "http://proxy:8080", "CLAUDEX_WORKER": "1"})
+                          "HTTPS_PROXY": "http://proxy:8080", "CLAUDEX_HOME": "D:/claudex-home", "CLAUDEX_WORKER": "1"})
         self.assertEqual(set(worker.KEEP), {"SystemRoot", "windir", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP",
                                             "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
                                             "ProgramData", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-                                            "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"})
+                                            "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "CLAUDEX_HOME"})
         self.assertNotIn("CLAUDECODE", worker.environment())
 
     def test_spawn_starts_a_detached_windowless_pythonw(self):
@@ -79,8 +81,11 @@ class ConfigTest(Base):
         self.assertEqual(popen.call_args[0][0][0], str(Path(sys.executable).with_name("pythonw.exe")))
         local = dict(shared, state_dir=None)
         self.config_path.write_text(json.dumps(local), encoding="utf-8")
-        with patch.dict(worker.os.environ, {"LOCALAPPDATA": str(self.root / "local")}):
-            self.assertEqual(Path(worker.load(self.config_path)["state"]), self.root / "local" / "claudex" / "hooks" / key)
+        # Without state_dir the state follows the ClaudeX root (CLAUDEX_HOME here), never LOCALAPPDATA.
+        with patch.dict(worker.os.environ, {"LOCALAPPDATA": str(self.root / "local"),
+                                            "CLAUDEX_HOME": str(self.root / "claudex-home")}):
+            self.assertEqual(Path(worker.load(self.config_path)["state"]), self.root / "claudex-home" / "hooks" / key)
+            self.assertEqual(worker._log_dir(dict(local, log_dir=None)), self.root / "claudex-home" / "hooks" / "log")
         self.config_path.write_text(json.dumps({"mode": "capture"}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "invalid hooks config"):
             worker.load(self.config_path)

@@ -110,10 +110,10 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.inputs = {"host": "claude-code", "config": str(self.settings), "state": str(self.state),
                        "root": str(self.root), "allowlist": [{"root": str(self.project), "scope": "project:m1-demo"}]}
 
-    def cli(self, action, args, code=0, repo=True):
+    def cli(self, action, args, code=0, repo=True, env=ENV):
         command = [self.python, "-m", "claudex"] + (["--repo", str(self.repo)] if repo else [])
         proc = subprocess.run(command + [action, "--json", json.dumps(args)], text=True, encoding="utf-8",
-                              cwd=PRODUCT, env=ENV, stdin=subprocess.DEVNULL, capture_output=True)
+                              cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
         return json.loads(proc.stdout) if proc.stdout else proc.stderr
 
@@ -237,6 +237,24 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.cli("adapter-plan", inside, code=1)
         self.cli("adapter-plan", dict(self.inputs, allowlist=[{"root": str(self.project), "scope": "global"}]), code=1)
         self.cli("adapter-plan", dict(self.inputs, config=str(self.tmp / "other.json")), code=1)
+
+    def test_default_root_follows_claudex_home(self):
+        # Design 4.1: without root the plan uses CLAUDEX_HOME (the profile's .claudex on Windows otherwise), never
+        # %LOCALAPPDATA%, which MSIX apps such as Claude Desktop redirect for the processes they start.
+        local, home = self.tmp / "localappdata", self.tmp / "claudex-home"
+        env = dict(ENV, LOCALAPPDATA=str(local), CLAUDEX_HOME=str(home))
+        inputs = {k: v for k, v in self.inputs.items() if k != "root"}
+        plan = self.cli("adapter-plan", inputs, env=env)
+        self.assertEqual((plan["root"], plan["hooks_config"]), (str(home), str(home / "claude-code" / "hooks.json")))
+        self.assertFalse(local.exists())
+        self.assertFalse(home.exists())
+        # The restore state and hook-status's hooks.json default to the same root.
+        with mock.patch.dict(os.environ, {"CLAUDEX_HOME": str(home)}):
+            self.assertEqual(restore._state_for({}), home / "restore")
+        status = subprocess.run([self.python, "-m", "claudex", "--read-only", "hook-status"], text=True,
+                                encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+        self.assertEqual(status.returncode, 1)
+        self.assertIn(repr(str(home / "claude-code" / "hooks.json")), status.stderr)
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_mcp_registration_runs_add_json_in_the_root_and_records_the_previous_entry(self):

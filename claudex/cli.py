@@ -151,7 +151,8 @@ def main(argv=None):
     parser.add_argument("--digest", help="layout-migrate: apply the reviewed preview with this digest")
     parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed ClaudeX commit SHA")
     parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
-    parser.add_argument("--root", help="runtime-plan/apply: the install root (default: %%LOCALAPPDATA%%/claudex)")
+    parser.add_argument("--root", help="runtime-plan/apply: the install root "
+                                       "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
     parser.add_argument("--config", type=Path, help="mcp, hook-status: the Claude Code hooks.json")
     opts = parser.parse_args(argv)

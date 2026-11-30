@@ -23,8 +23,9 @@ class RuntimeTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="claudex-runtime-")
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
-        # Default locations must land in this temporary folder, never in the owner's %LOCALAPPDATA%.
-        patcher = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.base / "localappdata")})
+        # Default locations must land in this temporary folder, never in the owner's profile or %LOCALAPPDATA%.
+        patcher = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.base / "localappdata"),
+                                               "CLAUDEX_HOME": str(self.base / "claudex-home")})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.checkout = self.base / "checkout"
@@ -80,7 +81,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(plan, runtime.runtime_plan(self.args(self.first)))
         self.assertFalse(self.root.parent.exists())
         default = runtime.runtime_plan({"commit": self.first, "checkout": str(self.checkout)})
-        self.assertTrue(within(default["items"][0]["destination"], self.base / "localappdata" / "claudex"))
+        self.assertTrue(within(default["items"][0]["destination"], self.base / "claudex-home"))
 
     def test_apply_installs_a_verified_snapshot_and_an_isolated_runtime(self):
         result = self.install(self.first)
@@ -276,13 +277,20 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "apart"):
             runtime.dispatch("runtime-plan", self.root.parent, owner, self.args(self.first))
 
-    @unittest.skipUnless(os.name == "nt", "the default root is %LOCALAPPDATA% on Windows")
-    def test_default_root_is_localappdata_claudex(self):
-        self.assertEqual(runtime.default_root({"LOCALAPPDATA": "C:\\Users\\Synthetic\\AppData\\Local"}),
-                         Path("C:/Users/Synthetic/AppData/Local/claudex"))
-        with self.assertRaisesRegex(ValueError, "LOCALAPPDATA"):
-            runtime.default_root({"LOCALAPPDATA": "relative"})
-
+    def test_default_root_is_claudex_home_then_the_profile_folder(self):
+        # CLAUDEX_HOME wins on every OS. Windows otherwise takes %USERPROFILE%/.claudex, never %LOCALAPPDATA%,
+        # which MSIX apps such as Claude Desktop redirect for the processes they start.
+        local = {"LOCALAPPDATA": "C:\\Users\\Synthetic\\AppData\\Local", "XDG_STATE_HOME": str(self.base / "xdg")}
+        self.assertEqual(runtime.default_root(dict(local, CLAUDEX_HOME=str(self.base / "home"))), self.base / "home")
+        with self.assertRaisesRegex(ValueError, "CLAUDEX_HOME"):
+            runtime.default_root({"CLAUDEX_HOME": "relative"})
+        if os.name == "nt":
+            self.assertEqual(runtime.default_root(dict(local, USERPROFILE="C:\\Users\\Synthetic")),
+                             Path("C:/Users/Synthetic/.claudex"))
+            with self.assertRaisesRegex(ValueError, "USERPROFILE"):
+                runtime.default_root({"USERPROFILE": "relative"})
+        else:
+            self.assertEqual(runtime.default_root(local), self.base / "xdg" / "claudex")
 
 if __name__ == "__main__":
     unittest.main()

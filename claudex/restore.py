@@ -159,8 +159,7 @@ def _state_for(args):
     if "state" in args:
         state = _absolute(args["state"])
     else:
-        base = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME")
-        state = _absolute((Path(base) if base else Path.home() / ".local/state") / "claudex/restore")
+        state = _absolute(default_root() / "restore")
     _outside_git(state)
     if state == state.parent or any(p.is_relative_to(state) or state.is_relative_to(p) for p in product_roots()):
         raise ValueError("use a dedicated private state directory")

@@ -79,7 +79,7 @@ class CaptureTest(unittest.TestCase):
         self.transcript.parent.mkdir(parents=True)
         self.records = []
         self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), LOCALAPPDATA=str(self.root / "local"),
-                        CLAUDE_PROJECT_DIR=str(self.demo))
+                        CLAUDEX_HOME=str(self.root / "claudex-home"), CLAUDE_PROJECT_DIR=str(self.demo))
         for name, value in (("WATCHDOG", dict.fromkeys(hook.WATCHDOG, 60.0)),):
             patcher = patch.object(hook, name, value)
             patcher.start()

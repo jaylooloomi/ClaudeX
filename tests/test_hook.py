@@ -60,9 +60,11 @@ class HookTest(unittest.TestCase):
         self.transcript.write_text(
             transcript_line("user", "u-1", None, "請把輸出檔名改成小寫", cwd)
             + transcript_line("assistant", "a-1", "u-1", "已改成小寫。", cwd), encoding="utf-8")
-        # A configuration without a usable state_dir logs under LOCALAPPDATA: keep it in this folder.
-        self.local = self.base / "local"
-        self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), LOCALAPPDATA=str(self.local))
+        # A configuration without a usable state_dir logs under the ClaudeX root: keep it in this folder, and keep
+        # LOCALAPPDATA here too so a fallback to it would show.
+        self.local, self.claudex_home = self.base / "local", self.base / "claudex-home"
+        self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), LOCALAPPDATA=str(self.local),
+                        CLAUDEX_HOME=str(self.claudex_home))
         patcher = patch.object(hook, "WATCHDOG", dict.fromkeys(hook.WATCHDOG, 60.0))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -155,7 +157,7 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(set(row), {"t", "event", "run", "phase", "status", "error", "codes", "events", "ms"})
             return [(r["event"], r["phase"], r["status"], r["error"]) for r in rows]
 
-        default = self.local / "claudex" / "hooks" / "log"
+        default = self.claudex_home / "hooks" / "log"
         self.config.unlink()
         self.assertEqual(self.call("UserPromptSubmit", self.payload("UserPromptSubmit", prompt="以後不要用 tabs")),
                          (0, b""))
@@ -172,6 +174,14 @@ class HookTest(unittest.TestCase):
         self.assertEqual(ends(self.log_dir), [("SessionEnd", "end", "error", "config-invalid"),
                                               ("PreCompact", "end", "error", "config-invalid")])
         self.assertEqual(len(ends(default)), 2)
+        # A valid configuration without state_dir logs under the ClaudeX root too, never under LOCALAPPDATA.
+        self.write_config(mode="probe", state_dir=None)
+        self.assertEqual(self.call("SessionEnd", self.payload("SessionEnd")), (0, b""))
+        rows = [json.loads(line) for path in default.glob("hook-*.jsonl")
+                for line in path.read_text(encoding="ascii").splitlines()]
+        self.assertEqual([(r["event"], r["phase"]) for r in rows if r.get("mode") == "probe"],
+                         [("SessionEnd", "start"), ("SessionEnd", "end")])
+        self.assertFalse(self.local.exists())
 
     def test_recursion_guard_and_bad_arguments_end_quietly(self):
         class Untouchable:

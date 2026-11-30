@@ -12,13 +12,13 @@ import tempfile
 import time
 import uuid
 
-from . import cli, distill, inbox, layout, pool, repository, session
+from . import cli, distill, inbox, layout, pool, repository, runtime, session
 
 
 # Design 3.6: everything else (CLAUDECODE, CLAUDE_CODE_*, ANTHROPIC_BASE_URL, unrelated tokens) stays behind.
 KEEP = ("SystemRoot", "windir", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
         "APPDATA", "LOCALAPPDATA", "ProgramData", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
+        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "CLAUDEX_HOME")
 DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 STUCK = 15 * 60
@@ -50,13 +50,17 @@ def environment(source=None):
     return env
 
 
+def _state_dir(config):
+    """state_dir, or <ClaudeX root>/hooks as the hooks use (runtime.default_root; CLAUDEX_HOME passes in KEEP)."""
+    return config.get("state_dir") or str(runtime.default_root() / "hooks")
+
+
 def load(config_path):
-    """hooks.json; without "state" the folder is Line 6a's <state_dir or %LOCALAPPDATA%/claudex/hooks>/<repo key>."""
+    """hooks.json; without "state" the folder is Line 6a's <state_dir or <ClaudeX root>/hooks>/<repo key>."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     pool.require(isinstance(config, dict) and isinstance(config.get("repo"), str), "invalid hooks config")
     if not config.get("state"):
-        root = config.get("state_dir") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
-                                                       "claudex", "hooks")
+        root = _state_dir(config)
         repo = os.path.normcase(os.path.realpath(config["repo"]))
         config["state"] = os.path.join(root, hashlib.sha256(repo.encode("utf-8")).hexdigest()[:16])
     pool.require(isinstance(config["state"], str) and isinstance(config.get("runtime", ""), str), "invalid hooks config")
@@ -761,9 +765,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
 
 
 def _log_dir(config):
-    root = config.get("state_dir") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
-                                                   "claudex", "hooks")
-    return Path(config.get("log_dir") or os.path.join(root, "log"))
+    return Path(config.get("log_dir") or os.path.join(_state_dir(config), "log"))
 
 
 def _last_events(config):

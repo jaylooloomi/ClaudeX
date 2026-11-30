@@ -69,11 +69,21 @@ def _env():
 
 
 def default_root(env=None):
-    """%LOCALAPPDATA%/claudex on Windows (XDG_STATE_HOME or ~/.local/state elsewhere)."""
+    """The ClaudeX root: CLAUDEX_HOME on every OS when set; otherwise %USERPROFILE%/.claudex on Windows, which MSIX
+    apps such as Claude Desktop do not redirect for the processes they start (they do %LOCALAPPDATA%), and
+    XDG_STATE_HOME/claudex or ~/.local/state/claudex elsewhere (design 4.1)."""
     env = os.environ if env is None else env
-    base = env.get("LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME")
+    if env.get("CLAUDEX_HOME"):
+        root = Path(env["CLAUDEX_HOME"])
+        require(root.is_absolute(), "set CLAUDEX_HOME to an absolute folder")
+        return root
+    if os.name == "nt":
+        root = (Path(env["USERPROFILE"]) if env.get("USERPROFILE") else Path.home()) / ".claudex"
+        require(root.is_absolute(), "set USERPROFILE to an absolute folder")
+        return root
+    base = env.get("XDG_STATE_HOME")
     root = Path(base) if base else Path.home() / ".local" / "state"
-    require(root.is_absolute(), "set LOCALAPPDATA to an absolute folder")
+    require(root.is_absolute(), "set XDG_STATE_HOME to an absolute folder")
     return root / "claudex"
 
 

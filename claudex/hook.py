@@ -87,6 +87,13 @@ def _options(argv):
     return opts if "config" in opts and (opts.get("worker") or opts.get("event") in WATCHDOG) else None
 
 
+def _default_state(environ):
+    """<ClaudeX root>/hooks for a configuration without state_dir; the root comes from runtime.default_root, imported
+    only on this path so a configured hook loads no more than before."""
+    from .runtime import default_root
+    return os.path.join(default_root(environ), "hooks")
+
+
 class _Run:
     """One hook call. Its records hold hashes, codes and timings, never prompt or transcript text."""
 
@@ -100,8 +107,7 @@ class _Run:
 
     def open(self, config, data):
         """The allowlist matched; from here on the call leaves a start and an end record."""
-        root = config.get("state_dir") or os.path.join(
-            self.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "claudex", "hooks")
+        root = config.get("state_dir") or _default_state(self.environ)
         self.config, self.root, self.log_dir = config, root, config.get("log_dir") or os.path.join(root, "log")
         ids = {"session": data.get("session_id"), "prompt": data.get("prompt_id")}
         self.record.update(mode=config["mode"], **{k: _key(v) if isinstance(v, str) else None for k, v in ids.items()})
@@ -125,7 +131,7 @@ class _Run:
             named = None
         named = named if isinstance(named, dict) else {}
         root = named.get("state_dir") if isinstance(named.get("state_dir"), str) and named["state_dir"] else (
-            os.path.join(self.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "claudex", "hooks"))
+            _default_state(self.environ))
         log_dir = named.get("log_dir")
         self.log_dir = log_dir if isinstance(log_dir, str) and log_dir else os.path.join(root, "log")
 
