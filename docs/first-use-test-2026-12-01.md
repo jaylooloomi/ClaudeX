@@ -1,0 +1,212 @@
+# ClaudeX 首次使用者實測報告（2026-12-01）
+
+受測版本：`m1a-storage-foundation` 分支 HEAD `943a837`（claudex 0.1.0）。
+測試計畫：`D:/claudex-m1/firstuse/plan.md`、`D:/claudex-m1/firstuse/cases.json`；測試資料：`D:/claudex-m1/firstuse/data/`；執行紀錄：`D:/claudex-m1/firstuse/run/A`（FU-01～FU-50）、`D:/claudex-m1/firstuse/run/B`（FU-51～FU-65）。
+
+## 1. 目的與方法
+
+- **目的**：用「第一次接觸 ClaudeX 的人」的角度，檢查只照文件操作時，產品行為與文件能不能讓人正確預期結果，並找出新手會卡住的地方。
+- **撰寫者**：一個首次使用 ClaudeX 的 Agent。只讀 README.md、docs/usage.md、docs/pool.md、docs/git.md、docs/restore.md、docs/scheduled-distill.md、07-final-goal.md，以及 `--help` 的輸出；沒有讀程式碼、測試或 Git 歷史。FU-51～FU-65 由第二位首次使用者審閱後補上。
+- **預測先鎖定**：65 個案例的預測結果，都在執行任何 ClaudeX 動作（`--help` 除外）之前寫好，並在 2026-12-01 00:37:38（+08:00）把 `plan.md`、`cases.json` 的 sha256 與資料清單雜湊寫進 `predictions.lock`。
+- **雜湊檢查**：兩次執行開始前都檢查過（`lock_ok: true`）。撰寫本報告時重新計算，`plan.md` 為 `381ea4e4…b28fdb2`、`cases.json` 為 `c3de4a38…e28f763`，與鎖定值相同，預測在執行後未被修改。
+- **沙箱**：兩次執行都在拋棄式沙箱內進行（`run/A`、`run/B`）。HOME、USERPROFILE、CLAUDEX_HOME、LOCALAPPDATA 都指到沙箱內，Git 身分用合成設定，並 unset CLAUDECODE。沒有碰 `C:/Users/User/.claudex`、`~/.claude`、`~/.claude.json`、`D:/claudex-m1/pool`、`D:/claudex-m1/demo`。FU-65 刻意在產品 checkout 內測試，結束後產品 repo 的 `git status` 只有原本就有的 `?? .claude/`。
+- **判讀方式**：比對結束碼、關鍵欄位、Git／檔案狀態。不符的案例由三位評審各自判斷原因（產品問題、文件不足、預測錯誤、計畫錯誤、環境），再給最終判定。
+
+## 2. 總覽
+
+| 項目 | 數量 |
+|---|---|
+| 案例總數 | 65 |
+| 符合預測（match） | 60 |
+| 不符預測（mismatch） | 5（FU-12、FU-21、FU-43、FU-47、FU-62） |
+| 無法執行（blocked） | 0 |
+| 判定為真正的產品問題 | 0 |
+| 已修正 | 0 |
+| 延後處理 | 0（真正的產品問題為 0；文件與易用性建議見第 7 節） |
+
+依預測信心分類的準確率：
+
+| 信心 | 案例數 | 符合 | 不符 | 準確率 |
+|---|---|---|---|---|
+| high | 16 | 16 | 0 | 100% |
+| medium | 38 | 34 | 4（FU-12、FU-21、FU-47、FU-62） | 89.5% |
+| low | 11 | 10 | 1（FU-43） | 90.9% |
+| 合計 | 65 | 60 | 5 | 92.3% |
+
+注意：「符合」只代表實際行為與預測一致。有幾個符合的案例，在執行時先修正了測試輔助或計畫步驟才得到結果（FU-21 前置、FU-56、FU-60、FU-65，見第 5 節）。
+
+## 3. 全部案例
+
+| ID | 名稱 | 預測 | 實際 | 判定 |
+|---|---|---|---|---|
+| FU-01 | 版本與說明 | claudex 0.1.0、exit 0；--help 列 43 個動作；search/approve --help 只印全域說明 | 相同；兩個子命令 --help 都印相同的全域 usage | 符合 |
+| FU-02 | init 建立新記憶庫；重跑冪等 | changed:true、檔案齊全、1 commit、main、inbox_scopes [global]；重跑 changed:false | 完全相符 | 符合 |
+| FU-03 | init 拒絕不安全位置 | 三種位置都非零拒絕、不留半安裝目錄 | 三次 exit 1，目錄皆未建立；非空目錄的訊息未直接說「非空」 | 符合 |
+| FU-04 | health 與 status | exit 0；檢查通過；HEAD、main、無遠端 | healthy、clean、remote null、main | 符合 |
+| FU-05 | hosts 偵測宿主 | exit 0，含 OS、架構、宿主、待驗證能力 | Windows／AMD64，偵測到 4 個宿主（經 PATH），能力 unverified | 符合 |
+| FU-06 | propose 英文範例＋重送冪等 | 兩次同狀態；pending 1；preview 含 digest；仍 1 commit | 相符 | 符合 |
+| FU-07 | 同事件不同內容被拒 | 非零拒絕、preview 不變 | exit 1「event already exists with different contents」 | 符合 |
+| FU-08 | 核准前查無；錯誤 digest | search 空、get 找不到；錯誤 digest 非零、不建 commit | 相符 | 符合 |
+| FU-09 | 正確 digest 核准、讀回、重送 | +1 commit；search/get 命中；重送不增 | 相符；作者 ClaudeX local | 符合 |
+| FU-10 | 中文條目與中文查詢 | 四個查詢都命中 | 四個都命中，UTF-8 正常 | 符合 |
+| FU-11 | 超長正文（59 KB） | propose/approve exit 0；search 回精簡摘要 | 相符；search 輸出 1314 bytes | 符合 |
+| FU-12 | 正文含 U+2028 | 非零拒絕、不建候選 | exit 0，候選進入 pending | **不符** |
+| FU-13 | 一般 emoji；ZWJ emoji | 一般接受；ZWJ 被拒 | 相符 | 符合 |
+| FU-14 | Windows 保留名作 topic／domain | 三者非零拒絕 | 相符，未產生 con.md/aux.md | 符合 |
+| FU-15 | 壞 ID、缺 entry | 非零、pending 不增 | 相符 | 符合 |
+| FU-16 | 多餘欄位、cc- 前綴 | 非零拒絕 | 相符 | 符合 |
+| FU-17 | 壞 JSON、不存在檔案、--json 與 --file 並用 | 非零、無 traceback；並用 exit 2 | 相符；不存在檔案只印原始 [Errno 2] | 符合 |
+| FU-18 | 密鑰樣式文字 | 非零拒絕、不回顯 | 相符 | 符合 |
+| FU-19 | unclassified 不可核准 | propose 0、approve 非零 | 相符 | 符合 |
+| FU-20 | scope 隔離 | 預設拒絕 project:demo；明列後可用；只有 project:demo 查得到 | 相符 | 符合 |
+| FU-21 | review-plan＋review 批次 | ok:true；cat-1 核准 +1 commit | exit 1、ok:false；cat-1 error「method requires handoff details」；0 commit | **不符** |
+| FU-22 | review 無效批次、return | 整批拒絕；return 後 returned；缺 why 非零 | 相符 | 符合 |
+| FU-23 | 收件匣各種檔案 | 有效收件、壞檔留原處、密鑰隔離、重放不增 | 完全相符 | 符合 |
+| FU-24 | 收件匣候選核准落地 | 落在 experiences/operations/inbox-topic.md | 相符 | 符合 |
+| FU-25 | import 批次含壞資料 | imp-1、imp-3 待審，imp-2 失敗 | 相符（exit 1、ok:false） | 符合 |
+| FU-26 | index、export、domains 過濾 | 只含 global；過濾正確；get 帶 domains 被拒 | 相符 | 符合 |
+| FU-27 | 查詢參數邊界 | 各邊界非零或空結果；無 traceback | 相符 | 符合 |
+| FU-28 | get 指定歷史版本 | 完整 SHA 取回；短 SHA 非零 | 相符 | 符合 |
+| FU-29 | feedback、feedback-list、feedback-revert | +1 commit、email 被拒、revert 新 commit、歷史保留 | 相符；revert 後 feedback-list 變空，非顯示「已撤銷」 | 符合 |
+| FU-30 | 停用條目後查不到 | search 0、get 找不到、MEMORY.md 不列 | 相符 | 符合 |
+| FU-31 | revert-preview／revert | +1 commit、再度命中、第二次被拒 | 相符 | 符合 |
+| FU-32 | --read-only | 讀取 0；propose 拒絕；layout-migrate 只預覽 | 相符（propose exit 2） | 符合 |
+| FU-33 | CLAUDECODE 防護 | 讀取 0；寫入類 exit 2 | 相符 | 符合 |
+| FU-34 | 手動 commit 與髒工作樹 | health 非零列檔名；commit 後 0；列 unlisted_commits | 相符 | 符合 |
+| FU-35 | 無遠端的 sync／health remote | 只報本機；push 非零 | 相符 | 符合 |
+| FU-36 | 設定 bare 遠端並 push | 四欄預覽；push 後兩邊 SHA 相同 | 相符 | 符合 |
+| FU-37 | connect 第二副本並同步 | 自動合併兩父；最終 HEAD 相同 | 相符 | 符合 |
+| FU-38 | 同 topic 同步衝突 | 非零、報 base/local/remote；HEAD 與遠端不變 | 相符 | 符合 |
+| FU-39 | MCP initialize/tools/search/get | 5 行回應；3 個工具；schema_version 1 | 相符 | 符合 |
+| FU-40 | MCP propose 與限制 | propose 成功；cc- 被拒；approve 非工具 | 相符 | 符合 |
+| FU-41 | MCP 唯讀 | 只有 search/get | 相符 | 符合 |
+| FU-42 | MCP 壞輸入 | -32700／-32601、不中止 | 完全相符 | 符合 |
+| FU-43 | hook-status；distill-next | 缺 hooks.json 時其他部分照常列出；手寫設定後各欄正確 | 缺設定時只印 [Errno 2]、exit 1；後半完全相符 | **不符** |
+| FU-44 | distill-next／submit 拒絕 | 允許清單內拒絕；壞輸入非零；外部空佇列 | 相符 | 符合 |
+| FU-45 | restore-plan／restore-apply | 預覽 2 項不建 env；套用兩次冪等 | 相符；預設 state 目錄在記憶庫旁 | 符合 |
+| FU-46 | runtime-plan 預覽與參數錯誤 | 預覽不建目錄；短 SHA、Packages、記憶庫內都拒絕 | 相符 | 符合 |
+| FU-47 | distill 從匯出檔取片段 | 一次回兩個來源、next 空；相對路徑以「需絕對路徑」拒絕 | 只回第 1 個來源、next 指向下一個；相對路徑的錯誤訊息未提絕對路徑 | **不符** |
+| FU-48 | 錯誤的記憶庫路徑 | 非零、訊息清楚、不建目錄 | 相符 | 符合 |
+| FU-49 | 無 Git 身分時 init | 成功或明確錯誤 | 成功，使用 ClaudeX 自有身分 | 符合 |
+| FU-50 | 最終一致性檢查 | health 0；inbox 不進 Git；無密鑰 | 相符 | 符合 |
+| FU-51 | 照抄 README 第一行指令 | python3 不可用（若可用則記為不重現）；入口未安裝 127 | python3 可用（不重現分支）；其餘相符 | 符合 |
+| FU-52 | 動作、選項、scope 打錯字 | exit 2 列出選項；--rep 被當 --repo；0 commit | 相符 | 符合 |
+| FU-53 | 選項放在動作之後 | 四種順序都 exit 0 | 相符；唯讀是否生效未實際驗證 | 符合 |
+| FU-54 | 步驟順序顛倒 | 各步驟非零且不留狀態 | 相符；缺 digest 的訊息措辭可改進 | 符合 |
+| FU-55 | 路徑含空白 | 全部 exit 0、路徑不截斷 | 相符 | 符合 |
+| FU-56 | 反斜線、小寫磁碟、結尾分隔 | 指向同一記憶庫；health 0 | 計畫步驟假設 C: 槽而失敗，修正為 d: 後相符 | 符合 |
+| FU-57 | 非 ASCII 路徑 | 全部 exit 0、中文正確 | 相符；主控台亂碼來自 tool.py 的 cp950 輸出 | 符合 |
+| FU-58 | PowerShell 5.1 --json 與 Out-File | 引號被吃掉時非零；UTF-16 檔非零 | 相符；未建議改用 UTF-8／--file | 符合 |
+| FU-59 | CRLF、BOM、UTF-16、Big5 | CRLF/BOM 接受；UTF-16/Big5 非零 | 相符 | 符合 |
+| FU-60 | 冪等重跑 | import/review/connect/layout-migrate 重跑不增 commit | decisions.json 轉回 UTF-8 後重跑，相符 | 符合 |
+| FU-61 | 並行提案 | 8 筆全成功；同內容只 1 筆；競爭一成一敗 | 相符；writer.lock 檔持續存在但不阻擋寫入 | 符合 |
+| FU-62 | 並行核准、核准與提案同時 | 重新 preview 後 4 筆全進、+4 commit；conc-5 與 conc-9 都成功 | 只 +1 commit；重試回「base changed … rebase」；conc-9 為 duplicate | **不符** |
+| FU-63 | 收件匣 .tmp 與 20 檔上限 | 收 20 個；.tmp 不動；第二次暫停 | 相符 | 符合 |
+| FU-64 | distill-next 允許清單路徑變體 | 四種變體拒絕；相似前綴空佇列 | 相符 | 符合 |
+| FU-65 | runtime-plan root 位置 | %LOCALAPPDATA% 下有 warnings；checkout 內拒絕 | 修正 root 到真實 %LOCALAPPDATA%/Temp 後相符 | 符合 |
+
+證據檔：`run/A/out/FU-xx.txt`、`run/B/out/FU-xx.txt`。
+
+## 4. 不符項目分析
+
+三位評審最後都判定 5 個不符案例**不是產品缺陷**（`real: false`）。
+
+### FU-12：正文含 U+2028 被接受
+
+- **實際**：propose exit 0，候選進入 pending。同時 FU-13 的 U+200D（零寬連接字元）被拒，看起來像規則不一致。
+- **評審意見**：
+  1. 文件不足（低）：行為是刻意設計。`claudex/pool.py` 的 INVISIBLE 只拒絕 U+0080–009F、U+200B–200F、U+202A–202E、U+2066–2069，與 docs/m1-design.md:176 一致；U+2028 在寫入時由 LINE_BREAKS 跳脫，審查畫面也會以 `\uXXXX` 顯示。但使用者文件寫得太籠統，新手照文件預測會錯。
+  2. 預測錯誤：規格明列拒絕範圍，U+2028 不在其中；U+200D 在 U+200B–200F 內，所以兩者結果不同是同一條規則的結果。
+  3. 預測錯誤：理由同上，並指出 pool.py 只以 `\n` 分行，U+2028 有專門處理。
+- **最終判定**：預測錯誤（兩票），附帶文件不足（一票）。
+- **處理**：未改產品。拒絕範圍只寫在設計文件，使用者文件（usage.md／pool.md）沒有列出，列入第 7 節建議。
+
+### FU-21：review 批次中 cat-1 核准失敗
+
+- **實際**：review exit 1、ok:false；cat-1 status error「method requires handoff details」，0 commit；rej-1 rejected、uncl-1 skipped（符合）。
+- **評審意見**：三票都是預測錯誤（嚴重度低）。測試資料 `data/p04-category.json` 的 type 是 method，卻沒有附 `method` 物件；docs/pool.md 第 42 行已寫明工作方法要附 `method` 物件。propose 收草稿、核准時才檢查能否提升，是 pool.md 第 40–41 行寫明的設計（`promotable()` 只在核准、提煉、檢索時呼叫）。其中一位評審指出：從使用者角度看，提案時不擋、到核准才報，而且訊息裡的「handoff」不易理解。
+- **最終判定**：預測錯誤（根源為測試資料不完整）。
+- **處理**：未改產品；資料與預測已鎖定，沒有修改。訊息措辭列入第 7 節建議。
+- **另外的環境問題**：第一次執行時，計畫的 `t fill` 輔助在 Windows 以 cp950 寫檔，decisions.json 的中文 why 不是 UTF-8，review 回報 utf-8 decode 錯誤。這是測試輔助的問題（環境），處理方式見第 5 節。
+
+### FU-43：hooks.json 不存在時 hook-status 只印錯誤
+
+- **實際**：兩次都只印 `[Errno 2] No such file or directory: …hooks.json`，exit 1，沒有其他部分（也沒有 traceback）。手寫 hooks.json 後的部分完全相符。
+- **評審意見**：三票都是預測錯誤。預測依據的 usage.md:93 講的是「記憶庫無法讀取時仍回報其他部分」，不是設定檔不存在。hook-status 的其他資訊（state 目錄、允許清單、runtime、repo、distiller 模式）全部來自 hooks.json，少了它就沒有「其他部分」可報。其中兩位評審提到，從新手角度看，原始的 [Errno 2] 訊息沒有說明下一步該做什麼。
+- **最終判定**：預測錯誤。
+- **處理**：未改產品。錯誤訊息改善列入第 7 節建議。
+
+### FU-47：distill 分頁與相對路徑
+
+- **實際**：exit 0，但只回第 1 個來源的片段，next 為 `{source_index:1, offset:0}`；相對路徑 exit 1，訊息為「select an individual UTF-8 .txt, .md, or .json export」，沒提絕對路徑。
+- **評審意見**：
+  1. 預測錯誤，但認定有一個小的易用性問題（低）：`claudex/history.py` 每頁只讀一個來源，docs/usage.md:62 寫明「將回傳的 next 欄位合併到下一次查詢即可繼續」，沒說會跨來源合併。才幾十字就要翻頁可能讓人意外，文件可補一句。
+  2. 預測錯誤：每頁對應一個 source_ref，是為了讓來源可追溯。
+  3. 預測錯誤：產品其實接受相對路徑（以目前工作目錄解析，沒有絕對路徑檢查），所以預測的拒絕理由不成立。該評審另在新沙箱帶 source_index=1 再查一次，拿到第二個來源，next 為 null，分頁流程正常。
+- **最終判定**：預測錯誤。
+- **處理**：未改產品。「每頁一個來源」可在文件補充說明，列入第 7 節。
+
+### FU-62：並行核准後重新 preview 仍無法核准
+
+- **實際**：4 個並行核准中，conc-1 成功，另 3 個「preview changed」（這部分符合）。重新 preview 後重試，conc-2～4 都回「base changed; review three-way diff and explicitly rebase」，最後只 +1 commit（預測 +4）。conc-5 核准同樣失敗；conc-9 propose exit 0 但 status 為 duplicate（內容與已核准的 conc-entry-1 相同）。health 0、工作樹乾淨，資料沒有毀損或遺失。
+- **評審意見**：
+  1. 文件不足（低）：預測把 `review` 的「base 移動時自動 rebase」語意套到單筆 `approve`。pool.md 對 approve 只寫「在乾淨且版本一致的記憶庫建立一筆本機 commit」，沒有直接說同 topic 已有新 commit 時必須先 rebase。
+  2. 預測錯誤：`_approve` 刻意要求 base 等於目前 HEAD；重新 preview 只更新 digest，不會更新 base，pool.md 的 rebase 一列已說明要先 rebase。
+  3. 計畫錯誤：除了上述規則，測試資料讓 conc-9 與 conc-1 內容相同，duplicate 是資料造成的。
+- **最終判定**：三票意見不同（文件不足、預測錯誤、計畫錯誤各一），沒有多數；三位都認定不是產品缺陷。本報告記為**預測錯誤，含計畫錯誤成分**（資料重複），並把文件不足的意見列入建議。
+- **處理**：未改產品。
+
+## 5. 修正與重測
+
+- **產品修正**：無。5 個不符都不是產品缺陷，本輪沒有修改產品程式碼或文件，也沒有產品層面的重測。
+- **測試輔助與計畫步驟的修正**（執行時為了完成測試所做的最小修正，不改 plan.md、cases.json、data/）：
+  - **run A 全部重跑**：第一次執行時 `t()` 輔助以 cp950 寫檔，FU-21 的 review 因 decisions.json 不是 UTF-8 而失敗。只對 `t()` 加上 `PYTHONIOENCODING=utf-8`（`run/A/driver.sh` 第 6–7 行），之後從 FU-01 開始重跑。第一次的紀錄保留在 `run/A-attempt1-cp950/`。本報告的 FU-01～FU-50 結果取自重跑。
+  - **FU-60**：run B 遇到同樣的 cp950 問題。用 iconv 把 decisions.json 轉回 UTF-8，先補做 FU-21 的第一次 review 作為前置狀態，再重跑本案。原始檔保留為 `run/B/decisions.cp950.json`。
+  - **FU-56**：計畫步驟 `LP="c${POOL:1}"` 假設沙箱在 C: 槽，本沙箱在 D:，所以第一次 exit 1。改成 `d:/…` 補跑後 health/status 都 exit 0、HEAD 相同，也確認沒有在 C: 建立任何目錄。
+  - **FU-65**：沙箱在 D:，原步驟的 root 不在 %LOCALAPPDATA% 底下，所以沒有 warnings。把 root 改到 `C:/Users/User/AppData/Local/Temp/claudex-fu65-B-cxroot-lad` 補跑，exit 0、有 %LOCALAPPDATA%／MSIX 警告、目錄未建立。
+  - **FU-64**：在 run B 沙箱重做 FU-43 的前置（手寫 hooks.json），確認被接受後才執行。
+- 上述補跑的段落都附在對應 `out/FU-xx.txt` 的尾端。
+
+## 6. 新手體驗觀察
+
+以下是執行中看到的摩擦，包括結果「符合」的案例：
+
+1. **子命令沒有自己的說明**（FU-01）：`search --help`、`approve --help` 都只印全域 usage，看不到該動作吃哪些 JSON 欄位，必須翻 usage.md／pool.md。
+2. **README 用 `python3`**（FU-51）：本機 python3 剛好能用，屬「此環境不重現」；但一般 Windows 環境通常只有 `python`。`claudex` 入口指令不存在（exit 127），新手要知道必須用 `python -m claudex` 並在 checkout 內執行。
+3. **錯誤訊息偏模糊或太原始**：
+   - FU-03：非空目錄只說「a standalone ClaudeX memory repository is required」，沒說「目錄非空」。
+   - FU-17、FU-43：檔案不存在時只印原始 `[Errno 2] …`，沒有下一步建議。
+   - FU-21：「method requires handoff details」的「handoff」不易對應到文件中的 `method` 物件。
+   - FU-47：相對路徑的錯誤訊息沒說明真正原因。
+   - FU-54：缺 digest 時回「preview changed; review the current diff」，有指向 preview，但沒明說缺 digest。
+   - FU-58：UTF-16 輸入只回「'utf-8' codec can't decode byte 0xff」，沒建議改用 UTF-8 或 `--file`。
+4. **問題太晚才報**（FU-21）：type method 缺 `method` 物件時 propose 照收，到核准才失敗。這是文件寫明的設計，但新手不容易預期。
+5. **同 topic 連續核准需要 rebase**（FU-62）：第一筆核准後，同 topic 其他候選只重新 preview 不夠，要先 rebase 或改用 review。文件沒有在 approve 旁邊直接點出這一點。
+6. **常見 ZWJ emoji 會被擋**（FU-13）：👩‍💻 這類 emoji 含 U+200D，被當成不可見字元拒絕；U+2028 卻被接受（FU-12）。兩者都符合設計，但使用者文件沒列出拒絕範圍，看起來像規則不一致。
+7. **其他觀察**：
+   - FU-05：宿主偵測經 PATH，所以沙箱 HOME 仍偵測到真實宿主。
+   - FU-29：feedback-revert 後 feedback-list 直接變空，看不到「已撤銷」紀錄。
+   - FU-33：CLAUDECODE 防護的訊息沒提示可改用 MCP 或 inbox/ 送件。
+   - FU-45：restore 的預設 state 目錄放在記憶庫旁。
+   - FU-61：`.git/claudex/writer.lock` 檔案持續存在；health 正常，後續寫入也沒受阻，看起來是 OS 鎖檔而非殘留鎖。
+   - FU-53：計畫沒有實際驗證「選項放在動作之後時 --read-only 是否生效」，本報告不宣稱這一點已驗證。
+8. **文件缺口（撰寫計畫時發現）**：沒有列出 hooks.json 的完整欄位，也沒說明如何手動建立；只能由 adapter-apply 產生，而 adapter-apply 會改真實設定，不適合首次沙箱測試。
+9. **Windows 編碼陷阱**（測試輔助，非產品）：Python 在 cp950 主控台預設以 cp950 輸出，含中文的 JSON 經管線寫檔後不是 UTF-8。新手自己寫腳本產生 JSON 時很可能遇到同樣的問題。
+
+## 7. 未處理與建議
+
+本輪沒有判定為產品缺陷的項目，因此沒有延後的缺陷。以下是文件與易用性建議，都**尚未處理**：
+
+| 優先 | 建議 | 來源 |
+|---|---|---|
+| 中 | pool.md 的 approve 一列直接說明：同 topic 已有新 commit 時要先 `rebase`，或改用 `review` 批次 | FU-62 |
+| 中 | 在 usage.md／pool.md 列出被拒絕的不可見字元範圍，說明 U+2028/2029 會接受並跳脫顯示，以及 ZWJ emoji 會被拒 | FU-12、FU-13 |
+| 中 | 子命令 `--help` 列出該動作的 JSON 欄位，或至少指向文件的對應段落 | FU-01 |
+| 低 | `method requires handoff details` 改為指出缺少 `method` 物件；或在 propose 時就提示「此候選目前無法核准」 | FU-21 |
+| 低 | 檔案不存在、編碼錯誤、非空目錄、相對路徑等錯誤訊息補上原因與下一步 | FU-03、FU-17、FU-43、FU-47、FU-58 |
+| 低 | hook-status 在 hooks.json 不存在時，提示「尚未安裝，請執行 adapter-apply」 | FU-43 |
+| 低 | usage.md 說明 distill 每頁只含一個來源 | FU-47 |
+| 低 | 文件列出 hooks.json 欄位，或提供只產生設定、不改宿主的方式，方便沙箱測試 | 計畫第 2 節 |
+| 低 | README 範例改用 `python`，或並列 `python3`／`python` | FU-51 |
+| 低 | feedback-list 考慮保留已撤銷項目並加上標記 | FU-29 |
+| 測試 | 首次使用計畫的 `t` 輔助與 FU-56、FU-65 步驟不應假設 UTF-8 主控台或 C: 槽；下一版計畫應修正（本輪預測已鎖定，未修改） | 第 5 節 |
