@@ -128,14 +128,16 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 ### 在沙箱試用（不改真實宿主）
 
-`claude-code` 的計畫可以全部指向沙箱：`config` 可以是任何名為 `settings.json` 的絕對路徑，`hooks.json` 寫在 `root`（或 `CLAUDEX_HOME`）底下，收據寫在 `state`。**省略 `claude`** 時不登記 MCP，因此不會執行 `claude mcp add-json`，也不會讀寫 `~/.claude.json`。計畫拒絕位於 `~/.claude` 底下的允許清單根目錄。以下步驟只在沙箱資料夾內寫檔（Git Bash；`$SB` 換成新的空資料夾的絕對路徑）：
+`claude-code` 的計畫可以全部指向沙箱：`config` 可以是任何名為 `settings.json` 的絕對路徑，`hooks.json` 寫在 `root`（或 `CLAUDEX_HOME`）底下，收據寫在 `state`。**省略 `claude`** 時不登記 MCP，因此不會執行 `claude mcp add-json`，也不會讀寫 `~/.claude.json`。計畫拒絕位於 `~/.claude` 底下的允許清單根目錄。以下步驟只在沙箱資料夾內寫檔（Git Bash；`$SB` 換成新的空資料夾的絕對路徑）。
+
+Git Bash 只會改寫命令列參數裡的 `/d/...`，不會改寫檔案內容；Windows 上的 Python 把 `/d/x` 視為非絕對路徑，計畫會以「an absolute path without parent traversal is required」拒絕。因此在 Windows 上，**寫進 JSON 或 `.pth` 檔的每個路徑都要用 `D:/...` 形式**，可用 `cygpath -m` 轉換；其他系統的路徑本來就是絕對路徑，去掉 `cygpath -m` 即可。
 
 ```sh
-SB=/d/claudex-sandbox                       # 任意新的空資料夾，不在任何 Git checkout 內
+SB=$(cygpath -m /d/claudex-sandbox)         # 得到 D:/claudex-sandbox；任意新的空資料夾，不在任何 Git checkout 內
 export CLAUDEX_HOME="$SB/home"              # hooks.json 與 restore 收據都留在沙箱
 mkdir -p "$SB/host" "$SB/project"
 python -m venv --without-pip "$SB/venv"     # adapter-plan 要求直譯器能以 -I 匯入 ClaudeX
-echo "/absolute/path/to/claudex-checkout" > "$SB/venv/Lib/site-packages/claudex.pth"   # 其他系統為 lib/python3.X/site-packages
+cygpath -m /d/path/to/claudex-checkout > "$SB/venv/Lib/site-packages/claudex.pth"   # 寫入 D:/... 形式；其他系統為 lib/python3.X/site-packages
 PY="$SB/venv/Scripts/python.exe"            # 其他系統為 $SB/venv/bin/python
 "$PY" -m claudex --repo "$SB/pool" init
 cat > "$SB/plan.json" <<JSON
@@ -149,15 +151,15 @@ JSON
 
 套用後，`$SB/home/claude-code/hooks.json`、`$SB/host/settings.json`、`$SB/project/CLAUDE.md` 與沙箱記憶庫的 `inbox_scopes` 會更新，其他位置不變。Windows 上沙箱位於 `%LOCALAPPDATA%` 底下（例如系統暫存資料夾）時，計畫會以 `warnings` 提醒 MSIX 虛擬化，沙箱測試可以忽略。
 
-只想讓 `hook-status`、`distill-next` 讀到設定時，也可以手寫最小的 `hooks.json`，以 `--config` 指定：
+只想讓 `hook-status`、`distill-next` 讀到設定時，也可以手寫最小的 `hooks.json`，以 `--config` 指定。以下是 Windows 的寫法；其他系統改用 `/absolute/path/to/sandbox/...` 這類絕對路徑：
 
 ```json
 {
-  "repo": "/absolute/path/to/sandbox/pool",
-  "allowlist": [{"root": "/absolute/path/to/sandbox/project", "scope": "project:sandbox"}],
+  "repo": "D:/claudex-sandbox/pool",
+  "allowlist": [{"root": "D:/claudex-sandbox/project", "scope": "project:sandbox"}],
   "mode": "probe",
   "distiller": {"mode": "scheduled"},
-  "state_dir": "/absolute/path/to/sandbox/hooks"
+  "state_dir": "D:/claudex-sandbox/hooks"
 }
 ```
 

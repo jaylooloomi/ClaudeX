@@ -308,6 +308,15 @@ class InterfaceTests(unittest.TestCase):
         pool_doc = (PRODUCT / "docs" / "pool.md").read_text(encoding="utf-8")
         self.assertIn("`\\u2028`／`\\u2029`", pool_doc)
 
+    def test_sandbox_recipe_writes_drive_letter_paths_on_windows(self):
+        # Git Bash rewrites /d/... in argv but not in file contents; Windows Python reads /d/x as not absolute.
+        text = (PRODUCT / "docs" / "restore.md").read_text(encoding="utf-8")
+        recipe = text.split("### 在沙箱試用", 1)[1].split("### 提煉程序", 1)[0]
+        self.assertIn("SB=$(cygpath -m /d/claudex-sandbox)", recipe)
+        self.assertIn("cygpath -m", recipe.split("claudex.pth", 1)[0].rsplit("\n", 1)[1])
+        self.assertIn("D:/", recipe)
+        self.assertNotIn("SB=/d/", recipe)
+
     def test_layout_migrate_previews_read_only_and_applies_with_its_digest(self):
         legacy = pool.format_topic([dict(pool.validate(ENTRY), proposed_at=pool.now(), approved_at=pool.now())])
         (self.repo / "rules").mkdir(exist_ok=True)
