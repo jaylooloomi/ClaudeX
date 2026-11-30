@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import socket
 import ssl
@@ -374,6 +375,23 @@ def keygen(path, comment):
     return Path(str(path) + ".pub").read_text(encoding="ascii").strip()
 
 
+def fingerprint(public_key_file):
+    return run([tool("ssh-keygen"), "-l", "-f", public_key_file]).stdout.decode().split()[1]
+
+
+def key_log(stderr, keys):
+    """The server's own view of each client key: its authentication lines, and whether it accepted each key.
+
+    Every line names the same user, so only the key fingerprint at the end tells the keys apart (sshd prints it
+    at LogLevel VERBOSE and above). The client address and port are dropped from the record.
+    """
+    lines = [re.sub(r" from \S+ port \d+", "", line) for line in stderr.splitlines()
+             if line.startswith(("Accepted publickey", "Failed", "Connection closed by authenticating"))]
+    accepted = {name: any(line.startswith("Accepted") and line.split()[-1] == fp for line in lines)
+                for name, fp in keys.items()}
+    return {"lines": lines, "accepted": accepted}
+
+
 def ssh_case(work, roles):
     """GIT-08 over SSH with Windows OpenSSH sshd on loopback. Blocked results are reported as such."""
     sshd = tool("sshd")
@@ -387,6 +405,8 @@ def ssh_case(work, roles):
     wrong_host_pub = keygen(folder / "wrong_host_key", "wrong-host")
     client_pub = keygen(folder / "client_key", "synthetic-client")
     keygen(folder / "stranger_key", "unauthorised-client")
+    keys = {name: fingerprint(folder / f"{file}.pub") for name, file in
+            (("authorised", "client_key"), ("unauthorised", "stranger_key"))}
     (folder / "authorized_keys").write_text(client_pub + "\n", encoding="ascii")
     (folder / "force.py").write_text(f"ROOT = {str(folder)!r}\nGIT = {shutil.which('git')!r}\n" + FORCE,
                                      encoding="utf-8")
@@ -396,14 +416,23 @@ def ssh_case(work, roles):
     config.write_text("\n".join([
         f"Port {port}", "ListenAddress 127.0.0.1", f"HostKey {folder.as_posix()}/host_key",
         f"AuthorizedKeysFile {folder.as_posix()}/authorized_keys", "PasswordAuthentication no",
-        "PubkeyAuthentication yes", "StrictModes no", f"PidFile {folder.as_posix()}/sshd.pid",
+        "PubkeyAuthentication yes", "StrictModes no", "LogLevel VERBOSE", f"PidFile {folder.as_posix()}/sshd.pid",
         f"ForceCommand {quote(sys.executable)} {quote(folder / 'force.py')}",
         ""]), encoding="ascii")
-    server = subprocess.Popen([sshd, "-D", "-e", "-f", config], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # The verbose log goes to a file: an undrained pipe fills up and stalls sshd mid-run.
+    log_path = folder / "sshd.log"
+    with open(log_path, "wb") as log_file:
+        server = subprocess.Popen([sshd, "-D", "-e", "-f", config], stdout=subprocess.DEVNULL, stderr=log_file)
+
+    def sshd_log():
+        server.terminate()
+        server.wait(timeout=10)
+        return log_path.read_text(encoding="utf-8", errors="replace")
+
     time.sleep(2)
     if server.poll() is not None:
         return {"status": "blocked", "reason": "sshd did not start for this account",
-                "sshd_output": server.stderr.read().decode(errors="replace").strip()[-400:], "passed": False}
+                "sshd_output": sshd_log().strip()[-400:], "passed": False}
     user = os.environ.get("USERNAME") or os.environ.get("USER")
     url = f"ssh://{user}@127.0.0.1:{port}/{endpoint.name}"
 
@@ -423,8 +452,7 @@ def ssh_case(work, roles):
         try:
             pushed = publish(roles, "ssh-owner", source, url)
         except RuntimeError as error:
-            server.terminate()
-            log = server.communicate(timeout=10)[1].decode(errors="replace").strip()
+            log = sshd_log().strip()
             forced = folder / "force.log"
             return {"status": "blocked", "reason": "push through the temporary sshd failed",
                     "message": str(error)[-400:], "sshd_output": log[-600:],
@@ -434,17 +462,16 @@ def ssh_case(work, roles):
         wrong_host = refused_connect(roles, "ssh-wrong-host", work / "ssh-wrong-host", url)
         stranger = refused_connect(roles, "ssh-stranger", work / "ssh-stranger", url)
         endpoint_sha = git("-C", endpoint, "rev-parse", "main")
-        server.terminate()
-        # The server's own view: which keys it accepted. The unauthorised key must never appear as accepted.
-        log = [line.split(" from ")[0] for line in server.communicate(timeout=10)[1].decode(errors="replace")
-               .splitlines() if line.startswith(("Accepted", "Failed", "Connection closed by authenticating"))]
+        # The server's own view, by key fingerprint: the authorised key was accepted, the unauthorised never.
+        log = key_log(sshd_log(), keys)
         return {"status": "ran", "remote": "ssh://<user>@127.0.0.1:<port>/memory.git", "approved": version,
-                "sshd_auth_log": log,
+                "sshd_auth_log": log["lines"], "key_fingerprints": keys, "sshd_accepted": log["accepted"],
                 "pushed": pushed.get("remote_version"), "endpoint": endpoint_sha,
                 "connected": connected["version"], "wrong_host_key": wrong_host, "unauthorised_key": stranger,
                 "passed": (version == pushed.get("remote_version") == endpoint_sha == connected["version"]
                            and wrong_host["refused"] and not wrong_host["left_checkout"]
-                           and stranger["refused"] and not stranger["left_checkout"])}
+                           and stranger["refused"] and not stranger["left_checkout"]
+                           and log["accepted"] == {"authorised": True, "unauthorised": False})}
     finally:
         server.terminate()
         server.wait(timeout=10)

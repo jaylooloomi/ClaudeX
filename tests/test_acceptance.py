@@ -367,6 +367,32 @@ class CrossHostTasks(unittest.TestCase):
 class GitTransports(unittest.TestCase):
     """ACC-2: GIT-08 and GIT-09 have a script that reruns them and saves the raw record."""
 
+    def test_ssh_refusal_is_read_from_the_servers_log_by_key_fingerprint(self):
+        # Every accepted line names the same user, so only the key fingerprint tells the server's view apart.
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        env = hermetic_env(work.name)
+        owner = "Accepted publickey for User from 127.0.0.1 port 5001 ssh2: ED25519 SHA256:owner1"
+        log = "\n".join(["debug1: noise", owner,
+                          "Failed publickey for User from 127.0.0.1 port 5002 ssh2: ED25519 SHA256:strange",
+                          "Connection closed by authenticating user User 127.0.0.1 port 5002 [preauth]"])
+        code = ("import json, sys; sys.path.insert(0, 'acceptance'); import git_transports as g;"
+                "keys = {'owner': 'SHA256:owner1', 'stranger': 'SHA256:strange'};"
+                "print(json.dumps(g.key_log(sys.stdin.read(), keys)))")
+
+        def read(text):
+            result = subprocess.run([sys.executable, "-B", "-c", code], input=text, cwd=PRODUCT, env=env,
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        seen = read(log)
+        self.assertEqual(seen["accepted"], {"owner": True, "stranger": False})
+        self.assertIn("ED25519 SHA256:owner1", seen["lines"][0])
+        self.assertNotIn("port 5001", seen["lines"][0])
+        swapped = read(log.replace(owner, owner.replace("SHA256:owner1", "SHA256:strange")))
+        self.assertEqual(swapped["accepted"], {"owner": False, "stranger": True})
+
     def test_https_and_backup_restore_run_end_to_end_on_loopback(self):
         work = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(work.cleanup)
