@@ -210,3 +210,52 @@
 | 低 | README 範例改用 `python`，或並列 `python3`／`python` | FU-51 |
 | 低 | feedback-list 考慮保留已撤銷項目並加上標記 | FU-29 |
 | 測試 | 首次使用計畫的 `t` 輔助與 FU-56、FU-65 步驟不應假設 UTF-8 主控台或 C: 槽；下一版計畫應修正（本輪預測已鎖定，未修改） | 第 5 節 |
+
+## 8. 依建議調整後的重測（2026-12-01）
+
+第 7 節的建議處理後，在 `m1a-storage-foundation` 分支（HEAD 545da02）重跑完整測試，並在新的沙箱重跑相關案例。設計要求的行為都沒有改：核准時才做的可提升檢查、approve 要求 base 等於 HEAD、被拒絕的不可見字元範圍、CLAUDECODE 防護。改的是訊息與文件。
+
+### 8.1 第 7 節建議的處理狀態
+
+| 優先 | 建議 | 來源 | 狀態 |
+|---|---|---|---|
+| 中 | approve 一列說明同 topic 有新 commit 時要先 `rebase` 或改用 `review` | FU-62 | 已處理（bf5e19a）：pool.md 的 approve 一列寫明 base 必須等於 HEAD，重新 preview 只更新 digest；`approve --help` 也有同樣說明 |
+| 中 | 列出被拒絕的不可見字元範圍、U+2028/2029 的處理、ZWJ emoji 被拒 | FU-12、FU-13 | 已處理（8c992d0、c01361b）：pool.md 新增一節列出範圍，usage.md 加註並連結；pool.md 以跳脫形式顯示 U+2028/2029，並有測試防止文件出現原始分隔字元 |
+| 中 | 子命令 `--help` 列出該動作的 JSON 欄位或指向文件 | FU-01 | 已處理（1fe4667、e6a49ee）：`<動作> --help` 印出用途、JSON 欄位與文件段落，usage 行只列該動作接受的選項 |
+| 低 | `method requires handoff details` 改為指出缺少 `method` 物件，或在 propose 時提示 | FU-21 | 已處理（a0c2117）：訊息改為缺少 `method` 物件並列出欄位；propose／import 回傳不阻擋的 `warnings`，草稿照收，核准時仍做同樣檢查 |
+| 低 | 檔案不存在、編碼錯誤、非空目錄、相對路徑等錯誤補上原因與下一步 | FU-03、FU-17、FU-43、FU-47、FU-58 | 已處理（3bfd8a7、c3f55fe、f78e349）：訊息說明原因與下一步，依輸入來源（`--json`、`--file 路徑`、`--file -`）給不同建議，不回顯輸入內容或路徑；FU-54 缺 digest 時改說「digest missing」 |
+| 低 | hook-status 在 hooks.json 不存在時提示尚未安裝 | FU-43 | 已處理（3bfd8a7）：改為「capture is not installed」並指向 adapter-plan／adapter-apply 或 `--config`；distill-next、distill-submit 相同 |
+| 低 | usage.md 說明 distill 每頁只含一個來源 | FU-47 | 已處理（8cc089e）：說明每頁一個來源、相對路徑以目前資料夾解析，以及 `sources[N]` 錯誤 |
+| 低 | 列出 hooks.json 欄位，或提供不改宿主的沙箱做法 | 計畫第 2 節 | 已處理（7e40aee、b951f0c）：restore.md 新增欄位表、只用沙箱路徑的 adapter 做法與手寫最小 hooks.json；Windows 上路徑一律用 `D:/...` 形式 |
+| 低 | README 範例改用 `python` | FU-51 | 已處理（6f57cee）：README 改用 `python`，並說明 `python3`／`py -3` 與 `claudex` 指令需安裝後才有；restore.md 自己的範例仍用 `python3`，未一併改 |
+| 低 | feedback-list 保留已撤銷項目並加標記 | FU-29 | 已處理（f8c0474、d194b44）：新增 `revoked` 陣列，帶 `revoked: true`、`revert_reason`、`reverted_in`；撤銷再被 revert 回來的紀錄只列一次 |
+| 測試 | 計畫的 `t` 輔助與 FU-56、FU-65 步驟不應假設 UTF-8 主控台或 C: 槽 | 第 5 節 | 未處理：計畫與預測已鎖定，不改 plan.md、cases.json、data/；重測時沿用第 5 節的同樣修正 |
+
+第 6 節第 7 項的其他觀察（FU-05、FU-33、FU-45、FU-61）不在第 7 節表內，未處理；CLAUDECODE 防護的訊息依設計維持不變。
+
+### 8.2 完整測試結果
+
+- 第一次完整執行（HEAD b951f0c）：344 個測試，2 個失敗。
+  - `test_claude_code` 的 hooks.json 預設路徑測試仍從錯誤訊息讀路徑，但 3bfd8a7 已不再回顯路徑。測試改為檢查新訊息、確認不回顯路徑，並在 CLAUDEX_HOME 下放一個 hooks.json 確認 hook-status 讀的是它（545da02）。
+  - `test_pool.test_concurrent_host_proposals_all_land`：Windows 上兩個寫入者同時看到空的 writer.lock 時，後到者補位元組會被拒並丟出 PermissionError。先寫能穩定重現的測試，再改成不緩衝開檔、補位元組被拒時照常等待鎖（9de0181）。這是產品問題，原本偶發。
+- 修正後重跑（HEAD 545da02，單獨執行）：345 個測試全部通過（約 18 分鐘）。
+
+### 8.3 案例重測
+
+在新沙箱 `D:/claudex-m1/firstuse/run/recheck` 依 plan.md 的設定，於同一個 shell 依序執行 FU-01～FU-62（後面案例依賴前面的狀態），沿用第 5 節的修正（`t` 輔助強制 UTF-8；FU-56 改用 `d:`）；FU-63～FU-65 未執行。紀錄在 `run/recheck/out/`，驅動腳本為 `run/recheck/driver.sh`。以下比對 run A（FU-01～FU-50）與 run B（FU-51～FU-62）的輸出。
+
+| ID | 之前看到 | 現在看到 |
+|---|---|---|
+| FU-01 | `search --help`、`approve --help` 都只印全域 usage | 各印自己的 usage（`claudex [options] search [--json OBJECT \| --file PATH]`）與用途；approve 說明 base 必須等於 HEAD，否則要 rebase 或用 review |
+| FU-03 | 非空目錄：「a standalone ClaudeX memory repository is required」 | 「the target folder is not empty and is not a ClaudeX memory repository; choose an empty or new folder」；巢狀 checkout、父目錄不存在的訊息不變 |
+| FU-12 | U+2028 被接受，文件沒說明 | 行為相同（exit 0、pending）；pool.md 現在列出被拒範圍並說明 U+2028/2029 會接受並跳脫 |
+| FU-13 | 一般 emoji 通過；ZWJ emoji「invisible or control character」 | 行為與訊息相同；pool.md、usage.md 說明 ZWJ emoji 因 U+200D 被拒 |
+| FU-17 | 原始 Python 訊息（「Expecting property name…」、`[Errno 2]` 加完整路徑） | `--file` 壞 JSON：「the --file content is not valid JSON (line 2, column 1); fix the file at that spot」；`--json` 壞 JSON 附行列號並提醒 PowerShell 會吃掉引號、改用 `--file`；不存在的檔案：「the --file path was not found; check it, or use --file - to read stdin」，不回顯路徑 |
+| FU-21 | propose 照收；review 時 cat-1「method requires handoff details」 | propose 仍 exit 0、pending，但多了 `warnings`：尚不可核准，缺 `method` 物件並列出欄位；review 時 cat-1 錯誤改為同樣說明，0 commit 不變 |
+| FU-29 | feedback-revert 後 feedback-list 為空 | `feedback` 仍為空，另有 `revoked` 陣列列出 fb-1，帶 `revoked: true`、撤銷理由與 `reverted_in` |
+| FU-43 | 只印 `[Errno 2] No such file or directory: …hooks.json` | 「hooks.json not found: Claude Code capture is not installed; run adapter-plan and adapter-apply … or pass --config」；手寫 hooks.json 後的部分不變 |
+| FU-47 | 相對路徑：「select an individual UTF-8 .txt, .md, or .json export」 | 「sources[0] was not found or is not a file; a relative path resolves against the current folder, so give an absolute path」；分頁仍是每頁一個來源（next 為 source_index 1），usage.md 已說明 |
+| FU-51 | `python3` 可用、`claudex` 指令不存在（exit 127） | 結果相同（環境行為）；README 範例已改用 `python` 並說明 `claudex` 指令需安裝後才有 |
+| FU-54 | 未預覽就核准：「preview changed; review the current diff」 | 「digest missing; run preview for this event_id and pass its digest」；init 前送件仍是「a standalone ClaudeX memory repository is required」（記憶庫不存在，非本輪處理範圍） |
+| FU-58 | `--json` 引號被吃：「Expecting property name…」；UTF-16 檔：「'utf-8' codec can't decode byte 0xff」 | `--json`：附行列號並建議寫成 UTF-8 檔改用 `--file`；UTF-16 檔：「the --file content is not UTF-8 (UTF-16 or a legacy code page?); save the file as UTF-8」 |
+| FU-62 | 並行 1 成功 3 失敗；重新 preview 後仍「base changed; … explicitly rebase」；conc-9 duplicate | 結果與訊息相同（base 等於 HEAD 是設計要求）；pool.md 的 approve 一列與 `approve --help` 現在直接說明要先 rebase 或改用 review；health 正常、工作樹乾淨 |
