@@ -171,6 +171,47 @@ class McpScopeTests(unittest.TestCase):
         # A writable server keeps asking for distilled proposals.
         self.assertIn("propos", self.open()[1].lower())
 
+    def test_batches_follow_the_negotiated_protocol_version(self):
+        # MCP-2: 2025-03-26 requires JSON-RPC batches; later versions removed them, earlier ones never had them.
+        def start(version):
+            live = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False,
+                                           "revisions": {}}, False)
+            init = request(1, "initialize", dict(INITIALIZE["params"], protocolVersion=version))
+            self.assertEqual(live.handle(init)["result"]["protocolVersion"], version)
+            return live
+        live = start("2025-03-26")
+        replies = live.handle([READY, request(2, "tools/list", {}), {"jsonrpc": "2.0", "method": "notifications/x"},
+                               request(3, "tools/call", {"name": "search", "arguments": {"query": "artifact"}}),
+                               request(4, "nope", {}), 7, INITIALIZE])
+        self.assertEqual([r["id"] for r in replies], [2, 3, 4, None, 1])
+        self.assertEqual({t["name"] for t in replies[0]["result"]["tools"]}, {"search", "get", "propose"})
+        self.assertEqual(self.found(replies[1]["result"]), ["artifact-0"])
+        self.assertEqual([r["error"]["code"] for r in replies[2:]], [-32601, -32600, -32600])
+        self.assertIsNone(live.handle([{"jsonrpc": "2.0", "method": "notifications/x"}]))
+        self.assertEqual(live.handle([])["error"]["code"], -32600)
+        # An initialize request is never part of a batch, so a batch before it is refused as a whole.
+        fresh = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}},
+                            False)
+        self.assertEqual(fresh.handle([INITIALIZE])["error"]["code"], -32600)
+        self.assertEqual(fresh.state, "new")
+        for version in ("2025-11-25", "2025-06-18", "2024-11-05"):
+            live = start(version)
+            live.handle(READY)
+            self.assertEqual(live.handle([request(2, "tools/list", {})]),
+                             {"jsonrpc": "2.0", "id": None,
+                              "error": {"code": -32600, "message": "batch requests are not supported"}})
+        # Over stdio a batch gets one array frame; a batch of notifications gets no frame at all.
+        frames = [request(1, "initialize", dict(INITIALIZE["params"], protocolVersion="2025-03-26")),
+                  [READY], [request(2, "ping", {}), request(3, "tools/list", {})], request(4, "ping", {})]
+        run = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo), "mcp"],
+                             input="".join(json.dumps(f) + "\n" for f in frames), cwd=PRODUCT,
+                             env=dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home)), capture_output=True,
+                             text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        init, batch, ping = (json.loads(line) for line in run.stdout.splitlines())
+        self.assertEqual([r["id"] for r in batch], [2, 3])
+        self.assertEqual((batch[0]["result"], ping["result"]), ({}, {}))
+
     def test_cli_passes_the_hooks_configuration_to_the_server(self):
         frames = "".join(json.dumps(f) + "\n" for f in (INITIALIZE, READY, request(2, "tools/call", {
             "name": "search", "arguments": {"query": "artifact"}})))
