@@ -362,6 +362,31 @@ class PoolTest(unittest.TestCase):
         saved = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))[0]
         self.assertEqual(saved["body"], "Revised check")
 
+    def test_full_feedback_log_rotates_instead_of_refusing(self):
+        # CORE-8: a log at the 64 KiB entry limit drops its oldest records; new feedback and corrections still land.
+        v1 = self.approved("a", entry())["version"]
+        path, stored = pool._find(self.repo, v1, "delivery", None)
+        log = []
+        while True:
+            record = {"event_id": f"old-{len(log)}", "version": v1, "context": f"task-{len(log)}", "outcome": "pass",
+                      "why": "x" * 1500, "evidence": "fixture proof", "attributable": True, "effect": "+"}
+            if len(pool.canonical(dict(stored, feedback=log + [record])).encode()) > 65536 - 100:
+                break
+            log.append(record)
+        # Pad the newest record so fewer than 100 bytes stay free.
+        log[-1]["why"] += "x" * (65536 - 100 - len(pool.canonical(dict(stored, feedback=log)).encode()))
+        (self.repo / path).write_text(pool.format_topic([dict(stored, feedback=log)]), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "commit", "-qam", "Synthetic full feedback log")
+        self.feedback("new", repository.head(self.repo))
+        events = [r["event_id"] for r in self.run_action("feedback-list", id="delivery")["feedback"]]
+        self.assertEqual(events[-1], "new")
+        self.assertNotIn("old-0", events)
+        self.assertEqual(self.approved("fix", entry(body="Revised check " + "y" * 2000))["status"], "approved")
+        saved = pool.parse_topic((self.repo / path).read_text(encoding="utf-8"))[0]
+        self.assertEqual(saved["body"], "Revised check " + "y" * 2000)
+        self.assertEqual(saved["feedback"][-1]["event_id"], "new")
+        self.assertLessEqual(len(pool.canonical(saved).encode()), 65536)
+
     def test_rebased_feedback_row_keeps_its_own_record(self):
         v1 = self.approved("a", entry())["version"]
         (self.repo / "local.txt").write_text("owner edit")

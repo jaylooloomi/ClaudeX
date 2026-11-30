@@ -33,6 +33,10 @@ LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085":
 CHANNELS = frozenset({"owner-cli", "mcp", "inbox", "claude-code-hook"})
 # None: no write channel may use the prefix. feedback-revert derives its undo- key without this check.
 RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
+# Canonical JSON bytes of one stored entry, feedback log and system timestamps included.
+ENTRY_LIMIT = 65536
+# Room kept for proposed_at and approved_at, which approval adds after a feedback log is fitted.
+SYSTEM_ROOM = 256
 # C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
 INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
@@ -140,7 +144,7 @@ def validate(entry, stored=False):
         for k in SYSTEM:
             string(item.get(k), k)
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
-    require(len(canonical(item).encode()) <= 65536, "entry exceeds 64 KiB")
+    require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
 
 
@@ -428,6 +432,7 @@ def _approve(repo, row, context, review_digest):
                 "review retirement of the superseded entry first")
     item["proposed_at"] = row["proposed_at"]
     item["approved_at"] = now()
+    item = _rotate(item)
     validate(item, stored=True)
     path = layout.destination(item)
     source = _find(repo, view["base"], item["id"], path)
@@ -644,8 +649,8 @@ def _feedback(repo, context, args):
             require(previous == feedback, "feedback event already has different evidence")
             return {"event_id": event, "id": entry_id, "status": "duplicate",
                     "version": current, "effect": previous["effect"]}
-    item = dict(original, feedback=[*original.get("feedback", []), feedback])
-    require(len(canonical(item).encode()) <= 65536 and not SECRET.search(canonical(feedback)),
+    item = _rotate(dict(original, feedback=[*original.get("feedback", []), feedback]), limit=ENTRY_LIMIT - SYSTEM_ROOM, keep=1)
+    require(len(canonical(item).encode()) <= ENTRY_LIMIT - SYSTEM_ROOM and not SECRET.search(canonical(feedback)),
             "feedback exceeds limits or contains sensitive content")
     # Feedback context becomes a search exclusion label, so it follows the candidate rule.
     require(not INVISIBLE.search(canonical(feedback)), "invisible or control character in feedback fields")
@@ -654,6 +659,17 @@ def _feedback(repo, context, args):
 
 def _without_feedback(item):
     return {k: v for k, v in item.items() if k != "feedback"}
+
+
+def _rotate(item, limit=ENTRY_LIMIT, keep=0):
+    """CORE-8: drop the oldest feedback records until the entry fits; Git history keeps every dropped record.
+
+    keep protects the newest records, so a new report is refused rather than rotated away."""
+    log = list(item.get("feedback", []))
+    while len(log) > keep and len(canonical(item).encode()) > limit:
+        log.pop(0)
+        item = dict(item, feedback=log) if log else _without_feedback(item)
+    return item
 
 
 def _carry_feedback(row, entry, effective):
