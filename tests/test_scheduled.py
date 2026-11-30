@@ -302,17 +302,33 @@ class SubmitTest(ScheduledBase):
 
 
 class CliTest(ScheduledBase):
-    def claudex(self, *args, data=None, claudecode=True):
+    def claudex(self, *args, data=None, claudecode=True, cwd=PRODUCT, **extra):
         home = self.root / "home"
         home.mkdir(exist_ok=True)
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_PROJECT_DIR")}
         env.update(CLAUDEX_HOME=str(self.root / "claudex-home"), LOCALAPPDATA=str(self.root / "local"),
-                   HOME=str(home), USERPROFILE=str(home), PYTHONDONTWRITEBYTECODE="1")
+                   HOME=str(home), USERPROFILE=str(home), PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(PRODUCT), **extra)
         if claudecode:
             env["CLAUDECODE"] = "1"
         return subprocess.run([sys.executable, "-B", "-m", "claudex", "--config", str(self.config_path), *args],
-                              input=data, cwd=PRODUCT, env=env, capture_output=True, text=True, encoding="utf-8",
+                              input=data, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                               timeout=120)
+
+    def test_a_session_inside_an_allowlisted_project_cannot_take_or_answer_jobs(self):
+        self.park_stop(at=time.time() - 200)
+        (path,) = self.queue()
+        answer = json.dumps({"job": path.stem, "output": {"decision": "none", "reason": "r", "candidates": []}})
+        inside = self.demo / "src"
+        inside.mkdir()
+        # An ordinary Code-tab session in project A, by its working folder or by CLAUDE_PROJECT_DIR.
+        for where in ({"cwd": inside}, {"CLAUDE_PROJECT_DIR": str(self.demo)}):
+            for args, data in ((("distill-next",), None), (("distill-submit", "--file", "-"), answer)):
+                proc = self.claudex(*args, data=data, **where)
+                self.assertEqual(proc.returncode, 1, (where, args))
+                self.assertIn("outside every allowlisted project", proc.stderr)
+                self.assertNotIn("Fix the export", proc.stdout + proc.stderr)
+        self.assertEqual(self.queue(), [path])
+        self.assertFalse((self.state / "queue" / "done").exists())
 
     def test_the_scheduled_session_runs_both_actions_inside_claude_code(self):
         self.park_stop(at=time.time() - 200)  # the CLI runs on the real clock, so the job must not have expired

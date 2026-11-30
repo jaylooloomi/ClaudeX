@@ -34,7 +34,8 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
              "runtime-plan", "review-plan", "hook-status", "mcp",
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
-             # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task.
+             # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
+             # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
              "distill-next", "distill-submit"}
 # Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
 INTAKE = {"pending", "review-plan", "review"}

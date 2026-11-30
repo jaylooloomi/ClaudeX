@@ -1154,6 +1154,12 @@ def dispatch(action, repo, context, args):
     config = load(args["config"])
     if repo is not None and os.path.normcase(os.path.realpath(repo)) != os.path.normcase(os.path.realpath(config["repo"])):
         raise ValueError("--repo differs from the hooks configuration's pool")
+    if action in ("distill-next", "distill-submit"):
+        # Excerpts of every allowlisted project come out of distill-next, so a session working inside one project
+        # (its folder or CLAUDE_PROJECT_DIR) may not take or answer jobs. The scheduled folder is outside every root.
+        places = [os.getcwd()] + ([os.environ["CLAUDE_PROJECT_DIR"]] if os.environ.get("CLAUDE_PROJECT_DIR") else [])
+        pool.require(not any(_allowed(config, place) for place in places),
+                     f"{action} runs only from the scheduled task's folder, outside every allowlisted project")
     if action == "distill-next":
         limit = args.get("limit", 3)
         pool.require(type(limit) is int and 1 <= limit <= NEXT_LIMIT, f"limit must be 1-{NEXT_LIMIT}")

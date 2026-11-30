@@ -17,7 +17,7 @@
 
 ## 指令
 
-兩個動作在 Claude Code 會話內（環境有 `CLAUDECODE`）也可執行；它們只建立待審候選。`--config` 預設為 `<ClaudeX 根目錄>/claude-code/hooks.json`。
+兩個動作在 Claude Code 會話內（環境有 `CLAUDECODE`）也可執行。`distill-submit` 只建立待審候選，但 `distill-next` 會把所有允許清單專案停放工作的對話節錄（已遮蔽）與相關條目印到 stdout。因此工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時，兩個動作都拒絕執行，一般專案中的 Code 分頁會話不能取得或代答別的專案的工作；排程任務的工作資料夾在所有根目錄之外，不受影響。這與 `CLAUDECODE` 防護一樣不是硬性邊界：會話切換到其他目錄後仍能執行。`--config` 預設為 `<ClaudeX 根目錄>/claude-code/hooks.json`。
 
 ```sh
 '<root>/runtime/Scripts/python.exe' -I -m claudex --config '<root>/claude-code/hooks.json' distill-next
