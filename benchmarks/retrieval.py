@@ -22,6 +22,16 @@ GOLD = {
     "unmatchedquasar": set(),
 }
 GRANT = {"actor": "owner", "scopes": ["global", "project:studio"]}
+# BENCH-1: every synthetic body holds these words, so ranking, task fit and exclusion run over every
+# authorized entry instead of a few exact title matches. All fixture entries weigh the same, so the
+# expected order is by ID; every seventh entry carries the "archived batch 3" exclusion.
+LOOSE = [
+    {"query": "inspect output decision"},
+    {"query": "inspect the output and retain the decision", "task": "synthetic development review"},
+    {"query": "inspect output decision", "task": "archived batch 3"},
+]
+# Predeclared gates (benchmarks/README.md). Latency gates apply at 10,000 entries.
+GATES = {"warm_p95_ms": 250, "loose_p95_ms": 250, "minimum_byte_reduction": .90}
 
 
 def sample(i):
@@ -32,7 +42,8 @@ def sample(i):
     return {"id": f"sample-{i:05d}", "topic": f"topic-{i // 50:04d}", "type": "lesson",
             "status": "active", "scope": scope, "title": title, "tags": [],
             "body": f"{title}. Inspect the output and retain the justified decision.",
-            "applies": "synthetic development", "excludes": "", "why": "Support repeatable review.",
+            "applies": "synthetic development", "excludes": f"archived batch {i % 7}",
+            "why": "Support repeatable review.",
             "source_ref": f"fixture-{i}", "evidence": f"Synthetic check {i} passed.",
             "approved_at": "2026-11-28T10:00:00Z", "proposed_at": "2026-11-28T09:00:00Z"}
 
@@ -107,6 +118,21 @@ def measure(repo, size, token_count):
             "exact_result": set(ids) == gold, "bytes": len(payload.encode()),
             "tokens": token_count(payload), "warm": times(latencies),
         }
+    loose, loose_warm = [], []
+    for case in LOOSE:
+        terms = search.words(case["query"])
+        matched = [s for s in map(sample, range(size)) if s["scope"] in GRANT["scopes"] and terms & search.words(
+            " ".join((s["title"], s["body"], s["why"], s["applies"], *s["tags"])))]
+        context = case.get("task", "") + " " + case["query"]
+        expected = sorted(s["id"] for s in matched if not search._excluded(s["excludes"], context))[:5]
+        latencies = []
+        for _ in range(10):
+            elapsed, data = timed(lambda: search.dispatch("search", repo, GRANT, case))
+            latencies.append(elapsed)
+        loose_warm.extend(latencies)
+        ids = [item["id"] for item in data["results"]]
+        loose.append({**case, "matched": len(matched), "expected": expected, "returned": ids,
+                      "exact_result": ids == expected, "warm": times(latencies)})
     update = []
     topic = folder / "topic-0000.md"
     changed = pool.parse_topic(topic.read_text(encoding="utf-8"))
@@ -120,14 +146,17 @@ def measure(repo, size, token_count):
         update.append(elapsed)
         assert any(result["summary"] == changed[0]["body"] for result in current["results"])
     minimum_reduction = 1 - max(r["bytes"] for r in by_query.values()) / full_bytes
-    timing = times(warm)
+    timing, loose_timing = times(warm), times(loose_warm)
+    fast = size != 10000 or (timing["p95_ms"] < GATES["warm_p95_ms"]
+                             and loose_timing["p95_ms"] < GATES["loose_p95_ms"])
     return {"entries": size, "topic_files": math.ceil(size / 50), "cold": times(cold),
-            "forced_rebuild": times(rebuild), "warm": timing, "one_topic_update": times(update),
+            "forced_rebuild": times(rebuild), "warm": timing,
+            "loose": {"warm": loose_timing, "queries": loose}, "one_topic_update": times(update),
             "full_scan": times(full_latencies), "full_authorized_bytes": full_bytes,
             "full_authorized_tokens": token_count(corpus), "queries": by_query,
             "minimum_byte_reduction": round(minimum_reduction, 5),
-            "passed": all(r["exact_result"] for r in by_query.values())
-                      and minimum_reduction >= .90 and (size != 10000 or timing["p95_ms"] < 250)}
+            "passed": all(r["exact_result"] for r in [*by_query.values(), *loose])
+                      and minimum_reduction >= GATES["minimum_byte_reduction"] and fast}
 
 
 def main():

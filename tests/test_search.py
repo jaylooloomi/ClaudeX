@@ -312,6 +312,22 @@ class SearchTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.call("search", args)
 
+    def test_loose_query_order_and_exclusions_across_rank_tiers(self):
+        # BENCH-1 moved task fit and exclusions out of SQL; the order stays matched terms, task fit, weight, ID.
+        self.save("checks", [
+            record("a-both", body="Check output review."),  # two matched terms
+            record("b-both-excluded", body="Check output review.", excludes="draft, prototype run"),
+            record("c-fit", applies="prototype delivery"), record("d-plain"), record("e-plain"),
+            record("f-tagged", tags=["output"]), record("g-scope", scope="project:other"),
+        ])
+        def ids(**args):
+            return [r["id"] for r in self.call("search", {"query": "output review", **args})["results"]]
+        self.assertEqual(ids(), ["a-both", "b-both-excluded", "f-tagged", "c-fit", "d-plain"])
+        self.assertEqual(ids(task="prototype run"), ["a-both", "c-fit", "f-tagged", "d-plain", "e-plain"])
+        self.assertEqual(ids(task="prototype run", limit=2), ["a-both", "c-fit"])
+        self.assertEqual(ids(task="a prototype runner"), ["a-both", "b-both-excluded", "c-fit", "f-tagged", "d-plain"])
+        self.assertEqual(ids(task="draft", limit=10), ["a-both", "f-tagged", "c-fit", "d-plain", "e-plain"])
+
     def test_legacy_topic_with_raw_separator_is_searchable(self):
         # Older writers left U+2028/U+2029 raw inside the front matter JSON.
         item = record("legacy", title="Delivery\u2028file check", why="Older\u2029writer")
