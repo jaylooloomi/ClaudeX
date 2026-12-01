@@ -553,7 +553,9 @@ ClaudeX 只自動合併動到不同主題檔的變更。兩邊改同一條目、
 claudex: topic conflict; working tree unchanged. base=<commit> local=<commit> remote=<commit>; paths=['rules/delivery.md']; compare both git diffs and resolve before retry
 ```
 
-此時本機 HEAD、工作樹與遠端都沒變，兩版都在。由擁有者決定保留哪一版；以下是不需要手改檔案的作法（保留遠端那份主題檔，再把本機那筆重新送審核准）：
+此時本機 HEAD、工作樹與遠端都沒變，兩版都在。由擁有者決定保留哪一版；以下是不需要手改檔案的作法（保留遠端那份主題檔，再把本機那筆重新送審核准）。
+
+開始前先做一件事：把本機當初核准的那筆候選 JSON（就是當初交給 `cx $B propose` 的內容，格式同 `examples\delivery.json`：有 `event_id` 與 `entry`，`entry.id` 不變）存成檔案，例如 `"$S3\local-entry.json"`。下面重新送審時要用**這一份**，不是 `examples/` 裡的範例。
 
 ```powershell
 git -C $B fetch --no-tags $R main
@@ -562,11 +564,17 @@ $u = git -C $B diff --name-only --diff-filter=U
 git -C $B checkout --theirs -- $u
 git -C $B add -A
 git -C $B commit -qm "Owner resolution: keep the remote version of $($u -join ', ')"
-# 若本機那筆是同主題的「另一條」條目，重新送審核准，例如：
-# Approve-Example $B delivery "delivery-sibling-again"
+# 只有當本機那筆是同主題檔裡「另一條」條目（entry.id 和遠端改的那條不同）時，才重新送審核准：
+# $d = Get-Content "$S3\local-entry.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+# $d.event_id = "local-entry-again"
+# cx $B propose $d | Out-Null
+# $pv = cx $B preview @{event_id = "local-entry-again"}
+# cx $B approve @{event_id = "local-entry-again"; digest = $pv.digest}
 cx $B sync @{push = $true; expected_remote = $R}
 ```
 
+- **警告**：不要對遠端剛改過的那條條目重新核准任何內容（例如遠端改了 `check-delivery`，就不要再用 `examples\delivery.json` 核准）。那會用舊內容蓋掉遠端的新版，而且不會報錯。兩邊改的是同一條條目時，選了 `--theirs` 就到此為止，不要重新送審。
+- 核准前看 `preview` 印出的 `proposal` 底下的 `"id"`：要是本機那條，不是遠端改的那條；不對就不要執行 `approve`。
 - 成功：`sync` 為 `synchronized`；本機原本那個 commit 仍在歷史中（`git -C $B merge-base --is-ancestor <local> HEAD` 的 `$LASTEXITCODE` 為 0）。
 - 這個手動合併 commit 不是 ClaudeX 建的，`review-plan` 會把它列在 `unlisted_commits`，屬正常。
 - 想保留本機版時把 `--theirs` 換成 `--ours`。
