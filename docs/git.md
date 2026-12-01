@@ -12,6 +12,8 @@ python -m claudex --repo /absolute/path/personal-pool health
 python -m claudex --repo /absolute/path/personal-pool status
 ```
 
+`--repo` 指向一般 Git repo（有 `.git`、沒有 `.claudex-memory`）時，錯誤會寫「this folder is a Git repository but not a ClaudeX memory repository (no .claudex-memory marker); check --repo」；這時不提示 `init`，因為在既有 checkout 裡 `init` 會被拒為巢狀。資料夾不存在或沒有 Git 資料時則提示「run init to create one, or check --repo」。
+
 初始化建立 main 分支與第一個 commit：含庫身分識別碼的 `.claudex-memory`、入口檔 `CLAUDE.md` 與 `AGENTS.md`（內容相同）、規範 `RULES.md`、精簡索引 `MEMORY.md`，以及列出 `inbox/` 的 `.gitignore`。`preferences/`、`rules/`、`workflows/`、`experiences/` 與 `inbox/` 只建在磁碟上；Git 不記錄空資料夾，第一筆條目寫入後才出現在版本中。私有設定 `.git/claudex/config.json`（目前只有 `inbox_scopes`，預設 `["global"]`）與 commit 紀錄 `.git/claudex/commits.jsonl` 不進 Git。新建與連接先在同一檔案系統暫存，驗證完成才移入目的地。重跑會報告 `changed: false`。候選、授權、快取及寫入鎖均位於本機 Git 管理目錄。其他 Agent 透過配置給它們的 MCP 共用此工作副本；同一 OS 帳號底下具有完整檔案權限的其他程式仍能存取檔案。各帳號及企業邊界須由 OS 權限分隔。
 
 `health` 檢查庫身分、乾淨的工作樹、正式 Markdown 讀取及待審儲存區的實際寫入／讀回。建立下游候選的功能有獨立的收件流程測試。配置遠端後，加上 `--json '{"remote":true}'` 可核對遠端分支是否真的指向目前 commit。保留的工作樹修改、無法讀寫或遠端不一致時 CLI 傳回非零狀態。

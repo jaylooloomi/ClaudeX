@@ -130,9 +130,13 @@ def _places(args, repo):
     """The checkout and the install root; the root stays apart from the product, checkout and memory, outside Git."""
     checkout = _folder(args.get("checkout", repository.PRODUCT), "checkout")
     root = _folder(args["root"], "root") if "root" in args else default_root()
-    guarded = [checkout, *product_roots()] + ([repo] if repo is not None else [])
-    require(not any(within(root, place) or within(place, root) for place in guarded),
-            "keep the runtime root apart from the product, the checkout and the memory repository")
+    guarded = [(checkout, "the checkout"), *((place, "the running ClaudeX product") for place in product_roots()),
+               *([(repo, "the memory repository")] if repo is not None else [])]
+    for place, name in guarded:
+        # FU-65: name the place and how they collide, never either path.
+        how = "is inside" if within(root, place) else "contains" if within(place, root) else None
+        require(how is None, f"keep the runtime root apart from the product, the checkout and the memory repository: "
+                             f"the root {how} {name}; choose another --root")
     require(not any((place / ".git").exists() for place in (root, *root.parents)), "keep the runtime root outside Git")
     root_warnings(root)
     return checkout, root

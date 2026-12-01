@@ -79,7 +79,7 @@ python -m claudex runtime-plan --commit FULL_REVIEWED_SHA
 python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PLAN_ID
 ```
 
-可加 `--checkout`（預設為目前產品）與 `--root`（預設為 ClaudeX 根目錄：有設定 `CLAUDEX_HOME` 時用它；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`）。不用 `%LOCALAPPDATA%`：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具寫入 `%LOCALAPPDATA%` 會被導向套件資料夾，與一般終端機看到的不同。根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫以 `warnings` 提醒。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。
+可加 `--checkout`（預設為目前產品）與 `--root`（預設為 ClaudeX 根目錄：有設定 `CLAUDEX_HOME` 時用它；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`）。不用 `%LOCALAPPDATA%`：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具寫入 `%LOCALAPPDATA%` 會被導向套件資料夾，與一般終端機看到的不同。根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫以 `warnings` 提醒。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。`--root` 與 checkout、執行中的 ClaudeX 產品或記憶庫重疊時，錯誤會說明是哪一個、怎麼重疊，例如「the root is inside the checkout」或「the root contains the memory repository」，不回顯路徑；換一個不在這些資料夾裡、也不包住它們的 `--root` 即可。
 
 ## Claude Code
 
@@ -126,7 +126,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 | `verified_version` | 否 | 探測清單核對過的 Code 分頁 claude 版本。 |
 | `budgets` | 否 | 覆蓋 `daily_candidates`（預設 8）、`daily_calls`（40）、`pending_pause`（10）。 |
 
-`hook-status` 找不到 `hooks.json` 時會回報「尚未安裝」並提示執行 `adapter-plan`／`adapter-apply` 或以 `--config` 指定路徑；所有其他欄位都來自這個檔案，所以不會有部分報告。
+`hook-status` 找不到 `hooks.json` 時會回報「尚未安裝」，訊息寫出查找的位置 `<CLAUDEX_HOME>/claude-code/hooks.json`（未設定 `CLAUDEX_HOME` 時，Windows 為 `%USERPROFILE%/.claudex`），並提示執行 `adapter-plan`／`adapter-apply` 或以 `--config` 指定路徑；為了不在錯誤裡回顯本機路徑，訊息只寫這個樣式，不寫展開後的實際路徑。所有其他欄位都來自這個檔案，所以不會有部分報告。
 
 ### 在沙箱試用（不改真實宿主）
 
