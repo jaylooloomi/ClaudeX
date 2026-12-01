@@ -164,10 +164,13 @@ git -C $pool show --stat HEAD
 
 `幫我在 calc.py 加 mul(a, b) 函式和對應測試，然後跑測試確認通過。`
 
-- 應看到：Claude 跑測試時用的是 `py -3 -m unittest discover -v`（核准後的新版），而不是先前的單檔寫法。你看不到 ClaudeX 注入的通知，只看行為。
-- 失敗：仍用舊寫法，或說不知道新規則。不要提醒它，直接回報時間。
+貼完後不要提醒它任何規則，回答結束後告訴 Claude 時間與 Claude 跑測試用的指令。
 
-Claude 隨後讀 hook 紀錄，這一則 `UserPromptSubmit` 應帶 `fresh-1`（或 `fresh-<數字>`），並核對 demo 專案的差異（[7.4](#74-commit差異與新會話讀回)）。
+**判定以紀錄為準，行為只是旁證。** 會話一的上下文裡本來就有你在 P2 親口說的「一律改用 `py -3 -m unittest discover -v`」（經過 `/compact` 摘要後通常仍在），所以不論 ClaudeX 有沒有把核准後的版本送進來，Claude 都很可能用 `discover -v`。單看行為不能證明 S1.5。Claude 依下面兩項判定：
+
+- 成功：hook 紀錄中這一則 `UserPromptSubmit` 的結束紀錄帶 `fresh-<數字>`（例如 `fresh-1`），而且會話一的提示狀態檔（[7.2](#72-佇列帳本與-hook-紀錄唯讀)）的 `notified` 列出 A3 核准的條目 ID，`commit` 等於 A3 之後的 `git -C $pool rev-parse HEAD`。兩項都成立，代表 ClaudeX 在下一個動作之前送出了核准後的版本。
+- 失敗：沒有 `fresh-` 代碼，或 `notified` 沒有該 ID、`commit` 不是新的 HEAD。這時就算 Claude 用了 `discover -v` 也記為失敗。
+- 旁證：Claude 用 `discover -v` 跑測試、demo 專案出現 `mul` 與測試（[7.4](#74-commit差異與新會話讀回) 的 `git diff`）。若 Claude 反而用舊寫法，即使紀錄成功也一併記下，表示通知送到了卻沒有照做。
 
 最後封存會話一（側欄 → 封存）。這也記錄一次「封存」的 SessionEnd（探測 8）。
 
@@ -321,7 +324,10 @@ cd /d/ && env -u CLAUDECODE "$PY" -I -m claudex --config "$CFG" hook-status
 ```sh
 ls C:/Users/User/.claudex/hooks/*/queue/ C:/Users/User/.claudex/hooks/*/queue/done/ C:/Users/User/.claudex/hooks/*/dead/ 2>/dev/null
 tail -n 80 C:/Users/User/.claudex/hooks/log/hook-$(date -u +%Y%m).jsonl
+ls -t C:/Users/User/.claudex/hooks/*/prompt-state/*.json | head -3 | xargs cat
 ```
+
+提示狀態檔每個會話一個，只有 `v`、`seen_head`、`notified`（條目 ID、主題檔路徑、commit）與最後一則的 `prompt`（prompt ID），沒有對話文字。4.2 用它確認 `notified` 已指向新的 HEAD；依修改時間取會話一剛寫的那一個。
 
 佇列記錄與收據只有指標、ID 與代碼。Claude 只抄 `job`、`kind`、`trigger`、`reason`、`scope`、門檻代碼與時間進證據，不抄紀錄檔路徑。排程任務的執行紀錄以 Claude app 的排程工具列出（只取時間、狀態與最後一行的數字和 ID）。
 

@@ -25,6 +25,7 @@
 | `search-before.json`、`search-after.json` | 核准前與核准後的 `search` 輸出，證明核准前找不到新候選 | 3.3、7.3 |
 | `pool-git.txt` | `git log --oneline` 與每個新 commit 的 `git show --stat` | 4.1、7.4 |
 | `s1-6.json` | A4：`/mcp` 是否列出 claudex（有／無）、會話二回報的 ID、`scope`、`source_ref`、`version`，以及 `rev-parse HEAD`、CLI `get` 的 `version`；三者是否相同 | 5、7.4 |
+| `prompt-state.json` | 4.2 之後會話一提示狀態檔只抄 `seen_head` 與 `notified`（條目 ID、主題檔路徑、commit）兩欄 | 4.2、7.2 |
 | `demo-diff.txt` | `git -C D:/claudex-m1/demo diff` 的輸出（下一個動作在合成專案產生的檔案） | 4.2、6.5 |
 | `probes.md` | 探測 6、7、8、10、13、15 與 2.1.330 重確認的逐項表：探測、時間、觀察（擁有者自己的話）、證據檔、結果（通過／受阻／已知限制）、`kind` | 3.2、5、6 |
 | `probe6-pids.txt` | 6.1 觀察迴圈的輸出（時間與 PID） | 6.1 |
@@ -41,5 +42,5 @@
 | S1.2 | `queue.json` 有 P1 的 `stop` 工作；排程執行後成為 `cc-` 候選，`scope` 為 `project:m1-demo`、`source_ref` 為 `claude-code:<12 碼>:done:<8 碼>`；`search-before.json` 沒有該 ID；P3 沒有產生 Stop 工作 |
 | S1.3 | `hook-log.jsonl` 在 A1 `/compact`、6.4 自動壓縮與 6.4 第 4 步的時間各有一筆 `PreCompact` 結束紀錄（`events` 列出 `...-precompact-...json`）；hook 紀錄不含 `trigger`，auto 與 manual 以擁有者看到的畫面加時間對照區分，`trigger` 只在交接工作通過門檻時出現在 `queue.json`；`queue.json` 有 `precompact` 或 `session-end` 的交接工作（若門檻通過）；`/compact` 後立刻結束只多一筆；各種結束方式是否觸發 `SessionEnd`。已知限制：有沒有自訂指示（`custom`）與未通過門檻輪次的 SessionEnd `reason` 都沒有留存紀錄，`results.md` 註明，不算通過也不算失敗 |
 | S1.4 | P2 的 `UserPromptSubmit` 帶 `correction-long-term`，之後成為 `source_ref` 為 `claude-code:correction:<12 碼>` 的候選；P3 帶 `correction-once`，帳本為 `once`，沒有候選；P5 沒有 `correction-` 代碼 |
-| S1.5 | `review-result.json` 的核准各一個 commit，`pool-git.txt` 每個 commit 只動一個主題檔加 `MEMORY.md`；4.2 那一則 `UserPromptSubmit` 帶 `fresh-<n>`；`demo-diff.txt` 與擁有者觀察顯示下一個動作照新版 |
+| S1.5 | `review-result.json` 的核准各一個 commit，`pool-git.txt` 每個 commit 只動一個主題檔加 `MEMORY.md`；**決定性證據**是 4.2 那一則 `UserPromptSubmit` 帶 `fresh-<n>`，且 `prompt-state.json`（會話一提示狀態檔的 `notified`）列出核准的 ID、`commit` 等於核准後的 HEAD。`demo-diff.txt` 與擁有者觀察只是旁證：會話一自己就聽過 P2，照新版行為不能單獨算通過 |
 | S1.6 | `s1-6.json` 三個版本值相同，ID 與 `source_ref` 為核准的條目 |
