@@ -202,16 +202,21 @@ git -C $pool show --stat HEAD
 
 ### 6.1 探測 6：背景程序撐過封存、關閉視窗與結束 Desktop
 
-背景程序只在 Stop 後約 45–75 秒內存在，所以要先在 PowerShell 啟動觀察迴圈，再到 Code 分頁操作：
+背景程序在 Stop 後到期（約 45 秒）、處理完再閒置 30 秒才結束，所以要先在 PowerShell 啟動觀察迴圈，再到 Code 分頁操作。迴圈不設時間上限，一直跑到你按 Ctrl+C；每輪都把輸出存進 `probe6-pids.txt`：
 
 ```powershell
-$end = (Get-Date).AddSeconds(180)
-while ((Get-Date) -lt $end) {
+$log = 'D:/claudex-m1/evidence/probe6-pids.txt'
+"--- round start $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-File -Append -Encoding utf8 $log
+while ($true) {
   $p = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*claudex.hook*--worker*' }
-  '{0:HH:mm:ss} {1}' -f (Get-Date), (($p | ForEach-Object { "$($_.ProcessId)<-$($_.ParentProcessId)" }) -join '  ')
+  $line = '{0:HH:mm:ss} {1}' -f (Get-Date), (($p | ForEach-Object { "$($_.ProcessId)<-$($_.ParentProcessId)" }) -join '  ')
+  $line
+  $line | Out-File -Append -Encoding utf8 $log
   Start-Sleep -Seconds 5
 }
 ```
+
+**什麼時候按 Ctrl+C**：PID 出現過、而且之後連續 1 分鐘（12 行）都沒有 PID，才按 Ctrl+C 結束這一輪。如果貼完提示 10 分鐘都沒出現過 PID，也按 Ctrl+C，記為「沒有看到背景程序」並告訴 Claude。
 
 依序做三輪，每輪一個新的 demo 會話：
 
@@ -223,7 +228,7 @@ while ((Get-Date) -lt $end) {
 
 - 應看到：每輪在回答結束後幾秒內出現兩個 PID（`轉址程式<-hook 程序` 與 `直譯器<-轉址程式`），封存、關窗或結束 Desktop 之後**仍持續出現**，約 1–2 分鐘後自己消失。整個過程沒有黑色主控台視窗閃過。
 - 失敗：操作後 PID 立刻消失，且之後 `hook-status` 的 `work.spool` 或 `overdue` 大於 0；或看到主控台視窗。
-- 把迴圈的輸出（只有時間與 PID）存成文字檔或貼給 Claude。
+- 迴圈的輸出（只有時間與 PID）已存在 `D:/claudex-m1/evidence/probe6-pids.txt`；告訴 Claude 每輪封存、關窗或結束 Desktop 的時間，Claude 依此對照。
 
 ### 6.2 探測 8：SessionEnd 的各種結束方式
 
