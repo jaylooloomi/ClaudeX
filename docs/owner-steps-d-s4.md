@@ -283,7 +283,7 @@ python -B acceptance\m4\score.py D:\m4-trial\owner\sheet.csv
 另外：
 
 - 任一必填欄空白時 `complete` 為 false，不判通過。
-- `timing.csv` 有記某個任務時，各段加總必須等於 `attention_seconds`；不相等時該組列出 `timing`，不判通過。先核對碼表紀錄，改正後重跑。
+- `timing.csv` 有記某個任務時，各段加總必須等於 `attention_seconds`（兩邊都四捨五入到 0.1 秒再比，例如 10.1 + 20.2 和 30.3 算相等）；不相等時該組列出 `timing`，不判通過。先核對碼表紀錄，改正後重跑。
 - 輸出的 `interventions`（提問＋糾正＋重講規則）、`manual_ops`、`rework` 供報告引用，不影響通過與否。
 
 Claude 的 M4 報告會寫出兩組的原始數字、逐句標記的摘要、未通過的清單項與你的版面風格判斷，並標明：小樣本，擁有者一人、2 組配對、各 1 次，不推論至其他人或其他模型。沒通過就照實寫沒通過，不重做任務來換結果。

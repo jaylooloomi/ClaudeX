@@ -289,7 +289,8 @@ class M4OwnerKit(unittest.TestCase):
             rows = list(csv.DictReader(handle))
         for row in rows:
             total = len(KIT["pairs"][row["pair"]]["checklist"])
-            row.update(attention_seconds=120 if row["arm"] == "claudex" else 300, questions=0, corrections=1,
+            row.update(attention_seconds=30.3 if row["task"] == "E2" else 120 if row["arm"] == "claudex" else 300,
+                       questions=0, corrections=1,
                        retold_rules=0, manual_ops=0, rework=0, checklist_passed=total)
         with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -301,14 +302,18 @@ class M4OwnerKit(unittest.TestCase):
         timing = [{"order": 1, "task": "P1", "arm": "claudex", "segment": 1, "activity": "開場", "seconds": 20},
                   {"order": 1, "task": "P1", "arm": "claudex", "segment": 2, "activity": "驗收", "seconds": 100},
                   {"order": 2, "task": "P2", "arm": "empty", "segment": 1, "activity": "開場", "seconds": 250},
-                  {"order": 3, "task": "E1", "arm": "empty", "segment": 1, "activity": "", "seconds": ""}]
+                  {"order": 3, "task": "E1", "arm": "empty", "segment": 1, "activity": "", "seconds": ""},
+                  # Stopwatch tenths: 10.1 + 20.2 is 30.299999999999997 in floating point, yet it matches 30.3.
+                  {"order": 4, "task": "E2", "arm": "claudex", "segment": 1, "activity": "開場", "seconds": 10.1},
+                  {"order": 4, "task": "E2", "arm": "claudex", "segment": 2, "activity": "驗收", "seconds": 20.2}]
         with open(folder / "timing.csv", "w", encoding="utf-8-sig", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=columns, restval="")
             writer.writeheader()
             writer.writerows(timing)
         report = script(self.env, M4 / "score.py", folder / "sheet.csv")
         self.assertEqual(report["timing"], {"P1": {"logged": 120.0, "sheet": 120.0, "matches": True},
-                                            "P2": {"logged": 250.0, "sheet": 300.0, "matches": False}})
+                                            "P2": {"logged": 250.0, "sheet": 300.0, "matches": False},
+                                            "E2": {"logged": 30.3, "sheet": 30.3, "matches": True}})
         self.assertFalse(report["passed"])
         self.assertIn("timing", report["pairs"]["P"]["failed"])
         self.assertTrue(report["pairs"]["E"]["passed"])

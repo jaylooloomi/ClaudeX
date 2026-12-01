@@ -43,7 +43,10 @@ def timing(path, rows):
         if seconds is not None:
             logged[row.get("task")] = logged.get(row.get("task"), 0.0) + seconds
     sheet = {row.get("task"): value(row, "attention_seconds") for row in rows}
-    return {task: {"logged": total, "sheet": sheet.get(task), "matches": total == sheet.get(task)}
+    # A stopwatch reads tenths at best; rounding keeps 10.1 + 20.2 (30.299999999999997) equal to 30.3.
+    logged = {task: round(total, 1) for task, total in logged.items()}
+    return {task: {"logged": total, "sheet": sheet.get(task),
+                   "matches": sheet.get(task) is not None and total == round(sheet[task], 1)}
             for task, total in logged.items()}
 
 
