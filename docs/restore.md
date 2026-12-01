@@ -117,6 +117,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫。確認探測結果後，由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
 
+<a id="hooks-json-fields"></a>
 ### hooks.json 欄位
 
 `hooks.json` 是 hooks、背景程序、MCP 與 `hook-status` 共用的設定，一般由 `adapter-apply` 的 `hooks-json` 項目產生。欄位：
