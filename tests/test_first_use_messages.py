@@ -204,6 +204,12 @@ class FirstUseMessageTests(unittest.TestCase):
         self.assertIn("remote-preview", err)
         self.assertNotIn("different remote", err)
 
+    def test_repo_that_is_a_file_does_not_suggest_init(self):  # FU-54: init would refuse a file
+        self.repo.write_text("not a folder", encoding="utf-8")
+        err = self.refused("--repo", str(self.repo), "pending")
+        self.assertIn("is a file, not a folder", err)
+        self.assertNotIn("run init", err)
+
     def test_approve_without_digest_asks_for_the_preview_digest(self):  # FU-54
         self.init()
         code, _, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",
