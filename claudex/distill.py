@@ -25,6 +25,13 @@ VERIFY = {
     "make test": r"\bmake\s+(?:test|check)\b", "ruff": r"\bruff\b", "mypy": r"\bmypy\b", "tsc": r"\btsc\b",
     "eslint": r"\beslint\b", "pester": r"\bInvoke-Pester\b",
 }
+# Shell commands that change files count like Edit/Write for G1: Code-tab sessions often edit through Bash.
+# A redirection (after a space or a shell separator) to a null device or another descriptor is not a change.
+WRITES = re.compile(
+    r"(?:^|(?<=[\s;&|(]))>>?(?![>&])\s*(?!/dev/null\b|\$null\b|nul\b)[\w./\\~$-]"
+    r"|\bsed\s+(?:-\w*i|--in-place)|\btee\b|\b(?:mv|cp|rm|touch|patch)\s"
+    r"|\bgit\s+(?:apply|am|restore|checkout\s+--)\b|\.write(?:_text|_bytes)?\(|\bopen\([^)]*['\"][wa]"
+    r"|\b(?:Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item)\b", re.I)
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"
@@ -215,6 +222,8 @@ def features(records, patterns=None):
                 path = args.get("file_path") or args.get("notebook_path")
                 if isinstance(path, str) and path not in found["files"]:
                     found["files"].append(path)
+                changed, found["verified"] = True, False
+            elif name in SHELLS and isinstance(args.get("command"), str) and WRITES.search(args["command"]):
                 changed, found["verified"] = True, False
             elif name == "TodoWrite":
                 todos = args.get("todos")

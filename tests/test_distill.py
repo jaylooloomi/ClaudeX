@@ -107,6 +107,32 @@ class GateTest(unittest.TestCase):
     def check(self, command="python -m unittest discover -s tests", pid="p1", ok=True):
         return tool("Bash", {"command": command}, pid, ok, "OK" if ok else "Exit code 1")
 
+    def test_g1_counts_a_change_made_through_the_shell(self):
+        # A Code-tab session that edits with the shell and then tests in one command (seen in stage A on 2026-12-02).
+        both = [ask("Add sub", "p1"), *tool("Bash", {"command": "cat calc.py"}, "p1"),
+                *self.check("printf 'x' >> calc.py && python -m unittest -v"), say("Done")]
+        self.assertEqual(distill.gate("stop", distill.features(both)), (True, "g1"))
+        shell_then_test = [ask("Add sub", "p1"), *tool("Bash", {"command": "sed -i 's/a/b/' calc.py"}, "p1"),
+                           *self.check(), say("Done")]
+        self.assertTrue(distill.features(shell_then_test)["verified"])
+        powershell = [ask("Add sub", "p1"), *tool("PowerShell", {"command": "Set-Content calc.py 'x'"}, "p1"),
+                      *self.check(), say("Done")]
+        self.assertTrue(distill.features(powershell)["verified"])
+        # Reading, discarding output or a failed write is not a change.
+        for command in ("cat calc.py", "python -m unittest 2>&1 > /dev/null", "ls >$null", "git status 2>&1",
+                        "echo hi > NUL"):
+            quiet = [ask("Check", "p1"), *tool("Bash", {"command": command}, "p1"), *self.check(), say("Done")]
+            self.assertFalse(distill.features(quiet)["verified"], command)
+        failed = [ask("Add", "p1"), *tool("Bash", {"command": "echo x > calc.py"}, "p1", ok=False), *self.check()]
+        self.assertFalse(distill.features(failed)["verified"])
+        # A commit message with an e-mail address or a comparison in code is not a redirection.
+        for command in ('git commit -m "Add sub\n\nCo-Authored-By: A <a@example.com>"',
+                        "python -c 'print(2>1)'", "node -e 'const f = (a) => a'"):
+            kept = [*both[:-1], *tool("Bash", {"command": command}, "p1"), say("Done")]
+            self.assertTrue(distill.features(kept)["verified"], command)
+        late = [ask("Add", "p1"), *self.check(), *tool("Bash", {"command": "echo x > calc.py"}, "p1")]
+        self.assertEqual(distill.gate("stop", distill.features(late)), (False, "no-outcome"))
+
     def test_g1_needs_a_verified_change(self):
         verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]
         found = distill.features(verified)

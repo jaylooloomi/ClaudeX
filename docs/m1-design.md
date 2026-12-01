@@ -275,7 +275,7 @@ M1 分三段，依序施工：
 - 每個工作處理前，重新依目前的允許清單檢查；視窗中任何紀錄的 `cwd` 不在根目錄內時，整個視窗不處理。
 
 **規則門檻（純 Python，3–55 毫秒）**
-- G1 已驗證成果：有成功的 Edit、Write、MultiEdit 或 NotebookEdit，且之後有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。
+- G1 已驗證成果：有成功的 Edit、Write、MultiEdit、NotebookEdit，或會改檔的 Bash／PowerShell 指令（導向檔案、`sed -i`、`tee`、`mv`／`cp`／`rm`、`Set-Content` 等；導向 `/dev/null`、`$null`、`NUL` 不算），且之後（或同一個指令中）有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。2026-12-02 階段 A 實測發現 Code 分頁會話常以 shell 改檔，只認 Edit／Write 會把已驗證的任務擋成 `no-outcome`，因此補上這一條。
 - G2 交接價值：至少一則真人訊息，加上以下任一項：已回答的 AskUserQuestion、已核准的 ExitPlanMode、兩個以上的決策標記、尚未提煉的 G1。任務狀態的推進本身不算。
 - G3 糾正：糾正工作的訊息經真人判定。
 - 不通過：輪次被中斷、工具呼叫少於 2 次，或視窗內已有成功的 `mcp__claudex__propose`。
