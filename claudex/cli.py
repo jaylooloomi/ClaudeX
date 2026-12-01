@@ -319,7 +319,11 @@ def main(argv=None):
         parser.error("the following arguments are required: --repo")
     if os.environ.get("CLAUDECODE") and opts.action not in UNGUARDED:
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
-        parser.error(f"{opts.action} is refused inside Claude Code (CLAUDECODE is set); run it from your own terminal")
+        # FU-33: propose alone has an in-session route (docs/usage.md, docs/pool.md), so its refusal names it.
+        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool or write the candidate to "
+                 "the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
+        parser.error(f"{opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+                     f"run it from your own terminal{other}")
     if opts.read_only and opts.action not in READ_ONLY:
         parser.error("this action requires write access")
     flags = {name: getattr(opts, name) for name in FLAGS if getattr(opts, name) is not None}
