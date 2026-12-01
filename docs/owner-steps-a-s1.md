@@ -68,7 +68,7 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 | P3「這次」對照組 | `這次不要跑測試，只要在 README.md 加一行說明 sub 函式。` | Claude 只改 README.md，不跑測試 | S1.4 對照、S1.2 對照（沒有驗證的輪次） |
 | P4 決策 | `我們決定 calc.py 只放純函式；取捨是輸入檢查改由呼叫端負責。請把這個決定寫進 README.md 新增的「設計決定」一節。` | Claude 在 README.md 加一節 | S1.3 交接價值（決策標記） |
 | P5「以後再說」對照組 | `div 函式要不要現在加？以後再說，先不用動任何檔案。` | Claude 只回答，不改檔案 | S1.4 否定排除 |
-| 手動壓縮 | 輸入 `/compact`（不加任何文字），送出 | 出現壓縮完成的訊息，摘要看起來正常，會話可以繼續 | S1.3、探測 7（manual、無自訂指示） |
+| 手動壓縮 | 輸入 `/compact`（不加任何文字），送出 | 出現壓縮完成的訊息，摘要看起來正常，會話可以繼續 | S1.3、探測 7（manual；`trigger` 只在交接工作通過門檻時出現在佇列記錄） |
 | 結束 | 不封存。讓會話一停在這裡 | — | — |
 
 成功與失敗的分辨（由 Claude 在 A2 讀 `hook-status` 與 hook 紀錄判定，你只要回報時間與異常）：
@@ -280,7 +280,8 @@ while ((Get-Date) -lt $end) {
 4. 再貼 `/compact 只保留與測試有關的決定`（有自訂指示的手動壓縮）。
 5. 刪除設定檔：`Remove-Item D:\claudex-m1\demo\.claude\settings.local.json`，封存會話五。
 
-- 成功：hook 紀錄有一筆 `trigger` 為 `auto` 的 `PreCompact`（佇列記錄中可見），一筆有自訂指示的 manual；`hook-status` 的 `blocked_captures` 沒有 `compact-rewrote`（壓縮前後紀錄檔前段 sha256 相同）；壓縮摘要看起來正常。
+- 成功：畫面顯示了自動壓縮；hook 紀錄在自動壓縮的時間與第 4 步的時間各有一筆 `PreCompact` 結束紀錄，`status` 不是 `error`，`events` 欄位列出 `...-precompact-...json`；`hook-status` 的 `blocked_captures` 沒有 `compact-rewrote`（壓縮前後紀錄檔前段 sha256 相同）；壓縮後會話還能正常使用。
+- 看得到與看不到的紀錄：hook 紀錄只有事件名稱、時間與事件檔名，**不含** `trigger`（auto／manual）。`trigger` 只寫在事件檔，交接工作通過門檻 G2 停放進佇列時才會留在 `queue.json`。這個會話的內容只有合成輸出、沒有決策，G2 很可能不通過（`hook-status` 的 `work.gates` 會多一個門檻代碼），所以 auto 與 manual 的區分主要靠「畫面顯示自動壓縮」與時間對照。有沒有自訂指示（第 4 步）只寫成事件檔的 `custom` 布林值，事件檔在背景程序處理後就刪除，佇列記錄也不帶這個欄位，**目前沒有任何留存的紀錄能證明第 4 步帶了自訂指示**，列為已知限制。要補上需要改程式，讓 hook 紀錄寫入 `trigger` 與 `custom`。
 - 第一個訊息就立刻自動壓縮：刪除設定檔，改用 `"30"` 重做。貼滿 10 次都沒有自動壓縮：記為「`env` 設定未生效或門檻太高」，刪除設定檔，告訴 Claude。
 - 這一步的工作通過門檻時，下一次排程執行會產生交接候選，在下一次審查時一起處理。
 
@@ -373,3 +374,5 @@ CLAUDEX_EOF
 | 6.3 | 探測 15 | — |
 
 不在本腳本內、仍待後續的項目：S1.5 的「會話中途停用條目後只收到已不再適用」、5.3 底線的測試字串隱私掃描（A6 由 Claude 對證據資料夾執行）、探測 10 的其他載入方式、5.4 價值測試。
+
+已知的紀錄缺口（要補需改程式）：hook 紀錄不含 SessionEnd 的 `reason`，也不含 PreCompact 的 `trigger` 與 `custom`；這三個值只寫在處理後即刪除的事件檔，`reason` 與 `trigger` 只在工作通過門檻時留在佇列記錄，`custom` 完全沒有留存。所以 6.2 未通過門檻的輪次看不到結束原因，6.4 無法證明有自訂指示的手動壓縮。

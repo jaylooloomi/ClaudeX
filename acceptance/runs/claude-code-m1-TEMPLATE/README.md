@@ -39,7 +39,7 @@
 | 項目 | 通過時應看到 |
 |---|---|
 | S1.2 | `queue.json` 有 P1 的 `stop` 工作；排程執行後成為 `cc-` 候選，`scope` 為 `project:m1-demo`、`source_ref` 為 `claude-code:<12 碼>:done:<8 碼>`；`search-before.json` 沒有該 ID；P3 沒有產生 Stop 工作 |
-| S1.3 | `hook-log.jsonl` 有 manual 與 auto 的 `PreCompact`；`queue.json` 有 `precompact` 或 `session-end` 的交接工作（若門檻通過）；`/compact` 後立刻結束只多一筆；各種結束方式是否觸發 `SessionEnd` |
+| S1.3 | `hook-log.jsonl` 在 A1 `/compact`、6.4 自動壓縮與 6.4 第 4 步的時間各有一筆 `PreCompact` 結束紀錄（`events` 列出 `...-precompact-...json`）；hook 紀錄不含 `trigger`，auto 與 manual 以擁有者看到的畫面加時間對照區分，`trigger` 只在交接工作通過門檻時出現在 `queue.json`；`queue.json` 有 `precompact` 或 `session-end` 的交接工作（若門檻通過）；`/compact` 後立刻結束只多一筆；各種結束方式是否觸發 `SessionEnd`。已知限制：有沒有自訂指示（`custom`）與未通過門檻輪次的 SessionEnd `reason` 都沒有留存紀錄，`results.md` 註明，不算通過也不算失敗 |
 | S1.4 | P2 的 `UserPromptSubmit` 帶 `correction-long-term`，之後成為 `source_ref` 為 `claude-code:correction:<12 碼>` 的候選；P3 帶 `correction-once`，帳本為 `once`，沒有候選；P5 沒有 `correction-` 代碼 |
 | S1.5 | `review-result.json` 的核准各一個 commit，`pool-git.txt` 每個 commit 只動一個主題檔加 `MEMORY.md`；4.2 那一則 `UserPromptSubmit` 帶 `fresh-<n>`；`demo-diff.txt` 與擁有者觀察顯示下一個動作照新版 |
 | S1.6 | `s1-6.json` 三個版本值相同，ID 與 `source_ref` 為核准的條目 |
