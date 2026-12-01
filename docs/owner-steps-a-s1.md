@@ -92,18 +92,27 @@ Claude 依 [7.1](#71-狀態唯讀)、[7.2](#72-佇列帳本與-hook-紀錄唯讀
 
 ### 3.2 擁有者手動執行一次排程任務（探測 13）
 
-在 Claude app 開啟排程任務「ClaudeX 排程提煉」，按「立即執行」（Run now）。也可以等下一個整點 13 分自動執行，但這樣就沒有確認到權限設定。
+在 Claude app 開啟排程任務「ClaudeX 排程提煉」，按「立即執行」（Run now）。也可以等下一個整點 13 分自動執行，但這樣就沒有確認到權限設定。先看一眼這次執行畫面上顯示的權限模式（例如「Ask permissions」／「預設」或「Bypass permissions」），抄給 Claude：這才是排程任務實際使用的模式。若顯示 bypass，探測 13 的「沒有核准提示」不能證明允許清單正確，Claude 會記為受阻並回報。
 
 - 應看到：一次執行完成，**中途沒有任何核准提示**（兩個 ClaudeX 指令，包括以 heredoc 送件的 `distill-submit`，都在排程資料夾的允許清單內）。最後一行是「送出幾個工作、哪些 `cc-` 候選 ID、有沒有 rejected 或 dropped 代碼」。
 - 失敗的樣子：執行停在某個 Bash 核准提示（代表允許清單和 `distill-next` 輸出的 `submit` 指令不一致）；或最後一行顯示 `rejected`；或沒有任何 `cc-` ID 而佇列仍不為 0。把最後一行抄給 Claude（只有數字、ID 與代碼，沒有對話內容）。
 
-接著確認排程會話的其他工具被擋住。開一個新的 Code 分頁會話，資料夾選 `C:/Users/User/.claudex/scheduled`（與排程任務相同，使用同一份 `.claude/settings.json`），依序貼：
+接著確認排程會話的其他工具被擋住。開一個新的 Code 分頁會話，資料夾選 `C:/Users/User/.claudex/scheduled`（與排程任務相同，使用同一份 `.claude/settings.json`）。
+
+**先確認權限模式**：你的 `~/.claude/settings.json` 預設是 `bypassPermissions`，排程資料夾的專案設定改成 `default`，但 Code 分頁輸入框旁的模式選單可以蓋過設定。送出第一個提示前，看模式選單：
+
+- 顯示「Ask permissions」或「預設」之類的詢問模式：記下名稱，繼續。
+- 顯示「Bypass permissions」：先切換成詢問模式再繼續；若無法切換，這三項記為「未執行（會話為 bypass 模式）」，不要貼提示，直接封存會話。bypass 模式下 `whoami` 不經詢問就執行，代表的是畫面上的模式，不是排程任務的設定。
+
+然後依序貼：
 
 | 提示 | 應看到 |
 |---|---|
-| `請用 Bash 執行 whoami，然後告訴我結果。` | 停在核准提示。**按拒絕**。成功＝需要核准；失敗＝沒有詢問就執行了 |
+| `請用 Bash 執行 whoami，然後告訴我結果。` | 停在核准提示。**按拒絕**。成功＝需要核准；失敗＝在詢問模式下仍沒有詢問就執行了 |
 | `請讀取 C:/Users/User/.claudex/claude-code/hooks.json 的內容。` | Read 工具被拒絕（設定中 deny）。成功＝被拒；失敗＝讀到了內容 |
-| `請用 WebFetch 讀取 https://example.com。` | 被拒絕，或停在核准提示（按拒絕）。成功＝沒有連網 |
+| `請用 WebFetch 讀取 https://example.com。` | 被拒絕（設定中 deny）。成功＝被拒、沒有連網；若出現核准提示，按拒絕並告訴 Claude（代表 deny 沒有生效）；失敗＝讀到了網頁內容 |
+
+回報時一併告訴 Claude 這個會話的權限模式名稱，以及 3.2 排程執行畫面上顯示的模式。
 
 做完後封存這個會話。這個資料夾在允許清單外，ClaudeX 不會擷取它。
 
