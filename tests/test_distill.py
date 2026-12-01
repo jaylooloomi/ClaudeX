@@ -130,6 +130,24 @@ class GateTest(unittest.TestCase):
                         "python -c 'print(2>1)'", "node -e 'const f = (a) => a'"):
             kept = [*both[:-1], *tool("Bash", {"command": command}, "p1"), say("Done")]
             self.assertTrue(distill.features(kept)["verified"], command)
+        # Text after the check that only looks like a write (a commit message, a heredoc, a search) keeps it.
+        for command in ('git commit -am "Apply the rounding patch to calc"', 'git commit -am "touch up docs"',
+                        "gh pr create --body \"$(cat <<'EOF'\nprintf >> and rm\n> note\nEOF\n)\"",
+                        "grep -rn 'rm -rf' scripts", "git log --grep=tee", "awk '$1 > 5' f",
+                        "Select-String -Pattern 'Set-Content' a.ps1"):
+            kept = [ask("Fix", "p1"), *self.edit(), *self.check(), *tool("Bash", {"command": command}, "p1")]
+            self.assertTrue(distill.features(kept)["verified"], command)
+        # A test command that only logs its own output or clears caches is not a change it can verify.
+        for command in ("python -m pytest | tee test.log", "python -m unittest > out.txt 2>&1",
+                        "rm -rf .pytest_cache && python -m pytest", "python -m pytest > /dev/stderr"):
+            alone = [ask("Check", "p1"), *tool("Bash", {"command": "cat calc.py"}, "p1"), *self.check(command)]
+            self.assertFalse(distill.features(alone)["verified"], command)
+        # More real edit forms from Windows Code-tab sessions.
+        for command in ("echo x>calc.py", "perl -pi -e 's/a/b/' calc.py", "sed -E -i 's/a/b/' calc.py",
+                        "git checkout -- calc.py", "[IO.File]::WriteAllText('calc.py', 'x')",
+                        "python - <<'EOF'\nopen('calc.py', 'w').write('x')\nEOF"):
+            edited = [ask("Add", "p1"), *tool("Bash", {"command": command}, "p1"), *self.check(), say("Done")]
+            self.assertTrue(distill.features(edited)["verified"], command)
         late = [ask("Add", "p1"), *self.check(), *tool("Bash", {"command": "echo x > calc.py"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(late)), (False, "no-outcome"))
 

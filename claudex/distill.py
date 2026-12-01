@@ -26,12 +26,39 @@ VERIFY = {
     "eslint": r"\beslint\b", "pester": r"\bInvoke-Pester\b",
 }
 # Shell commands that change files count like Edit/Write for G1: Code-tab sessions often edit through Bash.
-# A redirection (after a space or a shell separator) to a null device or another descriptor is not a change.
-WRITES = re.compile(
-    r"(?:^|(?<=[\s;&|(]))>>?(?![>&])\s*(?!/dev/null\b|\$null\b|nul\b)[\w./\\~$-]"
-    r"|\bsed\s+(?:-\w*i|--in-place)|\btee\b|\b(?:mv|cp|rm|touch|patch)\s"
-    r"|\bgit\s+(?:apply|am|restore|checkout\s+--)\b|\.write(?:_text|_bytes)?\(|\bopen\([^)]*['\"][wa]"
-    r"|\b(?:Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item)\b", re.I)
+# Shell syntax is judged without heredoc bodies and quoted text, so commit messages and searches do not count.
+HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?\n\s*\3[ \t]*(?=\n|$)", re.S)
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+SHELL_WRITES = re.compile(
+    r"(?<![-=<>&2])>>?(?![>&=])\s*(?!/dev/(?:null|std(?:out|err))\b|\$null\b|nul\b)[\w./\\~$%{\"'-]"
+    r"|(?:^|[;&|({\n])\s*(?:sudo\s+)?(?:mv|cp|rm|touch|tee|truncate|install|ni|ri|sc|ac|del|erase|ren|copy|move"
+    r"|cpi|mi|rni)\s"
+    r"|(?:^|[;&|({\n])\s*patch\s(?![^\n;&|]*--dry-run)"
+    r"|\b(?:sed|perl)\s+(?:[^\n;&|]*\s)?(?:-[a-hj-zA-Z]*i|--in-place)"
+    r"|\bgit\s+(?:apply\s(?![^\n;&|]*--(?:check|stat))|am\b|restore\b|mv\b|rm\b|checkout\b[^\n;&|]*\s--(?:\s|$)"
+    r"|stash\s+(?:pop|apply)\b)"
+    r"|\b(?:Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item)\b"
+    r"|\bTee-Object\b(?![^\n;&|]*-Variable)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Replace)", re.I)
+# Code run by an interpreter in the same command, judged on the full text.
+CODE_WRITES = re.compile(
+    r"(?<!stdout)(?<!stderr)\.write(?:_text|_bytes)?\(|\bopen\((?:[^()]|\([^()]*\))*?['\"][wax]"
+    r"|\bwrite(?:File)?Sync\(|\bshutil\.(?:copy|move|rmtree)|\bos\.(?:remove|replace|rename|unlink)\(|\.unlink\(")
+INTERPRETER = re.compile(r"\b(?:python3?|py|node|ruby|deno|bun)\b")
+# Clearing test caches is part of a check, not a change to verify.
+CACHES = re.compile(r"^\s*(?:rm|Remove-Item|ri)\b[^\n]*(?:\.pytest_cache|__pycache__|\.mypy_cache|\.ruff_cache"
+                    r"|\.coverage)", re.I)
+SEGMENTS = re.compile(r"&&|\|\||;|\n")
+
+
+def writes(command, checks):
+    """Whether a shell command changes files; the part that runs a check (and logs its output) does not count."""
+    bare = QUOTED.sub("''", HEREDOC.sub(r"\1", command))
+    for part in SEGMENTS.split(bare):
+        if any(regex.search(part) for _, regex in checks) or CACHES.search(part):
+            continue
+        if SHELL_WRITES.search(part):
+            return True
+    return bool(INTERPRETER.search(bare) and CODE_WRITES.search(command))
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"
@@ -223,8 +250,9 @@ def features(records, patterns=None):
                 if isinstance(path, str) and path not in found["files"]:
                     found["files"].append(path)
                 changed, found["verified"] = True, False
-            elif name in SHELLS and isinstance(args.get("command"), str) and WRITES.search(args["command"]):
-                changed, found["verified"] = True, False
+            elif name in SHELLS and isinstance(args.get("command"), str) and writes(args["command"], checks):
+                # Only marks a change: shell text is too loose to undo a verification already made.
+                changed = True
             elif name == "TodoWrite":
                 todos = args.get("todos")
                 done = isinstance(todos, list) and bool(todos) and all(
