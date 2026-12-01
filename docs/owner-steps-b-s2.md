@@ -140,20 +140,25 @@ env -u CLAUDECODE "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan 
 | `review a fresh plan; inputs or destination changed` | `plan_id` 過期。從第 1 步重跑。 |
 | 執行環境升級過（例如階段 A 換了快照） | 計畫的 `module` 會變，第 3 步的核對仍會通過；但請告知 Claude，第 2 節的數字要更新。 |
 
-**還原**（任一宿主要回到原狀）：
+**還原**（任一宿主要回到原狀；可以在新開的 Git Bash 視窗執行，前三行會重新設定需要的變數）：
 
 ```bash
-B=$(python -I -c "import json,sys;print(json.load(open(sys.argv[1]))['items'][0]['backup'])" D:/claudex-m1/evidence/stage-b/applied-$H.json)
-echo "$B"   # 備份檔
+cd D:/claudex-m1/evidence/stage-b
+PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
+H=antigravity      # 換成要還原的宿主：antigravity、codex 或 claude-desktop
+B=$("$PY" -I -c "import json,sys;print(json.load(open(sys.argv[1]))['items'][0]['backup'])" applied-$H.json)
+echo "$B"   # 備份檔：套用前一刻的設定檔
 # Claude Desktop：
 cp "$B" "C:/Users/User/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json"
 # Antigravity：
 cp "$B" "C:/Users/User/.gemini/config/mcp_config.json"
-# Codex（連方案 A 一起還原）：
+# Codex 方案 A（連改名一起還原，舊的 claudex 表回來）：
 cp "C:/Users/User/.codex/config.toml.before-stage-b" "C:/Users/User/.codex/config.toml"
+# Codex 方案 B（沒有 before-stage-b；回到你手動刪表之後、套用之前的樣子，刪掉的舊表不會回來）：
+cp "$B" "C:/Users/User/.codex/config.toml"
 ```
 
-還原後重啟該宿主。
+`echo` 若印出空白或 `No such file`，表示 `H` 打錯或那個宿主沒有套用過（沒有 `applied-$H.json`）。還原後重啟該宿主。
 
 ## 5. 重啟宿主、Antigravity 登入、確認載入
 
