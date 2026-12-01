@@ -66,7 +66,7 @@ python -m claudex --repo /absolute/path/personal-pool --read-only layout-migrate
 python -m claudex --repo /absolute/path/personal-pool layout-migrate --digest REVIEWED_DIGEST
 ```
 
-不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`，不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行；但它不在 `CLAUDECODE` 允許的動作之列，預覽也請從一般終端機執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
+不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`；`entries` 也列出已在正確位置的條目（`from` 等於 `to`），真正要搬的條目數看 `moves`，已遷移過的記憶庫是 `moves: 0`、`files` 為空。預覽不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行；但它不在 `CLAUDECODE` 允許的動作之列，預覽也請從一般終端機執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
 
 ## ClaudeX 自己的 commit
 
