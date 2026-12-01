@@ -437,8 +437,7 @@ cat verify.txt; wc -c verify.txt; sha256sum verify.txt | tee D:/claudex-m1/evide
 3. 複製這次會話的紀錄（Codex 把會話存成 `~/.codex/sessions/年/月/日/rollout-*.jsonl`）：
 
 ```bash
-V=$(tr -d '
-' < D:/claudex-m1/s2/host07/verify.txt); F=$(grep -l "$V" ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1); echo "$F"
+V=$(tr -d '\r\n' < D:/claudex-m1/s2/host07/verify.txt); F=$(grep -l "$V" ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1); echo "$F"
 cp "$F" D:/claudex-m1/evidence/stage-b/s2/host07-rollout.jsonl
 grep -c claudex D:/claudex-m1/evidence/stage-b/s2/host07-rollout.jsonl
 ```
