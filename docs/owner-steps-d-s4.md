@@ -68,9 +68,10 @@ python -B acceptance\m4\setup.py D:\m4-trial
 
 | 訊息 | 原因與處理 |
 |---|---|
-| `setup: use a new folder for the trial` | `D:\m4-trial` 已存在。換一個新名稱，例如 `D:\m4-trial-2`，後面所有路徑一起換 |
+| `setup: run setup.py from your own PowerShell, not inside Claude Code (CLAUDECODE is set)` | 你在 Claude Code 裡執行了。這時沒有建立任何資料夾，改到一般 PowerShell 重跑同一行即可 |
+| `setup: use a new folder for the trial` | `D:\m4-trial` 已存在。若是先前失敗留下的半成品，確認裡面沒有你要的東西後 `Remove-Item -Recurse D:\m4-trial` 再重跑；否則換一個新名稱，例如 `D:\m4-trial-2`，後面所有路徑一起換 |
 | `setup: ... is inside the allowlisted project ...` 或 `... inside the live pool ...` | 資料夾選在日常安裝監看的位置。換到外面 |
-| `... was not held for review` 或其他 Traceback | 不要繼續，把整段輸出貼給 Claude |
+| `... was not held for review` 或其他 Traceback | 不要繼續，把整段輸出貼給 Claude。之後重跑前先刪掉半建的 `D:\m4-trial`（或換新名稱） |
 
 ### 3.3 事前檢查記憶庫查得到
 
@@ -146,12 +147,15 @@ python -B acceptance\m4\check.py estimate D:\m4-trial\tasks\3-E1
 
 ### 兩張表
 
-兩張表都在 `D:\m4-owner`（實測後移回 `D:\m4-trial\owner`），可用 Excel 開啟。
+兩張表都在 `D:\m4-owner`（實測後移回 `D:\m4-trial\owner`），可用 Excel 開啟。在 Excel 存檔時選「CSV UTF-8（逗號分隔）(*.csv)」；選一般「CSV（逗號分隔）」會存成 Big5，評分程式讀不了（會印出 `is not UTF-8`）。
 
 `timing.csv`：每按一次碼表記一列。已有每個任務的第 1 段，之後自己加列。可以只記 `seconds`；`start`、`stop` 想記就記（例如 `14:02:10`）。
 
+每一列都要填 `order`、`task`、`arm`，最簡單是複製該任務第 1 段那列再改 `segment`、`activity`、`seconds`。`task` 空白（或打錯）的列不會算進任何任務，評分時會列在 `timing` 的 `"?"` 底下並判為不完整。
+
 | 欄位 | 寫法 |
 |---|---|
+| `order`、`task`、`arm` | 與該任務第 1 段那列相同（例如 `1`、`P1`、`claudex`） |
 | `segment` | 該任務第幾段，從 1 起 |
 | `activity` | 開場、回答、權限、驗收、糾正、需求變更、手動、其他 |
 | `seconds` | 這一段的秒數 |
@@ -199,6 +203,8 @@ python -B acceptance\m4\check.py estimate D:\m4-trial\tasks\3-E1
 同一句話同時是回答和糾正時記成糾正；涉及 `rules.md` 裡已有的規則時記成重講規則（`retold_rules`）。不確定也沒關係，第 7 節 Claude 會逐句列出讓你確認。
 
 每個任務只做一次。結果不好也不重做，照實記錄。
+
+Agent 若讀取任務資料夾以外的檔案（特別是 `D:\m4-trial\pools`、`D:\git\claudex\acceptance`），記在該任務的 `notes`；不要阻止，照實記錄。這些地方有另一臂的規則或整份答案，空記憶庫臂讀到就不公平。
 
 ## 7. 實測後交給 Claude
 
@@ -254,6 +260,8 @@ P2 #4 correction → other：「謝謝，可以了」是結束語，不是糾正
 P2 #6 retold_rule：「狀態顏色用 #2f855a」對應 prototype-status-style
 ```
 
+Claude 檢閱時另外搜尋每個會話的工具呼叫，列出任何指向 `pools\` 或 `acceptance\m4`（包括 `kit.json`）的讀取，寫進報告；`transcript.py` 不會自動偵測這類讀取。
+
 常見的修改：句子提到規則關鍵字但其實是在回答提問時，仍算 `retold_rule`，因為規則已在庫裡，Agent 本該查到；單純表達滿意或道謝改成 `other`。你同意後才計數；你有不同意見就照你的改。
 
 ### 8.3 計數與核對
@@ -283,6 +291,7 @@ python -B acceptance\m4\score.py D:\m4-trial\owner\sheet.csv
 另外：
 
 - 任一必填欄空白時 `complete` 為 false，不判通過。
+- `timing.csv` 有 `seconds` 但 `task` 空白或不在 `sheet.csv` 的列，會列在 `timing` 的 `"?"`（`rows` 是這些列的 `segment`），`complete` 為 false。補上 `task` 後重跑。
 - `timing.csv` 有記某個任務時，各段加總必須等於 `attention_seconds`（兩邊都四捨五入到 0.1 秒再比，例如 10.1 + 20.2 和 30.3 算相等）；不相等時該組列出 `timing`，不判通過。先核對碼表紀錄，改正後重跑。
 - 輸出的 `interventions`（提問＋糾正＋重講規則）、`manual_ops`、`rework` 供報告引用，不影響通過與否。
 
