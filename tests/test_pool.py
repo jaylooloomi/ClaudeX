@@ -225,6 +225,43 @@ class PoolTest(unittest.TestCase):
         self.assertIn("observation-1", [r["event_id"] for r in listed["feedback"]])
         self.assertEqual(listed["revoked"], [])
 
+    def test_feedback_refusals_name_the_rule_and_field_without_the_text(self):
+        # FU-29: an email, a credential and an oversized log each get their own message; none echoes the input.
+        version = self.approved("a", entry())["version"]
+        base = dict(id="delivery", version=version, outcome="pass", attributable=True, why="synthetic trial",
+                    evidence="fixture passed", context="export")
+        before = repository.head(self.repo)
+        for n, (field, text, expected) in enumerate((
+                ("context", "mail owner@example.com", "feedback field context contains an email address"),
+                ("evidence", "token ghp_" + "a" * 30, "feedback field evidence contains credential-like content"),
+                ("why", "see https://user@example.com/x", "feedback field why contains a URL with user info"))):
+            with self.assertRaises(ValueError) as raised:
+                self.run_action("feedback", **dict(base, event_id=f"bad-{n}", **{field: text}))
+            self.assertTrue(str(raised.exception).startswith(expected), str(raised.exception))
+            self.assertNotIn("example.com", str(raised.exception))
+            self.assertNotIn("ghp_", str(raised.exception))
+        with patch.object(pool, "ENTRY_LIMIT", 1024):
+            with self.assertRaises(ValueError) as raised:
+                self.run_action("feedback", **dict(base, event_id="long", why="x" * 900))
+        self.assertTrue(str(raised.exception).startswith("feedback too long"), str(raised.exception))
+        self.assertEqual(repository.head(self.repo), before)
+
+    def test_revoked_feedback_replay_and_commit_subjects(self):
+        version = self.approved("a", entry())["version"]
+        args = dict(event_id="obs", id="delivery", version=version, outcome="pass", attributable=True,
+                    why="synthetic trial", evidence="fixture passed", context="export")
+        added = self.run_action("feedback", **args)
+        self.assertEqual(self.run_action("feedback", **args)["status"], "approved")
+        undone = self.run_action("feedback-revert", event_id="obs", why="measurement invalid")
+        # FU-29: re-sending a revoked event says so instead of "approved"; nothing is applied again.
+        replay = self.run_action("feedback", **args)
+        self.assertEqual((replay["status"], replay["version"]), ("revoked", added["version"]))
+        self.assertEqual(repository.head(self.repo), undone["version"])
+        subjects = [repository.git(self.repo, "log", "-1", "--format=%s", commit)
+                    for commit in (version, added["version"], undone["version"])]
+        self.assertEqual(subjects, ["Review memory delivery", "Feedback obs on delivery",
+                                    "Revert feedback obs on delivery"])
+
     def test_feedback_replay_on_another_device(self):
         v1 = self.approved("a", entry())["version"]
         data = dict(event_id="obs", id="delivery", version=v1, outcome="pass",

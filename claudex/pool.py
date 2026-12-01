@@ -27,7 +27,14 @@ METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "h
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
 OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains"}
 SYSTEM = {"proposed_at", "approved_at"}
-SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b|https?://[^\s/]+@|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+# What SECRET refuses, by kind, so feedback refusals can name the rule without echoing the text (FU-29).
+# A URL with user info also looks like an email address, so it is checked first.
+SECRET_KINDS = (
+    ("credential-like content", r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{24,})\b"),
+    ("a URL with user info", r"https?://[^\s/]+@"),
+    ("an email address", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+)
+SECRET = re.compile("|".join(pattern for _, pattern in SECRET_KINDS))
 # Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
 LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
 # Entry points set context["channel"] in-process; proposal arguments never can (design 2.11).
@@ -477,10 +484,19 @@ def _approve(repo, row, context, review_digest):
     for name in changes:
         _target(repo, name)
     tree = layout.build_tree(repo, view["base"], changes)
-    commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", "Review memory " + row["id"])
+    commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", _subject(row))
     row.update(status="prepared", prepared=commit, review_digest=review_digest)
     _save(_record(repo, row["event_id"]), row)
     return _apply_prepared(repo, row, context)
+
+
+def _subject(row):
+    """FU-29: feedback and its revert read differently from an approval in git log."""
+    if row["intent"] == "feedback":
+        return f"Feedback {row['event_id']} on {row['id']}"
+    if row["intent"] == "feedback-revert":
+        return " ".join(["Revert feedback", *([row["reverts"]] if row.get("reverts") else []), "on", row["id"]])
+    return "Review memory " + row["id"]
 
 
 def _reviews(items):
@@ -646,11 +662,11 @@ def _submit(repo, context, args):
     if status == "pending" and version == base:
         return _promote(repo, row, context)
     return _public(row)
-def _reviewed_write(repo, context, event, original, item, kind, fingerprint):
+def _reviewed_write(repo, context, event, original, item, kind, fingerprint, **extra):
     version = _version(repo)
     row = {"event_id": event, "id": item["id"], "entry": item, "original": original,
            "status": "pending", "intent": kind, "base": version, "reviews": [],
-           "fingerprint": fingerprint, "proposed_at": now(), "ambiguous": False, "channel": _channel(context)}
+           "fingerprint": fingerprint, "proposed_at": now(), "ambiguous": False, "channel": _channel(context), **extra}
     _save(_record(repo, event), row)
     return _approve(repo, row, context, _preview(repo, row, context)["digest"])
 
@@ -666,6 +682,9 @@ def _feedback(repo, context, args):
             return _apply_prepared(repo, row, context)
         if row["status"] == "pending":
             return _approve(repo, row, context, _preview(repo, row, context)["digest"])
+        if row["status"] == "approved" and _revoked(repo, event, row["id"]):
+            # FU-29: a reverted record is not in effect, so its replay does not report it approved.
+            return _public(row) | {"status": "revoked"}
         return _public(row)
     version = args.get("version")
     require(isinstance(version, str) and REVISION.fullmatch(version), "full used commit required")
@@ -695,9 +714,14 @@ def _feedback(repo, context, args):
             require(previous == feedback, "feedback event already has different evidence")
             return {"event_id": event, "id": entry_id, "status": "duplicate",
                     "version": current, "effect": previous["effect"]}
+    # FU-29: name the rule and the field, never the text.
+    for field in ("context", "why", "evidence"):
+        for kind, pattern in SECRET_KINDS:
+            require(not re.search(pattern, feedback[field]), f"feedback field {field} contains {kind}; remove it")
+    require(not SECRET.search(canonical(feedback)), "feedback contains credential-like content; remove it")
     item = _rotate(dict(original, feedback=[*original.get("feedback", []), feedback]), limit=ENTRY_LIMIT - SYSTEM_ROOM, keep=1)
-    require(len(canonical(item).encode()) <= ENTRY_LIMIT - SYSTEM_ROOM and not SECRET.search(canonical(feedback)),
-            "feedback exceeds limits or contains sensitive content")
+    require(len(canonical(item).encode()) <= ENTRY_LIMIT - SYSTEM_ROOM,
+            "feedback too long: with this record the entry would exceed 64 KiB; shorten why or evidence")
     # Feedback context becomes a search exclusion label, so it follows the candidate rule.
     require(not INVISIBLE.search(canonical(feedback)), "invisible or control character in feedback fields")
     return _reviewed_write(repo, context, event, original, item, "feedback", fingerprint) | {"effect": score}
@@ -764,10 +788,23 @@ def _rebase(repo, row, context, args):
     return _public(row)
 
 
+def _undo_key(target):
+    return "undo-" + digest(target)[:40]
+
+
+def _revoked(repo, event, entry_id):
+    """This device reverted the feedback event and the current entry no longer carries it."""
+    path = _record(repo, _undo_key(event))
+    if not path.exists() or _load(path).get("status") != "approved":
+        return False
+    found = _find(repo, _version(repo), entry_id, "")
+    return not (found and any(f["event_id"] == event for f in found[1].get("feedback", [])))
+
+
 def _undo_feedback(repo, context, args):
     target = label(args.get("event_id"), "event_id")
     why = string(args.get("why"), "why")
-    key = "undo-" + digest(target)[:40]
+    key = _undo_key(target)
     path = _record(repo, key)
     if path.exists():
         undo = _event(repo, key, context)
@@ -792,7 +829,7 @@ def _undo_feedback(repo, context, args):
         item["feedback"] = remaining
     else:
         del item["feedback"]
-    result = _reviewed_write(repo, context, key, found, item, "feedback-revert", digest([target, why]))
+    result = _reviewed_write(repo, context, key, found, item, "feedback-revert", digest([target, why]), reverts=target)
     undo = _load(path)
     undo["revert_reason"] = why
     _save(path, undo)
