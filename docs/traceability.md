@@ -2,12 +2,76 @@
 
 需求及行號固定於 [規格基準 b84a5b008aed](https://github.com/jaylooloomi/ClaudeX/tree/b84a5b008aed45d01fd7a78094158144243ffca1)。原始分支為 `main`，驗收工作目錄為 `/workspace/scratch/89142117df97/ClaudeX`。開工依據為 2026-11-28 當次指示。公開產品庫與所有測試用記憶庫分離。
 
-[逐項矩陣](requirements.csv) 使用 UTF-8 CSV。以 ID 查需求，以來源欄查規格段落，以對應位置及實際證據查實作和驗證。相同責任在多份規格重述時，共列來源以免重複計數。每列的驗收條件均須成立才列通過。對應位置在第一階段表示實作歸屬。宿主、網路傳輸、私人服務與 Windows 的測試各自計算，Linux 或協定測試只能提供其已實測部分的證據。
+基準之後新增的規格行、[07｜最終目標與首版完成定義](../07-final-goal.md)與 [M1 設計](m1-design.md)，行號固定於 `m1a-storage-foundation` 的 commit `18c217f`，來源欄以 `18c217f:` 開頭標示，例如 `18c217f:07-final-goal.md#L57`。沒有前綴的來源仍以 b84a5b0 為準；README 在 18c217f 的標題後新增 26 行、文件索引再新增 2 行，所以舊 L2–L14 下移 26 行、舊 L15 以後下移 28 行，不能用現行 README 對照舊行號。
+
+[逐項矩陣](requirements.csv) 使用 UTF-8 CSV。以 ID 查需求，以來源欄查規格段落，以對應位置及實際證據查實作和驗證。相同責任在多份規格重述時，共列來源以免重複計數。每列的驗收條件均須成立才列通過。對應位置在第一階段表示實作歸屬。宿主、網路傳輸、私人服務與 Windows 的測試各自計算，Linux 或協定測試只能提供其已實測部分的證據。依 07，矩陣是證據與追溯，不單獨決定首版是否完成；首版完成一律以 07 的 S1–S4 與第 4 節底線判定，對照見下方「07 完成情境與矩陣列」。
 
 
 ## 驗收統計
 
-102 個追蹤項中有 92 個首版項。77 項驗收通過，1 項部分已測，14 項受阻，完全未測 0 項、已執行後仍失敗 0 項；另有 10 項後續／待定／取捨／參考。受阻列包含已有本機證據但欠缺指定環境或用量資料者；「完全未測」不重複計算受阻列。唯一部分已測列為 CASE-07，實際 Qt 互動已通過，真人版面及風格試用仍待進行。計數單位為需求追蹤列；回歸套件是另一個統計單位，39 個測試通過（9.530 秒）。[驗收報告](acceptance.md) · [回歸輸出](../acceptance/runs/regression.txt)
+2026-12-01 依 07 重新分類後，由 `docs/requirements.csv` 實際計數：119 個追蹤項中有 107 個首版項：80 項驗收通過、16 項部分已測、11 項受阻、0 項完全未測、0 項已執行後仍失敗；另有 12 項不計入首版（後續 8、參考 2、待定 1、取捨 1）。受阻列包含已有本機證據但欠缺指定環境、擁有者操作或用量資料者；「完全未測」不重複計算受阻列。`tests/test_traceability.py` 檢查本段數字與矩陣一致。
+
+- 部分已測列：STORE-01、STORE-02、STORE-03、STORE-04、STORE-05、STORE-06、RESTORE-10、HOST-08、CC-01、CC-05、CC-06、CC-07、CC-08、CC-09、CASE-05、CASE-07。
+- 受阻列：GIT-06、GIT-07、HOST-06、CC-02、CC-03、CC-04、CC-10、CASE-01、CASE-02、CASE-03、CASE-12。
+- 與 11-28 的 102 列相比：新增 STORE-01～06、CC-01～10 共 16 個首版列與參考列 VIS-01；HOST-05 依 07 改為後續（Codex 桌面自動沉澱不列首版必要）；FUT-07、FUT-08 由待定改為後續。11-29 缺口清單記的 80／5／7 是同一批 92 列在 07 重分類前的數字。
+- 新增的 STORE、CC 列只有測試與 [M1 預驗收](acceptance-m1-preflight-2026-11-30.md)的證據，該報告把沙盒結果標為模擬；依 07 底線 7，模擬不算實機通過，所以這些列最多列為部分已測。S1.2–S1.4 的實機候選要等擁有者在 `D:/claudex-m1/demo` 的 Code 分頁操作。
+
+計數單位為需求追蹤列；回歸套件是另一個統計單位。目前 `tests/` 有 348 個測試方法，以腳本逐檔計算 `test` 開頭的方法，並與 `unittest` 載入器的 `countTestCases()` 核對（新增本檢查前為 345）。本次更新只執行 `tests/test_traceability.py`，沒有執行整套回歸；已存檔的最近整套結果是預驗收在 `093c2d0` 的 280 個測試通過（746 秒，見 M1 預驗收報告）。舊的 [回歸輸出](../acceptance/runs/regression.txt) 是 2026-11-28 的 39 個測試。[驗收報告](acceptance.md)
+
+## 07 完成情境與矩陣列
+
+| 07 項目 | 對應列 |
+|---|---|
+| S1.0 儲存基礎 | STORE-01～STORE-06 |
+| S1.1 安裝 MCP 與 hooks | CC-01 |
+| S1.2 Stop 候選 | CC-02、CC-07 |
+| S1.3 壓縮與結束 | CC-03、CC-07、IMPORT-01（手動整理舊對話） |
+| S1.4 明確糾正 | CC-04 |
+| S1.5 核准與同會話生效 | CASE-05、CC-09 |
+| S1.6 新會話讀回 | CC-05 |
+| S2.1 三宿主讀同一份資料 | HOST-06、HOST-07、HOST-08 |
+| S2.2 三宿主送件停在待審 | HOST-02、HOST-06、HOST-07、HOST-08 |
+| S2.3 Antigravity 重開、Codex 新會話 | HOST-07、HOST-08 |
+| S2.4 兩種任務取用不同經驗 | CASE-02、CASE-04 |
+| S2.5 修正後另一宿主取得新版 | CASE-03、CASE-05 |
+| S2.6 Windows 檢索量測 | BENCH-01、BENCH-02 |
+| S3.1 推到私人 repo | GIT-06、GIT-07 |
+| S3.2 乾淨 Windows 還原 | RESTORE-10、CASE-01 |
+| S3.3 同版本重跑還原 | RESTORE-08、RESTORE-10 |
+| S3.4 三種 Git 後端 | GIT-05、GIT-06、GIT-07 |
+| S3.5 兩台裝置離線與衝突 | GIT-10、GIT-11 |
+| S4 擁有者真人實測 | CASE-12、CASE-07 |
+| 底線 1 範圍 | POOL-06、POOL-11、SEARCH-02、HOST-02、CC-08 |
+| 底線 2 隱私 | POOL-12、GIT-02、CC-10 |
+| 底線 3 冪等 | POOL-17、POOL-18、RESTORE-08 |
+| 底線 4 不假裝成功 | GIT-11、GIT-12、RESTORE-07 |
+| 底線 5 可回復 | POOL-24、GIT-13 |
+| 底線 6 不卡住工作 | CC-06 |
+| 底線 7 證據誠實 | HOST-09、DEL-05 |
+
+07 第 2 節「不做」與 06「尚待決定」的處理：FUT-01、FUT-02、FUT-03 維持後續並引用 07；FUT-07（最低版本、平台、Claude Code hooks）與 FUT-08（保留期限、HTTP）改為後續，Claude Code hooks 改由 CC 列追蹤；FUT-06 中領域分類與人工核准已由 07 與 M1 設計決定，提升門檻與同步預設仍待定。07 第 1 節的願景列為參考列 VIS-01。
+
+## 基準之後新增的規格行
+
+依 `git diff b84a5b0 18c217f` 逐行反查。重述既有責任的行共列在原列，不另立新列。
+
+| 原文（18c217f） | 內容 | 歸屬 |
+|---|---|---|
+| README.md L2–L7 | 核心願景 | VIS-01 |
+| README.md L9–L23 | 可執行版本、安裝與執行方式、文件連結 | DEL-06 |
+| README.md L25 | 最近一次續驗的連結 | 說明（連結更新屬缺口 SPEC-5） |
+| README.md L27、L41–L42 | 標題與文件索引 | 說明 |
+| 04-integrations.md L22 | Codex 桌面驗收文件連結 | 說明 |
+| 04-integrations.md L27、06-v1-acceptance.md L60 | 段落標題 | 排版結構 |
+| 04-integrations.md L29 | 程式與私人記憶分開、授權與備份 | GIT-02、RESTORE-06 |
+| 04-integrations.md L30 | 唯讀接入與原對話查詢驗收 | HOST-02、HOST-07 |
+| 04-integrations.md L31 | 明選舊對話後沉澱 | IMPORT-01 |
+| 04-integrations.md L32 | 桌面自動沉澱三個時機與相容矩陣 | HOST-05（後續）、HOST-09 |
+| 06-v1-acceptance.md L62 | Codex 桌面原對話唯讀查詢 | HOST-07 |
+| 06-v1-acceptance.md L63 | 手動沉澱到獨立測試庫 | IMPORT-01 |
+| 06-v1-acceptance.md L64–L65 | Codex 桌面自動沉澱、重送與單次例外 | HOST-05（後續） |
+| 06-v1-acceptance.md L66 | Claude Desktop、乾淨 Windows、Antigravity | HOST-06、RESTORE-10、HOST-08 |
+| 07-final-goal.md | 首版範圍、完成情境與底線 | 見上一節；第 6 節的缺口清單格式為說明 |
 
 ## 完整閱讀與來源反查
 
@@ -33,11 +97,11 @@
 - 03 第 118、123 行的非衝突合併與第 23 行的原子寫入鎖分別處理跨版本同步及單機多程序。第 133、138 行的批次同步需既有授權。
 - 五評審用於難題，06 第 52 行要求驗證證據與投票的界線。規格共七份，TODO 為交付指令。05 與 06 對實際宿主和乾淨 Windows 的驗收要求持續有效。
 
-初版矩陣共有 102 列，其中 92 列適用首版，10 列列明後續、取捨、參考或待定。狀態分為未開始、實作中、已實作未測、驗收通過、失敗、受阻、後續／不適用；部分證據不能將整列改為通過。
+2026-11-28 的初版矩陣共有 102 列，其中 92 列適用首版，10 列列明後續、取捨、參考或待定；目前列數見上方驗收統計。狀態分為未開始、實作中、已實作未測、驗收通過、部分已測、失敗、受阻、後續／不適用；部分證據不能將整列改為通過。
 
 ## 獨立回歸與補充測試
 
-2026-11-28 重新讀取基準版本七份原始規格並核對所有列。獨立執行 `python -B -m unittest discover -s tests -v`，Linux x86_64、Python 3.12.14、Git 2.56.1，38 項全數通過（9.088 秒）。其中 MCP Python SDK 透過真正的 stdio 服務讀取同一會話修正，未使用指定圖形宿主。Git 上最初發現 URL 判斷以及工具路由變更使正常本機同步失敗，修正後重跑 Git 套件 12/12、再跑整套回歸。跨不同檔案出現相同穩定 ID 的同步衝突已加入回歸。最新版完整套件數見專案驗收報告。
+2026-11-28 重新讀取基準版本七份原始規格並核對所有列。獨立執行 `python -B -m unittest discover -s tests -v`，Linux x86_64、Python 3.12.14、Git 2.56.1，38 項全數通過（9.088 秒）。其中 MCP Python SDK 透過真正的 stdio 服務讀取同一會話修正，未使用指定圖形宿主。Git 上最初發現 URL 判斷以及工具路由變更使正常本機同步失敗，修正後重跑 Git 套件 12/12、再跑整套回歸。跨不同檔案出現相同穩定 ID 的同步衝突已加入回歸。目前的測試數見上方驗收統計。
 
 另外從產品 checkout 執行下列 Python 實驗。輸入為產品公開的合成方法，命令逐項經過 CLI 外部程序。在單一臨時庫讀回 12 種類型、4 種來源、3 種 scope、版本及關聯，並驗證取代與回復。實際輸出 `PASS: 12 types, 4 sources, 3 scopes; retire, replace, read and restore.`。
 
@@ -172,4 +236,4 @@ python -m claudex --repo "$pool" --scope global index --json '{"limit":5}' > "$v
 
 ## 同日注意力續驗
 
-公開願景提交 [cbc6114](https://github.com/jaylooloomi/ClaudeX/commit/cbc61142b87428483e8b166d25df2ec1ee74af94) 強調以實際投入及操作衡量注意力。沿 CASE-12 增加一組配對盲評，不變更原 102 列分母。15 個待完成項均已重新檢查。實際 Dot 同會話的下一次交付及新會話接手有了行為證據；跨指定宿主與真人測量仍按原門檻判定。[逐項前置條件](recheck-2026-11-28.md) · [盲評結果](../acceptance/attention/README.md)
+公開願景提交 [cbc6114](https://github.com/jaylooloomi/ClaudeX/commit/cbc61142b87428483e8b166d25df2ec1ee74af94) 強調以實際投入及操作衡量注意力。沿 CASE-12 增加一組配對盲評，當時不變更 102 列的分母。15 個待完成項均已重新檢查。實際 Dot 同會話的下一次交付及新會話接手有了行為證據；跨指定宿主與真人測量仍按原門檻判定。[逐項前置條件](recheck-2026-11-28.md) · [盲評結果](../acceptance/attention/README.md)
