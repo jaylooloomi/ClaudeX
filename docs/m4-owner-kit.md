@@ -1,6 +1,6 @@
 # M4 擁有者實測套件
 
-依 [07｜最終目標](../07-final-goal.md)第 5 節準備的 2 組配對任務。Agent 已備妥任務、記憶庫、固定驗收清單、計時與介入紀錄表，以及評分程式；**實測本身必須由擁有者親自操作**，Agent 不能代填任何一欄。所有資料都是合成的，套件只寫入你指定的新資料夾。
+依 [07｜最終目標](../07-final-goal.md)第 5 節準備的 2 組配對任務。照著做的逐步說明、計時表與介入計數方式見[階段 D 擁有者步驟](owner-steps-d-s4.md)。Agent 已備妥任務、記憶庫、固定驗收清單、計時與介入紀錄表，以及評分程式；**實測本身必須由擁有者親自操作**，Agent 不能代填任何一欄。所有資料都是合成的，套件只寫入你指定的新資料夾。
 
 程式在 [acceptance/m4](../acceptance/m4)，測試在 `tests/test_acceptance.py`。
 
@@ -20,7 +20,7 @@
 
 ## 準備（約 5 分鐘）
 
-在產品 repo 根目錄、一般終端機（不是 Claude Code 的 Bash 工具）執行。資料夾必須是新的，例如 `D:\m4-trial`：
+在產品 repo 根目錄、一般終端機（不是 Claude Code 的 Bash 工具）執行。資料夾必須是新的，例如 `D:\m4-trial`；落在日常安裝允許清單的專案或實機記憶庫裡時，`setup.py` 會拒絕：
 
 ```powershell
 python -B acceptance\m4\setup.py D:\m4-trial
@@ -35,7 +35,7 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
 |---|---|---|
 | `tasks\<順序>-<任務>\` | Agent | `brief.md`、`.mcp.json`；原型任務另有 `data.json` |
 | `pools\claudex\`、`pools\empty\` | 伺服器 | 兩個合成記憶庫，請勿手動修改 |
-| `owner\` | 只給擁有者 | `sheet.csv`（紀錄表）、`checklist.md`（固定清單）、`rules.md`（庫中規則）、`schedule.md`（順序與需求變更原文） |
+| `owner\` | 只給擁有者 | `sheet.csv`（紀錄表）、`timing.csv`（碼表分段）、`checklist.md`（固定清單）、`rules.md`（庫中規則）、`schedule.md`（順序與需求變更原文） |
 
 `owner\` 含答案，實測期間請把它移到 Agent 讀不到的位置，或至少不要在任務資料夾以外開 Claude Code。
 
@@ -81,6 +81,8 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
 ```powershell
 python -B acceptance\m4\score.py D:\m4-trial\owner\sheet.csv
 ```
+
+`questions`、`corrections`、`retold_rules` 以對話紀錄為準：`transcript.py extract` 列出每一句與建議標記，Claude 檢閱、擁有者確認後，`transcript.py tally` 計數並列出與紀錄表不一致的欄位（[步驟 8](owner-steps-d-s4.md#8-claude-怎麼從對話紀錄算介入)）。
 
 每組同時滿足三點才通過：ClaudeX 臂清單全過、ClaudeX 臂主動注意力時間較少、ClaudeX 臂 `retold_rules` 為 0。兩組都通過，M4 才通過。任何必填欄空白時 `complete` 為 false，不判通過。輸出另列介入次數、人工操作、重工與清單細節，供報告引用。
 
