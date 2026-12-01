@@ -412,3 +412,169 @@
 | 低 | promotable() 的訊息只列出實際缺少的條件 | FU-19 |
 | 低 | pool.md 說明 U+2028/2029 只在 front matter 與 review-plan 跳脫，正文保留原字元；usage.md 補一句 PowerShell 5.1 的 `Out-File` 預設 UTF-16，應加 `-Encoding utf8` | FU-12、FU-58 |
 | 測試 | 下一版計畫：FU-65 的 root 明確建在真實 %LOCALAPPDATA%/Temp；FU-60 重跑 review 時帶原本的 scope，並使用可核准的 cat-1；FU-62 的 conc-N 用不同正文；FU-01 的預測改為描述新的 `<動作> --help` | FU-01、FU-60、FU-62、FU-65 |
+
+## 10. 第二輪改善後重測（2026-12-01，b6aaf76）
+
+### 10.1 方法
+
+- **受測版本**：`m1a-storage-foundation` 分支 HEAD `b6aaf76`。與第 9 節（`c359a4f`）相比，產品端多了第二輪的 10 個 commit（`git log 4f54d95..b6aaf76`）。claudex 直接從 `D:/git/claudex` checkout 執行，執行前後 checkout 都沒有改動（`git status` 只有原本就有的 `?? .claude/`），`D:/git/claudex/.firstuse-rt` 沒有被建立。本輪沒有執行 unittest。
+- **新沙箱**：`D:/claudex-m1/firstuse/run/full-r2`。透過 `v2/data/env.sh` 把 CLAUDEX_HOME、LOCALAPPDATA、HOME、USERPROFILE、GIT_CONFIG_GLOBAL 都指到沙箱內。驅動腳本以 unset 的 CLAUDECODE、CLAUDE_PROJECT_DIR 執行；只有 FU-33、FU-44 的 `cxcc` 依案例設計使用 `CLAUDECODE=1`；FU-65 第 3 步依案例只對 runtime-plan 使用真實 LOCALAPPDATA（只產生計畫，不建目錄）。沒有碰 `C:/Users/User/.claudex`（mtime 仍停在 2026-11-30 19:43）、`~/.claude`、`~/.claude.json`、`D:/claudex-m1/pool`、`D:/claudex-m1/demo`。
+- **測試計畫**：以 v2 執行（`v2/plan-v2.md`、`v2/cases-v2.json`、`v2/data/`）。驅動腳本 `run/full-r2/driver.sh` 由 `run/full-r2/gen_driver.py` 產生，**沒有**任何 `CORRECTION` 覆寫；與 `run/full-1201/driver.sh` 的差異正好是 v2 的步驟變更。65 案在同一個沙箱依序執行，約 4 分鐘，輸出在 `run/full-r2/out/FU-01.txt`～`FU-65.txt`，所有輸出都沒有 Python traceback。
+- **v2 已內建的測試輔助修正**：第 9 節靠 driver 另外套用、或 9.5「測試」列要求的修正，現在都寫在 v2 的步驟與資料裡：`t()` 的 `PYTHONIOENCODING=utf-8`（env.sh）；FU-56 的小寫磁碟代號由沙箱路徑推導（`${POOL,}`）；FU-21 使用含 `method` 物件、可核准的 `p04-category.json`；FU-60 重跑 review 時帶 `--scope global --scope category:work`；FU-61 產生正文各不相同的 conc-N；FU-65 的 root 明確建在真實 `%LOCALAPPDATA%/Temp`。v2 另外依 9.5 改寫了 FU-01、FU-29、FU-33 的預測（見 `v2/CHANGES.md`）。
+- **FU-01 不是盲測**：v2 鎖定後的修訂 1 為了確認行數執行過一次 `claudex --help`，FU-01 新增的 `tail -3`（說明結尾指向 `claudex <動作> --help` 與 docs/usage.md）這個子項是看過輸出後寫的，不是盲測預測（`v2/CHANGES.md`「修訂 1」）。
+- **雜湊檢查**：執行前後都驗證兩份鎖定檔。v1：`plan.md` 為 `381ea4e4…`、`cases.json` 為 `c3de4a38…`；資料清單以 `find data -type f | LC_ALL=C sort | xargs sha256sum`（`雜湊  data/<路徑>` 格式）重算為 `29e1d8eb…`，與 `data_manifest_sha256` 相同（第 9 節沒有重算這一項，這次補上）。v2：`plan-v2.md` 為 `ad57225a…`、`cases-v2.json` 為 `e5380e9a…`、`data.sha256` 為 `5e4765ff…`，`v2/data` 以 `sha256sum -c` 檢查全部通過。v1、v2 的計畫、案例與資料檔都沒有修改。
+- **兩種判定**：「v1 判定」拿 v1 的預測文字比對本次（以 v2 步驟執行）的結果；「v2 判定」拿 v2 的預測比對。v1 與 v2 的信心分布相同（high 16、medium 38、low 11），只有 FU-01、FU-29、FU-33、FU-56、FU-60、FU-61、FU-65 的步驟或預測文字不同（FU-21、FU-62 只換了資料）。
+- **注意**：步驟或資料在 v2 改過的案例（FU-01 的 tail、FU-21 的資料、FU-56、FU-60、FU-61、FU-65），v1 判定比對的是 v1 預測與 v2 步驟的結果，**v1 原本的字面步驟與資料沒有執行**。獨立檢查另外補跑了其中兩個：FU-21 用 v1 的 p04 仍是 exit 1、ok:false（與第 9 節相同）；FU-65 照 v1 字面把 root 放在 D: 的沙箱，exit 0 但沒有 warnings（與第 9 節相同）。
+- **獨立檢查**：所有不符、或與第 9 節結果不同的 13 個案例（FU-01、FU-12、FU-19、FU-21、FU-29、FU-33、FU-43、FU-47、FU-48、FU-54、FU-60、FU-62、FU-65），都由另一個 Agent 在各自的新沙箱（`run/full-r2/verify-FU-xx`）從頭重建前置狀態並重跑。13 個案例全部重現，runner 的判定都正確。
+
+### 10.2 總覽
+
+以下數字都從 `cases.json` 的信心欄位與本次判定重新計算。
+
+| 項目 | 第一次（943a837，v1） | 第 9 節（c359a4f，v1） | 本次對 v1 預測 | 本次對 v2 預測 |
+|---|---|---|---|---|
+| 案例總數 | 65 | 65 | 65 | 65 |
+| 符合預測（match） | 60 | 58 | 60 | 61 |
+| 不符預測（mismatch） | 5（FU-12、FU-21、FU-43、FU-47、FU-62） | 7（FU-01、FU-12、FU-21、FU-43、FU-47、FU-62、FU-65） | 5（FU-01、FU-12、FU-43、FU-47、FU-62） | 4（FU-12、FU-43、FU-47、FU-62） |
+| 無法執行（blocked） | 0 | 0 | 0 | 0 |
+| 與第 9 節產品輸出不同 | — | — | 10 | 10 |
+| 判定為真正的產品缺陷 | 0 | 0 | 0 | 0 |
+
+依預測信心分類（符合數／案例數）：
+
+| 信心 | 案例數 | 第一次 | 第 9 節 | 本次對 v1 | 本次對 v2 | 本次 v2 不符 |
+|---|---|---|---|---|---|---|
+| high | 16 | 16（100%） | 15（93.8%） | 15（93.8%） | 16（100%） | 0 |
+| medium | 38 | 34（89.5%） | 33（86.8%） | 35（92.1%） | 35（92.1%） | 3（FU-12、FU-47、FU-62） |
+| low | 11 | 10（90.9%） | 10（90.9%） | 10（90.9%） | 10（90.9%） | 1（FU-43） |
+| 合計 | 65 | 60（92.3%） | 58（89.2%） | 60（92.3%） | 61（93.8%） | 4 |
+
+對 v1 預測從 58 回到 60：FU-21、FU-65 由不符變符合，兩者都是 v2 修正測試資料或步驟的結果，不是產品改變（見 10.4）。FU-01 對 v1 仍不符（v1 預測描述的是舊的全域說明），對 v2 符合，但其中 `tail -3` 子項不是盲測。對 v2 剩下的 4 個不符，第 9 節都已判定為設計如此，v2 刻意沒有改這幾案的預測。
+
+若只計算本次真正照 v1 字面步驟與資料執行的結果，FU-21、FU-65 仍會是不符（見 10.1 注意），對 v1 為 58/65，與第 9 節相同；FU-56、FU-60、FU-61 的 v2 步驟只修正測試輔助，產品結果不受影響。
+
+與第 9 節產品輸出不同的 10 案：FU-19、FU-21、FU-29、FU-33、FU-43、FU-48、FU-54、FU-60、FU-62、FU-65。其中 FU-19、FU-29、FU-33、FU-43、FU-48、FU-54、FU-62 的變化來自第二輪產品修改，FU-21、FU-60、FU-65 的變化來自 v2 的測試修正（FU-62 兩者都有）。另有幾案只因前面案例的狀態不同而有差異，不算產品變化：FU-32 的 layout-migrate 預覽多列出 work-standup、FU-50 與 FU-60 的 commit 數多 1（都因 cat-1 在 FU-21 已核准）、FU-45 的隨機記憶 ID、FU-61／FU-62 的並行完成順序。
+
+### 10.3 全部案例
+
+「第 9 節」為 `run/full-1201` 對 v1 的判定，「本次」為 `run/full-r2` 的結果；「（變）」標出產品輸出與第 9 節不同的案例。
+
+| ID | v2 預測摘要 | 第 9 節 | 本次 | v1 判定 | v2 判定 |
+|---|---|---|---|---|---|
+| FU-01 | claudex 0.1.0、exit 0；--help 前 20 行列 43 個動作；`tail -3` 指向 `claudex <動作> --help` 與 docs/usage.md；search/approve --help 各印自己的 usage 與用途，approve 說 base 必須等於 HEAD | 不符（各印自己的說明） | exit 0 兩次；43 個動作；結尾 3 行指向 `<動作> --help` 與 docs/usage.md；search 印「Find entries for a task.」；approve 印「Its base must equal HEAD: after a newer commit, rebase or use review.」 | **不符** | 符合（tail 子項非盲測） |
+| FU-02 | changed:true、檔案齊全、1 commit、main、inbox_scopes [global]；重跑 changed:false | 符合 | 相同；重跑 changed:false、仍 1 commit | 符合 | 符合 |
+| FU-03 | 三種不安全位置都非零拒絕、不留半安裝目錄 | 符合 | 三次 exit 1（非空、巢狀於 Git checkout、父目錄不存在），未建立任何目錄 | 符合 | 符合 |
+| FU-04 | health/status exit 0；HEAD、main、無遠端 | 符合 | healthy、clean、remote null、main | 符合 | 符合 |
+| FU-05 | hosts exit 0，含 OS、架構、宿主、待驗證能力 | 符合 | Windows／AMD64；4 個宿主 detected、能力 unverified | 符合 | 符合 |
+| FU-06 | 兩次同狀態；pending 1；preview 含 digest；仍 1 commit | 符合 | 相同 | 符合 | 符合 |
+| FU-07 | 同事件不同內容非零、preview 不變 | 符合 | exit 1「event already exists with different contents」 | 符合 | 符合 |
+| FU-08 | 核准前 search 空、get 找不到；錯誤 digest 非零、不建 commit | 符合 | 相同 | 符合 | 符合 |
+| FU-09 | 正確 digest 核准 +1 commit；search/get 命中；重送不增 | 符合 | 相同 | 符合 | 符合 |
+| FU-10 | 中文條目落在 experiences/engineering/windows-paths.md；四個查詢都命中 | 符合 | 相同 | 符合 | 符合 |
+| FU-11 | 59 KB 正文 exit 0；search 回精簡摘要 | 符合（1314 bytes） | 相同（1314 bytes） | 符合 | 符合 |
+| FU-12 | 含 U+2028 非零拒絕、不建候選 | 不符 | propose exit 0，u2028-1 進入 pending（計數 1） | **不符** | **不符** |
+| FU-13 | 一般 emoji 接受；ZWJ emoji 被拒 | 符合 | exit 0、0、0，ZWJ exit 1 | 符合 | 符合 |
+| FU-14 | Windows 保留名作 topic/domain 三者非零 | 符合 | 三次 exit 1 | 符合 | 符合 |
+| FU-15 | 壞 ID、缺 entry 非零，pending 不增 | 符合 | 相同 | 符合 | 符合 |
+| FU-16 | 多餘欄位、cc- 前綴非零 | 符合 | 相同 | 符合 | 符合 |
+| FU-17 | 壞 JSON、不存在檔案非零無 traceback；並用 exit 2 | 符合 | 相同；訊息說明原因與下一步、不回顯路徑 | 符合 | 符合 |
+| FU-18 | 密鑰樣式非零、不回顯 | 符合 | exit 1「remove contact details or credential-like content」 | 符合 | 符合 |
+| FU-19 | unclassified propose 0、approve 非零、不建 commit | 符合（訊息列出全部三個條件） | propose exit 0，warning 只說「classification required (set type to one of the twelve types …)」；approve exit 1 同一原因；無 commit | 符合（變） | 符合（變） |
+| FU-20 | 預設拒絕 project:demo；明列後可用；只有 project:demo 查得到 | 符合 | 相同 | 符合 | 符合 |
+| FU-21 | review-plan ok；review ok:true，cat-1 核准 +1 commit、rej-1 拒絕、uncl-1 略過；standup 命中（v2 的 p04 含 `method` 物件） | 不符（cat-1 缺 `method` 物件、0 commit） | propose cat-1 exit 0、無 warnings；review exit 0、ok:true，cat-1 approved、rej-1 rejected、uncl-1 skipped；+1 commit；category:work 的 standup 命中 work-standup | 符合（變，v2 資料） | 符合（變） |
+| FU-22 | 無效批次整批拒絕；return 後 returned；缺 why 非零 | 符合 | exit 0、1、1、1、0、1，與第 9 節相同 | 符合 | 符合 |
+| FU-23 | 有效收件、壞檔留原處、密鑰隔離、重放不增 | 符合 | 相同 | 符合 | 符合 |
+| FU-24 | 落在 experiences/operations/inbox-topic.md；備份查詢命中 | 符合 | 相同 | 符合 | 符合 |
+| FU-25 | imp-1、imp-3 待審，imp-2 失敗 | 符合（exit 1、ok:false） | 相同 | 符合 | 符合 |
+| FU-26 | index/export 只含 global；domains 過濾正確；get 帶 domains 被拒 | 符合 | exit 0 四次，get 帶 domains exit 1 | 符合 | 符合 |
+| FU-27 | 查詢參數邊界非零或空結果，無 traceback | 符合 | exit 1、0、1、1、1、1，無 traceback | 符合 | 符合 |
+| FU-28 | 完整 SHA 取回；短 SHA 非零 | 符合 | 相同 | 符合 | 符合 |
+| FU-29 | feedback +1 commit、重送不增；email 被拒時指出類別與欄位、與長度超限分開、不回顯、不建 commit；revert 新 commit、顯示已撤銷 | 符合（email 為通用訊息） | email exit 1「feedback field context contains an email address; remove it」，不回顯；revert 新 commit；feedback-list 的 revoked 列出 fb-1；commit 主旨分為 Feedback／Revert feedback | 符合（變） | 符合（變） |
+| FU-30 | 停用後 search 0、get 找不到、MEMORY.md 不列 | 符合 | 相同 | 符合 | 符合 |
+| FU-31 | revert +1 commit、再度命中、第二次被拒 | 符合 | 相同 | 符合 | 符合 |
+| FU-32 | --read-only：讀取 0；propose 拒絕；layout-migrate 只預覽 | 符合 | exit 0、0、2、0；預覽多列 work-standup（cat-1 已核准） | 符合 | 符合 |
+| FU-33 | CLAUDECODE：讀取 0；寫入類 exit 2，propose 提示 MCP 或 inbox/；每個拒絕只印一行，不先印 usage | 符合（先印整段 usage） | 讀取 4 個 exit 0；寫入類 6 個 exit 2，各只印一行「claudex: error: <動作> is refused inside Claude Code (CLAUDECODE is set) …」；propose 另提 MCP 與 inbox/ | 符合（變） | 符合（變） |
+| FU-34 | 髒工作樹 health 非零列檔名；commit 後 0；列 unlisted_commits | 符合 | exit 1 後 0，相同 | 符合 | 符合 |
+| FU-35 | 無遠端 sync 只報本機；push 非零；health remote 非零 | 符合 | exit 0、1、1 | 符合 | 符合 |
+| FU-36 | remote-preview 四欄；push 後兩邊 SHA 相同 | 符合 | 相同 | 符合 | 符合 |
+| FU-37 | connect 第二副本；自動合併兩父；最終 HEAD 相同 | 符合 | 相同 | 符合 | 符合 |
+| FU-38 | 同 topic 衝突非零、報 base/local/remote；HEAD 與遠端不變 | 符合 | exit 0、0、0、1、1，相同 | 符合 | 符合 |
+| FU-39 | MCP 5 行回應；3 個工具；schema_version 1 | 符合 | 相同 | 符合 | 符合 |
+| FU-40 | MCP propose 成功；cc- 被拒；approve 不是工具 | 符合 | 相同 | 符合 | 符合 |
+| FU-41 | MCP 唯讀只有 search/get | 符合 | 相同 | 符合 | 符合 |
+| FU-42 | 壞輸入回 -32700／-32601，不中止 | 符合 | 相同 | 符合 | 符合 |
+| FU-43 | 缺 hooks.json 時其他部分照常列出；手寫設定後各欄正確 | 不符 | 仍只印「hooks.json not found: … capture is not installed …」、exit 1；明確的 `--config` 指到不存在路徑改為專屬訊息；後半相符 | **不符**（變） | **不符**（變） |
+| FU-44 | 允許清單內 distill-next/submit 拒絕；壞輸入非零；外部空佇列 | 符合 | exit 1、1、1、1、0，相同 | 符合 | 符合 |
+| FU-45 | restore-plan 2 項不建 env；套用兩次冪等 | 符合 | 相同（只有隨機記憶 ID 不同） | 符合 | 符合 |
+| FU-46 | runtime-plan 預覽不建目錄；短 SHA、Packages、記憶庫內都拒絕 | 符合 | exit 0、1、1、1 | 符合 | 符合 |
+| FU-47 | 一次回兩個來源、next 空；相對路徑以需絕對路徑拒絕 | 不符 | 仍每頁一個來源（next 為 source_index 1）；relative.json exit 1，提示相對路徑以目前資料夾解析 | **不符** | **不符** |
+| FU-48 | 錯誤記憶庫路徑非零、訊息清楚、不建目錄 | 符合 | exit 1、1、2；`--repo nope` 的訊息加上「run init to create one, or check --repo」 | 符合（變） | 符合（變） |
+| FU-49 | 無 Git 身分時 init 成功或明確錯誤 | 符合 | exit 0，ClaudeX 自有身分 | 符合 | 符合 |
+| FU-50 | health 0；inbox 不進 Git；只列手動 commit；無密鑰 | 符合 | 相同（commit 數 17，第 9 節 16，因 cat-1 已核准） | 符合 | 符合 |
+| FU-51 | python3 不可用（可用則記不重現）；claudex 未安裝 127 | 符合 | python3 可用；checkout 外 exit 1；claudex 127 | 符合 | 符合 |
+| FU-52 | 打錯字 exit 2；--rep 被當 --repo；scope 打錯非零；0 commit | 符合 | exit 2 五次、0、2 三次 | 符合 | 符合 |
+| FU-53 | 選項放在動作之後四種順序都 exit 0 | 符合 | 相同 | 符合 | 符合 |
+| FU-54 | 步驟順序顛倒各步非零、不留狀態；缺 digest 明確要求 preview | 符合 | exit 1、1、0、1、0、1、1；init 前訊息加上「run init …」；無遠端的記憶庫 connect 改說「has no remote … remote-preview and remote-set」 | 符合（變） | 符合（變） |
+| FU-55 | 路徑含空白全部 exit 0、不截斷 | 符合 | exit 0 八次 | 符合 | 符合 |
+| FU-56 | 反斜線、結尾分隔、小寫磁碟代號（由沙箱路徑推導）指向同一庫 | 符合（driver 改 d:） | `LP=d:/…/pool`，所有寫法 exit 0、HEAD 相同；單一反斜線 JSON exit 1、可讀的錯誤 | 符合 | 符合 |
+| FU-57 | 非 ASCII 路徑全部 exit 0、中文正確 | 符合 | exit 0 九次，無亂碼 | 符合 | 符合 |
+| FU-58 | PowerShell 引號被吃非零；跳脫與 --file 為 0；UTF-16 非零 | 符合 | 相同；訊息建議 UTF-8 檔與 `--file` | 符合 | 符合 |
+| FU-59 | CRLF/BOM 接受；UTF-16/Big5 非零；收件匣 CRLF/BOM 收件 | 符合 | exit 0、0、0、0、1、0、1、0 | 符合 | 符合 |
+| FU-60 | import/review/connect/layout-migrate 重跑不增 commit（review 帶原本的 scope） | 符合（cat-1 被 scope 擋下） | review exit 1、ok:false，cat-1、rej-1 回「candidate is not pending」、uncl-1 略過；pending 6→6、commit 17→17；connect、layout-migrate 第二次 changed:false | 符合（變，v2 步驟） | 符合（變） |
+| FU-61 | 8 筆並行提案全成功；同內容只 1 筆；競爭一成一敗（conc-N 正文各不同） | 符合 | 全部 exit 0；pending 8 筆 conc；同內容 1 筆；競爭一個 0 一個 1；health 0 | 符合 | 符合 |
+| FU-62 | 重新 preview 後 4 筆全進、+4 commit；conc-5、conc-9 都成功 | 不符 | 並行 conc-1 成功；重試都是「base changed (HEAD moved); rebase or use review …」；總計 +1；conc-5 exit 1；conc-9 propose exit 0、pending | **不符**（變） | **不符**（變） |
+| FU-63 | 收 20 個；.tmp 不動；第二次暫停、總數 20 | 符合 | exit 0 三次，相同 | 符合 | 符合 |
+| FU-64 | 四種路徑變體拒絕；相似前綴空佇列 | 符合 | exit 1、1、1、0、1 | 符合 | 符合 |
+| FU-65 | root 明確建在真實 %LOCALAPPDATA%/Temp：exit 0 有 warnings、不建目錄；checkout 內拒絕 | 不符（root 在 D:、無 warnings） | 印出「root under real LOCALAPPDATA」；runtime-plan exit 0、ok:true，含 MSIX 警告；root 未建立；checkout 內 exit 1，`.firstuse-rt` 不存在 | 符合（變，v2 步驟） | 符合（變） |
+
+證據檔：`run/full-r2/out/FU-xx.txt`；獨立檢查在 `run/full-r2/verify-FU-xx/`。
+
+### 10.4 不符與變化案例的獨立檢查
+
+以下 13 個案例（對 v1 或 v2 不符、或與第 9 節結果不同）都由獨立檢查在新沙箱重現，runner 的判定全部正確。真正的產品缺陷為 0。
+
+- **FU-01（v1 不符、v2 符合，產品輸出不變）**：重跑結果與 `out/FU-01.txt` 逐位元組相同；除了新加的 `tail -3` 步驟，與 `run/full-1201` 的輸出相同（去掉 CR 後）。v1 不符是過時的預測（1fe4667、e6a49ee 刻意改成各自的說明），不是缺陷；v2 符合，但 `tail -3` 子項非盲測。測試小問題：`cx --help | head -20; rc` 的 `rc` 記的是 head 的結束碼，不是 claudex 的（claudex 本身也是 0，結論不變）。外觀小事：全域說明與 `--version` 以 CRLF 結尾，`<動作> --help` 以 LF 結尾；文件錨點用中文標題，部分檢視器可能無法跳轉。**不是真正的問題。**
+- **FU-12（不符，設計如此，未變）**：重現為 exit 0、pending 1。`pool.py` 的 INVISIBLE 範圍刻意不含 U+2028；對照組把正文換成 U+200B 會被拒（exit 1、pending 0），檢查本身有效。bc27ed9 只改文件，pool.md 現在寫明 U+2028/2029 會接受、正文保留原字元。依目前文件，新手應預測為接受。**不是真正的問題。**
+- **FU-19（符合，改進）**：ec3eb24 讓訊息只列實際不符合的條件，並附上該填的欄位；另加一筆同時缺分類、source_ref、evidence 的候選，訊息正確列出三項。補驗 runner 沒印出的證據：核准失敗後 commit 數維持 1、HEAD 不變、工作樹乾淨、uncl-1 仍在 pending。小點：訊息說「twelve types」但沒列出名稱；approve 的錯誤沒有 propose warning 裡的「revise it with rebase」下一步。**不是真正的問題。**
+- **FU-21（符合，測試資料修正）**：用 v2 的 p04 重現，review exit 0、ok:true、+1 commit，review digest 與 runner 相同。另外用 v1 的 p04 補跑：propose 立即警告缺 `method` 物件，review exit 1、ok:false、0 commit，重現第 9 節的不符。由不符變符合來自測試資料修正，不是產品修正；v1 判定的「符合」只在使用修正後的 p04 時成立。4ca73c5 讓 review-plan 卡片也顯示同樣的 warnings（在 uncl-1 卡片上看得到）。**不是真正的問題（測試資料）。**
+- **FU-29（符合，改進）**：重現結果與 runner 相同。email 被拒只說欄位與類別、不回顯、不建 commit；email 放在 `why` 或 `evidence` 時也正確指出該欄位；5000 字的 context 回不同的「invalid context」，與 pool.md（上限 200 字）一致；feedback-revert 重送冪等；撤銷後重送 fb-1 回 status `revoked`、不建 commit（199c91b）。小點：長度超限仍是籠統的「invalid context」，沒有直接說超過 200 字。**不是真正的問題。**
+- **FU-33（符合，改進）**：重現結果與 runner 逐行相同，被拒的指令後 HEAD 不變、工作樹乾淨。70af736 同時修好第 9 節的兩個附註：拒絕只印一行；`CLAUDECODE=""` 也會被拒（實測 approve exit 2）。範圍外：`propose --bogus` 在 CLAUDECODE 下仍先印 argparse usage，因為參數解析早於防護，屬一般解析錯誤。**不是真正的問題。**
+- **FU-43（不符，設計如此）**：hook-status 的每一欄都來自 hooks.json，缺檔時沒有其他部分可報；restore.md、usage.md 都寫明不做部分報告。89db20e 讓明確的 `--config` 指到不存在路徑（或資料夾）時回專屬訊息；distill-next 也相同。小缺口：兩個訊息都沒有顯示實際查找的路徑，預設情況下使用者要自己從文件推出 `<CLAUDEX_HOME>/claude-code/hooks.json`。**不是真正的問題（預測錯誤）。**
+- **FU-47（不符，設計如此，未變）**：輸出與第 9 節相同。每頁一個來源是刻意設計（`distill --help` 與 usage.md 都有寫）；產品不拒絕相對路徑，而是以目前資料夾解析，本案失敗只因 `relative.json` 不存在且 `cx()` 會先 cd 到 checkout。runner 說第二輪的 distill 修改沒被本案步驟涵蓋是對的；獨立檢查另外驗證：第二個來源（絕對路徑）不存在時，第一頁就回「sources[1] was not found or is not a file; check the path」（2ec7c0f）；不存在的絕對路徑不再提示改用絕對路徑（63739dc）。**不是真正的問題。**
+- **FU-48（符合，改進）**：重現結果相同。`--repo nope` 多了「run init to create one, or check --repo」（89db20e）；`--repo` 指向一般 Git repo 時刻意不加 init 提示（在既有 checkout 內 init 會被拒為巢狀），但訊息也沒說「這是 Git repo 但不是 ClaudeX 記憶庫（缺 .claudex-memory）」。runner 的「本次」欄只引了第 1 步的訊息。**不是真正的問題。**
+- **FU-54（符合，改進）**：結束碼序列 1、1、0、1、0、1、1 正確；第 9 節提到的兩個措辭缺口（init 前不提示 init、無遠端時說「different remote」）都由 89db20e 修好。補測：假 digest 的 approve exit 1、commit 數不變；connect 到全新空資料夾成功，拒絕只針對已有記憶庫的位置。小點：對從沒 propose 過的事件 approve，只回簡短的「record not found」。**不是真正的問題。**
+- **FU-60（符合，測試涵蓋改善）**：在新沙箱重建前置狀態並以 v2 步驟重跑，增減量都是 0（絕對數與 runner 不同只因沙箱內做過的案例不同）。照 v1 步驟（不帶 scope）補跑，cat-1 仍回「outside configured scope」，證明 v2 的修正讓 cat-1 真正經過了冪等重跑。第二輪沒有改到 review 或 layout-migrate 的路徑。小點：layout-migrate 預覽會把每個條目列成 from 等於 to（files 為 {}、changed:false），預測的「列出 0 筆」應理解為「0 筆需要搬移」；正常的冪等重試仍回 exit 1、ok:false 與籠統的「candidate is not pending」。**不是真正的問題。**
+- **FU-62（不符，設計如此）**：重現結果與 runner 完全相同。單筆 approve 要求 base 等於 HEAD，重新 preview 只更新 digest（pool.md、`approve --help` 都有寫）。照文件做法補測：conc-2 以 preview、rebase、preview、approve 成功；conc-3～5 以一次 review 批次全部 rebased:true、各 1 commit；合計 +5 commit、health 0、工作樹乾淨、沒有遺失。4bf4f21 讓訊息直接說 HEAD 移動並指向 rebase 或 review；conc-9 現在進入 pending 是 v2 測試資料（正文不同）的結果。小點：並行的失敗者第一次看到的是「preview changed; review the current diff」，要重新 preview 後才看到 HEAD moved 的建議，多繞一步。**不是真正的問題（預測不符文件）。**
+- **FU-65（符合，測試步驟修正）**：重現結果與 runner 相同（只有 PID、plan_id 不同）。補測：照 v1 字面把 root 放在 D:，exit 0、ok:true、沒有 warnings，是正確行為；路徑改小寫仍有警告；`%LOCALAPPDATA%/Packages` 底下被拒且不建目錄；以反斜線寫的 checkout 子目錄也被拒。第二輪沒有改到 runtime-plan，因此由不符變符合只來自 v2 的步驟修正；v1 判定的「符合」對應的是 v1 預測的意圖，v1 字面步驟應記為「環境不適用」。小點：checkout 內被拒的訊息沒說和哪個位置衝突。**不是真正的問題（測試步驟）。**
+
+### 10.5 第 9.5 節建議的處理狀態
+
+| 第 9.5 節建議 | 狀態 | Commit |
+|---|---|---|
+| feedback 被拒時指出類別與欄位、長度分開，pool.md 列出可能的錯誤；撤銷後重送不回 `approved`；feedback、feedback-revert 的 commit 主旨與核准區分（FU-29） | 已完成。本次 FU-29 與獨立檢查都確認 | 199c91b |
+| review-plan 顯示與 propose 相同的「尚不可核准」warnings（FU-21） | 已完成。獨立檢查在 uncl-1 卡片上確認 | 4ca73c5 |
+| 單筆 approve 在只是 HEAD 移動時直接說 HEAD moved，或自動 rebase；pool.md 說明相同內容換 ID 會回 `duplicate`（FU-62） | 已完成訊息與文件部分；選擇不自動 rebase（base 仍須等於 HEAD），並回傳 `duplicate_of` | 4bf4f21 |
+| CLAUDECODE 防護改用「變數存在」判斷，拒絕時只印一行（FU-33） | 已完成。本次 FU-33 與 `CLAUDECODE=""` 補測確認 | 70af736 |
+| 錯誤訊息補強：`--repo` 指向檔案、`--file` 指向資料夾、`--config` 指到不存在路徑、init 前提示 init、無遠端時 connect 的措辭、沒有 BOM 的 UTF-16、收件匣 Big5（FU-03、FU-17、FU-43、FU-54、FU-59） | 已完成。本次步驟實際看到的是 `--config`、init 提示、connect 措辭（FU-43、FU-48、FU-54）；其餘幾項不在案例步驟內，由該 commit 的測試涵蓋 | 89db20e |
+| distill 第一頁就檢查全部 sources（FU-47） | 已完成（另外只對相對路徑給相對路徑提示）。FU-47 步驟沒有涵蓋，由獨立檢查補測確認 | 2ec7c0f、63739dc |
+| promotable() 只列出實際缺少的條件（FU-19） | 已完成。本次 FU-19 與獨立檢查確認 | ec3eb24 |
+| pool.md 說明 U+2028/2029 正文保留原字元；usage.md 補 PowerShell 5.1 `Out-File` 的 UTF-16 與 `-Encoding utf8`（FU-12、FU-58） | 已完成（只改文件），usage.md 也補上 `<動作> --help` 會列 JSON 欄位 | bc27ed9 |
+| 測試：FU-65 root 建在真實 %LOCALAPPDATA%/Temp；FU-60 重跑 review 帶 scope、使用可核准的 cat-1；FU-62 的 conc-N 用不同正文；FU-01 預測改寫（FU-01、FU-60、FU-62、FU-65） | 已在 v2 計畫完成（`v2/CHANGES.md`），不是產品 commit | — |
+
+第 9.5 節的 9 列全部處理完畢。b6aaf76 只更新 traceability 文件的完整測試紀錄（362 個測試）。
+
+剩下的建議（都來自本次獨立檢查，沒有產品缺陷）：
+
+| 優先 | 建議 | 來源 |
+|---|---|---|
+| 低 | 並行核准的失敗者若只是 HEAD 移動、條目未變，第一次就回「base changed (HEAD moved); rebase or use review」，不要先回「preview changed」 | FU-62 |
+| 低 | review 冪等重跑時回報候選目前的狀態（already approved／rejected），全部決定都已生效時考慮回 ok:true 或明確的 `already-applied`；layout-migrate 預覽只列需要搬移的條目或加上搬移計數 | FU-60 |
+| 低 | hooks.json 找不到時，訊息顯示實際查找的路徑 | FU-43 |
+| 低 | `--repo` 指向一般 Git repo 時說明「不是 ClaudeX 記憶庫（缺 .claudex-memory）」 | FU-48 |
+| 低 | approve／preview 遇到不存在的 event_id 時，說出 event_id 並建議先 propose 或查 pending，取代簡短的「record not found」 | FU-54 |
+| 低 | 分類提示列出十二種類型名稱或指向 docs/pool.md；approve 的錯誤補上 propose warning 的「revise it with rebase」 | FU-19 |
+| 低 | feedback 欄位超長時直接說超過幾個字，取代籠統的「invalid context」 | FU-29 |
+| 低 | runtime root 與 checkout 衝突時，訊息指出衝突的位置 | FU-65 |
+| 低（選用） | 正文含 U+2028/2029 時，propose 給一個不阻擋的 warning | FU-12 |
+| 低（外觀） | 全域說明與 `<動作> --help` 的行尾一致（目前 CRLF 與 LF 混用）；文件錨點避免中文標題在部分檢視器無法跳轉 | FU-01 |
+| 測試 | 下一版計畫：FU-01 記錄 claudex 自己的結束碼（先寫檔再 head，或 `${PIPESTATUS[0]}`）；FU-12 依文件改為預測接受，並加 U+200B 對照子案；FU-47 依 usage.md 改寫預測，並加入 2ec7c0f、63739dc 的步驟；FU-62 改走文件做法（rebase 或 review 批次）並預測 +4；FU-19 在 approve 前後記錄 commit 數；FU-33 加 `CLAUDECODE=""` 步驟；FU-60 的 layout-migrate 預測改為「files 為空、每個條目 from 等於 to」；FU-21、FU-65 的報告註明 v1 字面資料／步驟的結果 | FU-01、FU-12、FU-19、FU-21、FU-33、FU-47、FU-60、FU-62、FU-65 |
