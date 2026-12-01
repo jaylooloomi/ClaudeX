@@ -583,7 +583,13 @@ cx $B sync @{push = $true; expected_remote = $R}
   ```
 
   每次在 `--root` 底下建一個新的 `run-<UTC 時間>` 資料夾，內含產品副本、匯入它的 venv、`HOME`／`USERPROFILE`／`LOCALAPPDATA`／`APPDATA`／`CLAUDEX_HOME`／`GIT_CONFIG_GLOBAL` 所指的資料夾與檔案、三個「裝置」（`device-a`、`device-vm`、`device-c`）、bare 遠端 `private.git`、宿主設定 `vm-hosts`、收據，以及 `transcript.jsonl`（每條指令的輸入、輸出、結束碼）和 `summary.json`（每項核對）。子程序看不到呼叫端的 `CLAUDE*`、`CODEX*`、`PYTHON*`、`GIT_*` 變數；腳本拒絕以實機安裝、`~/.claude`、真實記憶庫或示範專案當根目錄。
-- 第 3–8 節的 PowerShell 區塊另在 Windows PowerShell 5.1 實際貼跑過（`D:\claudex-m1\stage-c-rehearsal\ps-check\host-a.ps1`、`vm.ps1`、`s34-s35.ps1` 與各自的 `.out.txt`）：路徑換成沙箱、GitHub 換成本機 bare、VM 的使用者資料夾換成沙箱資料夾、Claude Code 不給 `claude.exe`（所以沒有登記 MCP）。第 1 節的 Hyper-V 指令與第 2 節的帳號、登入步驟**沒有執行**。
+- 另在 Windows PowerShell 5.1 跑了三個腳本：`D:\claudex-m1\stage-c-rehearsal\ps-check\host-a.ps1`、`vm.ps1`、`s34-s35.ps1`，輸出在同名的 `.out.txt`。這些腳本是依本文件改寫的版本，**不是把文件區塊原樣貼上**：路徑換成沙箱、GitHub 換成本機 bare、VM 的使用者資料夾換成沙箱資料夾、Claude Code 不給 `claude.exe`（所以沒有登記 MCP）。實際跑過的範圍如下：
+  - 第 3 節的準備與兩個函式（`cx`、`Approve-Example`）。
+  - 第 4 節：`host-a.ps1` 沒有用 `Approve-Example`，而是逐條送出、預覽、核准，並把預覽結果存在 `$p`。PowerShell 變數不分大小寫，`$p` 蓋掉了 `$P`，所以下一步送出待審候選 `prototype.json` 失敗（`host-a.out.txt` 有 `claudex: error: unrecognized arguments` 與 `[propose] 失敗，結束碼 2`）。也就是說，這次 PowerShell 執行裡「待審候選不會上遠端」那一項沒有被真正測到，因為根本沒有待審候選；這一項只有 `s3_rehearsal.py` 測過（9.2 的 S3.1）。核准與推送那幾項有跑到（`CHECK approved=approved same=True health=matching commit`）。
+  - 第 5.1–5.5 節與第 6 節：`vm.ps1` 用 `bundle create ... HEAD` 打包、`git clone` 沒有加 `-b`，所以 1.6 與 5.1 原文的 `m1a-storage-foundation` 分支寫法沒有跑過；其餘連上、預覽、還原、四個宿主的沙箱設定、重跑都有跑（`CHECK restore-installed=[] commits 3 -> 3 status=[]`）。
+  - 第 7.1 節：只有 VM 核准推送、主機同步與兩邊 `get` 比對；7.1 裡在新資料夾還原那一步沒有跑。
+  - 第 8 節步驟 2–5（離線改成把 bare 遠端改名，不是拔網路）：`CHECK35 status=synchronized`、兩個父 commit、兩邊 HEAD 相同、沒有 force push。
+- **沒有**在 PowerShell 跑過的：第 1 節（含 1.6 的 bundle 指令與 Hyper-V 指令）、第 2 節的帳號與登入、第 7.2 節 Forgejo、第 7.3 節 bare Git、第 8.1 節的衝突處理。8.1 的作法只在 `s3_rehearsal.py` 以 Python 呼叫 Git 的方式測過。
 
 ### 9.2 結果
 
