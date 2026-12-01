@@ -6,7 +6,7 @@
 
 ## 0. 開始前的狀態
 
-2026-12-01 22:55（台北）在 `D:/` 以未設 `CLAUDECODE` 的環境，唯讀執行實機 `hook-status`（指令見 [7.1](#71-狀態唯讀)），結果與本腳本假設的狀態相符：
+2026-12-01 22:55（台北）在 `D:/` 以未設 `CLAUDECODE` 的環境，唯讀執行實機 `hook-status`（指令見 [7.1](#71-狀態唯讀)）；之後實機執行環境更新為 `b8bb492`，並在 2026-12-01T15:49Z 以 Claude Code 2.1.330 在 demo 專案做了一次無介面冒煙測試。下表是冒煙測試之後讀到的值，與本腳本假設的狀態相符：
 
 | 項目 | 讀到的值 | 意義 |
 |---|---|---|
@@ -15,16 +15,16 @@
 | `distiller` | `{"mode": "scheduled", "login": "not-needed"}` | 由排程任務提煉，不需另外登入 |
 | `runtime.receipt` | `true` | 執行環境 `C:/Users/User/.claudex/runtime` 有收據 |
 | `pool` | `D:\claudex-m1\pool` 可用，HEAD `3040d186192f` | 合成記憶庫，目前只有一筆有效條目 `demo-test-command` |
-| `work` | 背景程序 `idle`；spool、逾期、待送、失敗、佇列都是 0 | 還沒有任何擷取工作 |
+| `work` | 背景程序 `idle`；spool、逾期、待送、失敗、佇列都是 0；`gates` 為 `few-tools: 2` | 冒煙測試的工作被門檻 `few-tools` 擋下（預期：那次沒有足夠的工具呼叫），沒有停放任何工作 |
 | `pending.total` | 0 | 沒有待審候選 |
 | `ledger`、`budget` | 空 | 還沒有糾正、還沒有用到預算 |
-| `events` | 只有一筆 `Stop`，2026-11-30 02:54Z，`config-invalid` | 11-30 重新安裝前留下的舊紀錄，不是現在的問題；A1 之後會被新紀錄取代 |
-| `version` | 已驗證 `2.1.309`，`seen` 為 null | 還沒有 Code 分頁會話被記錄 |
+| `events` | 2026-12-01T15:49Z 冒煙測試的 `SessionStart`／`UserPromptSubmit`／`Stop`／`SessionEnd`，全部 `ok` | hooks 在 2.1.330 上會觸發；A1 之後各事件的 `t` 會換成 A1 的時間 |
+| `version` | 已驗證 `2.1.309`，`seen` 為 `2.1.330`，`mismatch` 為 `true` | 冒煙測試記錄到的內建版本；已驗證版本刻意保留到 [6.6](#66-決定已驗證版本) 由擁有者決定 |
 
 另外核對到兩件事：
 
 - 排程任務 `claudex-distill`（「ClaudeX 排程提煉」）啟用中，每小時第 13 分執行（有幾分鐘的隨機延遲），最後一次 2026-12-01 14:14Z。
-- **Code 分頁內建的 Claude Code 已更新為 2.1.330**（`%LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330`），`hooks.json` 記錄的已驗證版本仍是 2.1.309。A1 第一個訊息之後，`hook-status` 會顯示 `version.seen: "2.1.330"`、`mismatch: true`，hook 紀錄會帶 `version-mismatch` 代碼。這是預期中的提醒，不會擋住擷取。設計 5.1 第 1 項要求內建版本變更時重跑探測清單，所以本腳本把 2.1.309 上做過的項目（事件觸發、`prompt_id`、hook 指令形式）也順帶在 2.1.330 上再確認一次。是否把已驗證版本改成 2.1.330 由擁有者在 A5 結束時決定（[6.6](#66-決定已驗證版本)）。
+- **Code 分頁內建的 Claude Code 已更新為 2.1.330**（`%LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330`），`hooks.json` 記錄的已驗證版本仍是 2.1.309。`hook-status` 已顯示 `version.seen: "2.1.330"`、`mismatch: true`。`version-mismatch` 代碼只會出現在帶有版本資訊的事件上（冒煙測試中只有 `SessionEnd` 帶 `cc: "2.1.330"`，`SessionStart`、`UserPromptSubmit`、`Stop` 的 `cc` 是 null），所以 A1 期間（不結束會話）可能完全看不到這個代碼，沒有出現不算失敗。這是預期中的提醒，不會擋住擷取。設計 5.1 第 1 項要求內建版本變更時重跑探測清單，所以本腳本把 2.1.309 上做過的項目（事件觸發、`prompt_id`、hook 指令形式）也順帶在 2.1.330 上再確認一次。是否把已驗證版本改成 2.1.330 由擁有者在 A5 結束時決定（[6.6](#66-決定已驗證版本)）。
 
 ## 1. 準備
 
@@ -54,6 +54,8 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 
 每完成一個 A 步驟，在與 Claude 的對話中告訴它：「A1 完成，時間 hh:mm–hh:mm」，加上你看到的異常（例如出現了核准提示、有黑色視窗閃過、某一步沒有反應）。**不要**把 demo 會話裡 Claude 的回答貼過來：證據只記 ID、時間、代碼與檔案差異，不存對話文字。
 
+結束會話時（封存、`/clear`、關閉等，特別是 6.2）若看到 claude-session-driver 的 `emit-event.sh: jq: command not found` 之類錯誤，那是另一個外掛，不是 ClaudeX；照常繼續，回報時順帶一提即可。ClaudeX 的結果只看 hook 紀錄的 `status`。
+
 ## 2. A1：demo 會話（S1.2、S1.3、S1.4）
 
 約 15–20 分鐘。開一個新的 demo 會話，以下稱「會話一」。**這個會話在 A3 之前都不要封存或關閉**，A3 要在同一個會話確認核准後的版本（S1.5、CASE-05）。
@@ -74,7 +76,7 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 成功與失敗的分辨（由 Claude 在 A2 讀 `hook-status` 與 hook 紀錄判定，你只要回報時間與異常）：
 
 - 成功：hook 紀錄在你操作的時間有 `UserPromptSubmit`、`Stop`、`PreCompact`、`SessionStart` 的結束紀錄，`status` 不是 `error`；P2 那一筆帶 `correction-long-term`，P3 那一筆帶 `correction-once`，P1、P4、P5 沒有 `correction-` 代碼；`/compact` 若也觸發 `UserPromptSubmit`，那一筆帶 `skip-slash`（斜線指令不擷取）。`ledger` 出現 `once` 與 `tentative` 或 `queued`。
-- 失敗：`events` 仍只有 11-30 的舊 `Stop`（hooks 沒有觸發，可能是工作區信任提示擋住、或 settings.json 沒有載入），或出現 `status: error`、`unfinished`。這時停在這裡，把時間告訴 Claude，不要繼續後面的步驟。
+- 失敗：`events` 各事件的 `t` 仍是 15:49Z 冒煙測試的時間（早於 A1 開始；hooks 沒有觸發，可能是工作區信任提示擋住、或 settings.json 沒有載入），或出現 `status: error`、`unfinished`。這時停在這裡，把時間告訴 Claude，不要繼續後面的步驟。
 
 ## 3. A2：排程提煉（Claude 主做；探測 13 由擁有者手動執行一次）
 
@@ -146,17 +148,19 @@ Claude 依 [7.3](#73-待審候選與搜尋) 執行 `review-plan` 與搜尋，預
   - P2 來的糾正候選（內容是改用 `py -3 -m unittest discover -v`，可能是對 `demo-test-command` 的修訂）：看過 `diff` 後按 `a`。
   - P1 來的 Stop 候選：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。
   - 任何把「這次」的例外寫成長期規則的候選：按 `j`，理由寫「單次例外」，並告訴 Claude（這代表 S1.4 失敗）。
-- 應看到：最後輸出一個 JSON，`ok: true`，每筆核准的 `status` 為 `approved` 並帶 commit。卡片若顯示 `entry_changed: true` 或結果是 `needs-review`，按 `q` 停下並告訴 Claude，不要自己 rebase。
+- 卡片若顯示 `entry_changed: true`，按 `q`（注意：`q` 之前已選的 `a`／`j` 仍會套用）。
+- 應看到：最後的 JSON 中每筆核准為 `status: approved` 並帶 `version`（即新 commit）；任何一筆是 `needs-review`、`stale` 或 `error`（即使 `ok` 為 true）就停下告訴 Claude，不要自己 rebase。
 
 確認 commit：
 
 ```powershell
 git -C $pool log --oneline -5
 git -C $pool show --stat HEAD
+git -C $pool status --short
 ```
 
-- 成功：每筆核准各一個新 commit；`show --stat` 只列一個主題檔（例如 `experiences/engineering/testing.md` 或 `rules/...md`）加 `MEMORY.md`。
-- 失敗：一個 commit 動到兩個以上主題檔，或 `git status` 顯示記憶庫有未提交的修改。
+- 成功：每筆核准各一個新 commit；`show --stat` 只列同一條目的主題檔（例如 `experiences/engineering/testing.md`；修訂改變類型時是舊檔刪除、新檔新增各一，例如 `experiences/engineering/testing.md` 與 `preferences/testing.md`）加 `MEMORY.md`；`status --short` 沒有輸出。
+- 失敗：一個 commit 動到兩個不同條目的主題檔，或 `status --short` 列出記憶庫有未提交的修改。
 
 ### 4.2 同一會話的下一個動作
 
@@ -189,7 +193,7 @@ git -C $pool show --stat HEAD
    git -C $pool rev-parse HEAD
    ```
 
-- 成功：Claude 回報的 ID 是 A3 核准的那一筆，`scope` 為 `project:m1-demo`，`source_ref` 以 `claude-code:` 開頭（若核准的是修訂，則保留原條目的來源），`version` 與 `rev-parse HEAD` 完全相同，正文是新版（`discover -v`）。
+- 成功：Claude 回報的 ID 是 A3 核准的那一筆，`scope` 為 `project:m1-demo`，`source_ref` 以 `claude-code:` 開頭（修訂也一樣：核准後條目的 `source_ref` 換成候選的 `claude-code:correction:<12 碼>`），`version` 與 `rev-parse HEAD` 完全相同，正文是新版（`discover -v`）。
 - 失敗：工具不存在、回答「此專案未啟用 ClaudeX」、`version` 與 HEAD 不同，或讀到舊版。
 
 把 `/mcp` 的結果、Claude 回報的 ID 與 version 告訴 Claude（這些只有 ID 與 commit，可以貼）。封存會話二。
@@ -349,10 +353,10 @@ A1–A5 都在 Code 分頁 2.1.330 上通過時，擁有者可以把已驗證版
 
    ```powershell
    & $py -I -c "import json,sys; a=json.load(open(sys.argv[1],encoding='utf-8')); b=json.load(open(sys.argv[2],encoding='utf-8')); print(sorted(k for k in set(a)|set(b) if a.get(k)!=b.get(k)), b.get('verified_version'))" "$ev/hooks-before-6.6.json" $cfg
-   & $py -I -m claudex --config $cfg hook-status | Select-String mismatch
+   & $py -I -m claudex --config $cfg hook-status | Select-String '"mismatch"'
    ```
 
-   應看到：第一行是 `['verified_version'] 2.1.330`；`hook-status` 中 `mismatch` 為 `false`。第一行若列出其他欄位，告訴 Claude，必要時以 `hooks-before-6.6.json` 對照還原（不要自己覆寫，先問 Claude）。
+   應看到：第一行是 `['verified_version'] 2.1.330`；第二行只有一行 `"mismatch": false`（不要用不帶引號的 `mismatch` 篩選：舊事件的 `"version-mismatch"` 代碼也會被列出）。第一行若列出其他欄位，告訴 Claude，必要時以 `hooks-before-6.6.json` 對照還原（不要自己覆寫，先問 Claude）。
 
 ## 7. Claude 會執行的指令
 
