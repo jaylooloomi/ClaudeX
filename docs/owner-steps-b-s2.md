@@ -85,20 +85,22 @@ args = ["-I", "-m", "claudex", "--repo", "D:\\claudex-m1\\pool", "--scope", "glo
 
 ## 3. 擁有者同意（B2）
 
-請先看第 2 節，再決定。同意時把下面這段貼給 Claude（不同意的部分刪掉）：
+請先看第 2 節，再決定。同意的方式是**你自己**在第 4 節執行套用。`adapter-apply` 是只限擁有者的修改：Claude Code 啟動的程序帶有 `CLAUDECODE` 環境變數，ClaudeX 看到它就拒絕 `adapter-apply`（設計 4.5）。Claude 不會去掉這個變數替你套用，也不會替你執行 `codex-rename-v1.py --write`。
+
+決定後把下面這段貼給 Claude（不同意的部分刪掉），讓 Claude 知道你選了什麼、接下來要核對哪些檔案：
 
 ```text
-同意階段 B：
+同意階段 B，我會自己在 Git Bash 執行第 4 節：
 1. 套用 Claude Desktop 與 Antigravity 的 adapter 計畫（範圍 global、project:m1-demo，可送候選）。
 2. Codex 用方案 A：先執行 codex-rename-v1.py --write（會先備份成 config.toml.before-stage-b），再套用 adapter 計畫。
-3. 套用前 Claude 會重新預覽；啟動指令或目的地和第 2 節不同時，停下來問我。
+3. 做完後請 Claude 讀 D:/claudex-m1/evidence/stage-b/ 的 replan-*、applied-*、recheck-* 核對結果。
 ```
 
-Claude 不會自己做的事：登入任何宿主、重新啟動 Claude Desktop、在宿主裡按允許。
+Claude 不會做的事：執行 `adapter-apply` 或 `codex-rename-v1.py --write`、登入任何宿主、重新啟動 Claude Desktop、在宿主裡按允許。
 
-## 4. 同意後 Claude 執行的套用指令
+## 4. 同意後由擁有者執行的套用指令
 
-在 Git Bash 執行（擁有者也可以自己在 Git Bash 貼上執行，結果相同）。每個宿主一輪，順序：Antigravity、Codex、Claude Desktop（Claude Desktop 最後，因為重啟它會中斷 Code 分頁裡的會話）。
+在**你自己開的** Git Bash 視窗執行（開始功能表的 Git Bash，不是 Claude 會話裡的終端機）。若看到 `adapter-apply is refused inside Claude Code (CLAUDECODE is set)`，表示這個視窗是從 Claude Code 開出來的，請換一個自己開的視窗。每個宿主一輪，順序：Antigravity、Codex、Claude Desktop（Claude Desktop 最後，因為重啟它會中斷 Code 分頁裡的會話）。
 
 **Codex 前置（只有選方案 A 時）**：
 
@@ -116,18 +118,18 @@ python -I -B codex-rename-v1.py --write    # 寫入：應顯示 written; backup 
 PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
 cd D:/claudex-m1/evidence/stage-b
 H=antigravity
-env -u CLAUDECODE "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > replan-$H.json
+"$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > replan-$H.json
 rm -f apply-$H.json
-env -u CLAUDECODE "$PY" -I -B -c "import json,sys;h=sys.argv[1];p=json.load(open(f'replan-{h}.json'));q=json.load(open('plan-claude-desktop.json'));i=json.load(open(f'inputs/{h}.json'));assert p['ok'] and p['stdio']==q['stdio'] and [r['status'] for r in p['items']]==['ready'],p;i['plan_id']=p['plan_id'];json.dump(i,open(f'apply-{h}.json','w'),indent=2);print('plan_id',p['plan_id'])" $H \
-  && env -u CLAUDECODE "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-apply --file apply-$H.json > applied-$H.json; echo exit=$?
-env -u CLAUDECODE "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > recheck-$H.json; grep '"status"' recheck-$H.json
+"$PY" -I -B -c "import json,sys;h=sys.argv[1];p=json.load(open(f'replan-{h}.json'));q=json.load(open('plan-claude-desktop.json'));i=json.load(open(f'inputs/{h}.json'));assert p['ok'] and p['stdio']==q['stdio'] and [r['status'] for r in p['items']]==['ready'],p;i['plan_id']=p['plan_id'];json.dump(i,open(f'apply-{h}.json','w'),indent=2);print('plan_id',p['plan_id'])" $H \
+  && "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-apply --file apply-$H.json > applied-$H.json; echo exit=$?
+"$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > recheck-$H.json; grep '"status"' recheck-$H.json
 ```
 
 逐步預期（`PY`、`cd`、`H` 三行之後）：
 
 1. 重新預覽，產生 `replan-$H.json`，沒有錯誤訊息。
 2. 刪掉上一輪留下的套用輸入，避免誤用舊的 `plan_id`。
-3. 先核對：計畫 `ok`、啟動指令與第 2 節相同、唯一的項目是 `ready`；都符合才寫出帶 `plan_id` 的 `apply-$H.json`、印出 `plan_id`，並接著套用。任何一項不符會印出 `AssertionError` 與計畫內容，不會套用，最後印出非 0 的 `exit=`；這時停下，把輸出給 Claude 或擁有者看。
+3. 先核對：計畫 `ok`、啟動指令與第 2 節相同、唯一的項目是 `ready`；都符合才寫出帶 `plan_id` 的 `apply-$H.json`、印出 `plan_id`，並接著套用。任何一項不符會印出 `AssertionError` 與計畫內容，不會套用，最後印出非 0 的 `exit=`；這時停下，把輸出給 Claude 看。
    套用成功：印出 `exit=0`；`applied-$H.json` 有 `"ok": true`、項目 `"status": "installed"`、`"backup"` 指向 `C:\Users\User\.claudex\restore\backups\<原檔 sha256>`。
 4. 再預覽：印出 `"status": "satisfied"`，表示設定已是計畫的樣子，重跑不會再改。
 
@@ -193,7 +195,7 @@ cp "$B" "C:/Users/User/.codex/config.toml"
 2. 依畫面用自己的 Google 帳號登入。登入、同意條款都由你在畫面上完成，Claude 不代做。
 3. 確認設定檔：在 Agent 面板右上角 `…` → MCP Servers → Manage MCP Servers → View raw config。
    - 成功：開啟的檔案是 `C:\Users\User\.gemini\config\mcp_config.json`，內容有 `claudex`；MCP 清單中 `claudex` 顯示 3 個工具（`search`、`get`、`propose`）。
-   - 失敗：開啟的是別的路徑（例如 `.gemini\antigravity\mcp_config.json`），或清單沒有 `claudex`。把路徑告訴 Claude，Claude 會用那個路徑重做第 2–4 節。
+   - 失敗：開啟的是別的路徑（例如 `.gemini\antigravity\mcp_config.json`），或清單沒有 `claudex`。把路徑告訴 Claude，Claude 會用那個路徑重新預覽，再由你照第 4 節套用。
 
 **Codex 桌面**
 
@@ -324,9 +326,9 @@ cd D:/claudex-m1/evidence/stage-b
 printf '{"host": "antigravity", "config": "C:/Users/User/.gemini/config/mcp_config.json", "scopes": ["global"], "read_only": false}\n' > inputs/antigravity-s24.json
 switch() {  # 用法：switch 記憶庫 輸入檔；只接受 upgrade，啟動指令的 --repo 必須是給定的記憶庫
   rm -f apply-switch.json
-  env -u CLAUDECODE "$PY" -I -B -m claudex --repo "$1" adapter-plan --file "$2" > replan-switch.json
-  env -u CLAUDECODE "$PY" -I -B -c "import json,sys,os;p=json.load(open('replan-switch.json'));i=json.load(open(sys.argv[2]));a=p['stdio']['args'];assert p['ok'] and os.path.normcase(a[a.index('--repo')+1])==os.path.normcase(os.path.normpath(sys.argv[1])) and [r['status'] for r in p['items']]==['upgrade'],p;i['plan_id']=p['plan_id'];json.dump(i,open('apply-switch.json','w'),indent=2);print('plan_id',p['plan_id'])" "$1" "$2" \
-    && env -u CLAUDECODE "$PY" -I -B -m claudex --repo "$1" adapter-apply --file apply-switch.json; echo exit=$?
+  "$PY" -I -B -m claudex --repo "$1" adapter-plan --file "$2" > replan-switch.json
+  "$PY" -I -B -c "import json,sys,os;p=json.load(open('replan-switch.json'));i=json.load(open(sys.argv[2]));a=p['stdio']['args'];assert p['ok'] and os.path.normcase(a[a.index('--repo')+1])==os.path.normcase(os.path.normpath(sys.argv[1])) and [r['status'] for r in p['items']]==['upgrade'],p;i['plan_id']=p['plan_id'];json.dump(i,open('apply-switch.json','w'),indent=2);print('plan_id',p['plan_id'])" "$1" "$2" \
+    && "$PY" -I -B -m claudex --repo "$1" adapter-apply --file apply-switch.json; echo exit=$?
 }
 switch D:/s24-trial/pool inputs/antigravity-s24.json
 ```
