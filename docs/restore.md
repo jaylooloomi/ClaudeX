@@ -8,12 +8,12 @@
 
 ```sh
 demo_dir=$(mktemp -d)
-python3 -m claudex --repo "$demo_dir/memory" init
+python -m claudex --repo "$demo_dir/memory" init
 cp -R examples/restore/memory/. "$demo_dir/memory/"
 cp -R examples/restore/artifacts "$demo_dir/artifacts"
 git -C "$demo_dir/memory" add -- skills manifests
 git -C "$demo_dir/memory" -c user.name=Synthetic -c user.email=demo@synthetic.invalid commit -qm 'Synthetic approved environment'
-python3 - "$demo_dir" <<'PY'
+python - "$demo_dir" <<'PY'
 import json, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1]).resolve()
 repo = root / "memory"
@@ -31,6 +31,8 @@ for run in (1, 2):
     print("Run", run, result["installed"])
 PY
 ```
+
+Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。
 
 第一次安裝 `skills/check-delivery/SKILL.md` 與 `packages/checklist/checks.json`，第二次兩者皆為 `satisfied`。實際作業請先閱讀 preview，再執行 apply。輸出欄位 `ok` 表示整次是否成功。部分成功或阻塞的退出碼為 1，仍可讀到每項狀態與已安裝清單。
 

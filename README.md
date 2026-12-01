@@ -22,7 +22,7 @@ Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `p
 
 首版實機驗收仍有缺項。請以[驗收報告](docs/acceptance.md)、[需求矩陣](docs/requirements.csv)及[開發進度](PROGRESS.md)核對目前可用範圍。下方保留原始產品規格與當時的規劃狀態。
 
-最近一次續驗已在唯讀掛載跑通 CLI 與 MCP 檢索。配對注意力實驗使用相同短提示，每個後續會話處理新的合成批次，並保留提問、作業時間、盲評與可見 Token。[續驗與環境前置條件](docs/recheck-2026-11-28.md) · [注意力實驗](acceptance/attention/README.md)
+最近一次續驗（2026-12-01）：Claude Code 的 M1 預驗收已完成沙盒模擬與 Windows 實機的無人值守檢查，實機已改由 Claude app 的排程任務提煉；S2.6 的完全相符查詢門檻在 Windows 通過，寬鬆查詢這次未量，S2.6 要等擁有者重跑（BENCH-1）後才能整體判定；首次使用者實測 65 個案例沒有找到產品缺陷。S1.2–S1.4 仍待擁有者在 Code 分頁親自操作。[M1 預驗收報告](docs/acceptance-m1-preflight-2026-11-30.md) · [首次使用者實測](docs/first-use-test-2026-12-01.md) · [缺口處理狀態](docs/gaps-status-2026-11-30.md)。較早的續驗：[2026-11-28](docs/recheck-2026-11-28.md)（唯讀掛載、[注意力實驗](acceptance/attention/README.md)）、[2026-11-29 Windows](docs/recheck-2026-11-29-windows.md)。
 
 ## 原始規格
 獨立的跨 Agent 記憶與工作環境還原工具。換電腦或換 Agent，已確認的工作規則、專案決策、踩雷教訓和核准工具仍能用，不必重講或重新找套件。

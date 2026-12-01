@@ -38,6 +38,8 @@
 
 在 Claude app 建立排程任務（例如每小時一次），工作資料夾選在所有允許清單根目錄之外（例如 `<root>/scheduled`，先建立空資料夾）。這樣 ClaudeX 的 hooks 在這個會話中無聲結束，不會擷取排程會話自己的對話，ClaudeX MCP 也回覆「未啟用」。
 
+這個排程任務在 Claude app 的 Code 分頁建立，不是 Dispatch 排程：Claude Dispatch 正分批停用（support.claude.com 文章 13947068），公告列出會停止的是在 Dispatch 建立、留在本機的排程，並說明 Claude Code Remote Control 不受影響。
+
 Code 分頁 Bash 工具的 PATH 上沒有 `python`，因此指令使用執行環境直譯器的絕對路徑。把下方提示中的 `<python>` 換成 `<root>/runtime/Scripts/python.exe`、`<hooks.json>` 換成 `<root>/claude-code/hooks.json`（皆用正斜線），例如 `C:/Users/me/.claudex/runtime/Scripts/python.exe`。
 
 排程任務的提示（原文照貼）：

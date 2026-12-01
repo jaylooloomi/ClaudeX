@@ -227,7 +227,7 @@
 | 低 | hook-status 在 hooks.json 不存在時提示尚未安裝 | FU-43 | 已處理（3bfd8a7）：改為「capture is not installed」並指向 adapter-plan／adapter-apply 或 `--config`；distill-next、distill-submit 相同 |
 | 低 | usage.md 說明 distill 每頁只含一個來源 | FU-47 | 已處理（8cc089e）：說明每頁一個來源、相對路徑以目前資料夾解析，以及 `sources[N]` 錯誤 |
 | 低 | 列出 hooks.json 欄位，或提供不改宿主的沙箱做法 | 計畫第 2 節 | 已處理（7e40aee、b951f0c）：restore.md 新增欄位表、只用沙箱路徑的 adapter 做法與手寫最小 hooks.json；Windows 上路徑一律用 `D:/...` 形式 |
-| 低 | README 範例改用 `python` | FU-51 | 已處理（6f57cee）：README 改用 `python`，並說明 `python3`／`py -3` 與 `claudex` 指令需安裝後才有；restore.md 自己的範例仍用 `python3`，未一併改 |
+| 低 | README 範例改用 `python` | FU-51 | 已處理（6f57cee）：README 改用 `python`，並說明 `python3`／`py -3` 與 `claudex` 指令需安裝後才有；restore.md 自己的範例當時仍用 `python3`，之後於 bba1802 改用 `python` 並加同樣的說明 |
 | 低 | feedback-list 保留已撤銷項目並加標記 | FU-29 | 已處理（f8c0474、d194b44）：新增 `revoked` 陣列，帶 `revoked: true`、`revert_reason`、`reverted_in`；撤銷再被 revert 回來的紀錄只列一次 |
 | 測試 | 計畫的 `t` 輔助與 FU-56、FU-65 步驟不應假設 UTF-8 主控台或 C: 槽 | 第 5 節 | 未處理：計畫與預測已鎖定，不改 plan.md、cases.json、data/；重測時沿用第 5 節的同樣修正 |
 
