@@ -42,3 +42,19 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(len(cli("pending")["candidates"]),1)
             self.assertFalse(cli("search",query="delivery")["results"])
             self.assertEqual(cli("health")["version"],initial)
+
+    def test_missing_source_hint_matches_path_type(self):
+        from claudex.history import check_source
+        with TemporaryDirectory() as folder:
+            absolute = Path(folder) / "secret-name-missing.txt"
+            with self.assertRaises(ValueError) as caught:
+                check_source(absolute, "sources[1]")
+            message = str(caught.exception)
+            self.assertIn("sources[1] was not found or is not a file", message)
+            self.assertIn("check the path", message)
+            self.assertNotIn("relative path", message)
+            self.assertNotIn("secret-name-missing", message)
+        with self.assertRaises(ValueError) as caught:
+            check_source(Path("secret-name-missing.txt"), "sources[0]")
+        self.assertIn("relative path resolves against the current folder", str(caught.exception))
+        self.assertNotIn("secret-name-missing", str(caught.exception))

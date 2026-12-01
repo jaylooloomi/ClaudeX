@@ -27,6 +27,8 @@ def check_source(path, name="source"):
     if path.is_symlink():
         raise ValueError(f"{name} is a link; select the export file itself")
     if not path.is_file():
+        if path.is_absolute():
+            raise ValueError(f"{name} was not found or is not a file; check the path")
         raise ValueError(f"{name} was not found or is not a file; a relative path resolves against the "
                          "current folder, so give an absolute path")
     if path.stat().st_size > 8 * 1024 * 1024:
