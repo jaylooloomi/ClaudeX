@@ -1,6 +1,6 @@
 # 安裝與操作
 
-ClaudeX 使用 Python 3.11 以上、標準 Git CLI 與作業系統內建檔案鎖。從可信的產品 checkout 切到已核對的版本，在目錄執行 `python -m claudex --help` 即可。下文的 `python` 指向該環境的 Python 3。若要跨目錄啟動 MCP，可在專用虛擬環境中安裝這份 checkout，使用套件入口 `claudex`。本機安裝需具備 setuptools ≥61 及 wheel。
+ClaudeX 使用 Python 3.11 以上、標準 Git CLI 與作業系統內建檔案鎖。從可信的產品 checkout 切到已核對的版本，在目錄執行 `python -m claudex --help` 即可；`claudex <動作> --help` 會列出該動作的用途、JSON 欄位與文件章節。下文的 `python` 指向該環境的 Python 3。若要跨目錄啟動 MCP，可在專用虛擬環境中安裝這份 checkout，使用套件入口 `claudex`。本機安裝需具備 setuptools ≥61 及 wheel。
 
 ```sh
 python -m pip install --no-index --no-build-isolation --no-deps .
@@ -9,7 +9,7 @@ claudex --version
 
 ## 建立、提案、審查與讀取
 
-下例使用 POSIX shell 與合成資料。Windows 可用同一組 CLI 參數，JSON 建議寫入 UTF-8 檔案並用 `--file` 傳入。選擇獨立且由使用者控制的記憶資料夾，資料夾的上層必須已存在且位於任何 Git checkout 之外。個人與公司資料分別使用所有權及 OS 存取權適當的記憶庫。
+下例使用 POSIX shell 與合成資料。Windows 可用同一組 CLI 參數，JSON 建議寫入 UTF-8 檔案並用 `--file` 傳入。Windows PowerShell 5.1 的 `Out-File` 與 `>` 預設寫成 UTF-16，請加 `-Encoding utf8`，例如 `$json | Out-File -Encoding utf8 args.json`。選擇獨立且由使用者控制的記憶資料夾，資料夾的上層必須已存在且位於任何 Git checkout 之外。個人與公司資料分別使用所有權及 OS 存取權適當的記憶庫。
 
 ```sh
 pool="$HOME/ClaudeX-synthetic-demo"
@@ -32,7 +32,7 @@ claudex --repo "$pool" preview --json '{"event_id":"demo-verify-1"}'
 
 `init` 建立入口檔 `CLAUDE.md`／`AGENTS.md`、規範 `RULES.md`、精簡索引 `MEMORY.md` 與 `.gitignore`；條目依類型存到 `preferences/`、`rules/`、`workflows/` 或 `experiences/<主領域>/`（見[記憶審查](pool.md)）。舊版記憶庫可用 `layout-migrate` 遷移（見 [Git 流程](git.md#版面遷移)）。
 
-候選欄位拒絕控制字元、零寬字元與雙向控制字元，所以含零寬連接字元（U+200D）的組合 emoji（例如 👩‍💻）會被拒；U+2028／U+2029 會接受，寫入時跳脫顯示。完整範圍見[不可見字元的範圍](pool.md#不可見字元的範圍)。
+候選欄位拒絕控制字元、零寬字元與雙向控制字元，所以含零寬連接字元（U+200D）的組合 emoji（例如 👩‍💻）會被拒；U+2028／U+2029 會接受，在主題檔的 front matter 與 `review-plan` 中跳脫顯示，條目正文則保留原字元。完整範圍見[不可見字元的範圍](pool.md#不可見字元的範圍)。
 
 核對差異、來源、scope、基準版本，將上一個輸出的 `digest` 代入下一個指令。待審候選較多時可改用批次審查：`review-plan` 列出所有候選，`review` 一次送出決定；在真正的主控台執行 `claudex --repo "$pool" review` 會逐筆詢問，在 Git Bash 或管線中則以 `--file`／`--json` 提供 `{"decisions":[...]}`。`pending`、`review-plan` 與 `review` 會先收取 `inbox/` 的候選檔，結果的 `inbox` 欄位列出收件報告與錯誤。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
 
