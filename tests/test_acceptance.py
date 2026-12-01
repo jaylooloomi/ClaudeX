@@ -125,6 +125,8 @@ class M4OwnerKit(unittest.TestCase):
             checks = {item for item, _ in KIT["pairs"][rule["pair"]]["checklist"]}
             self.assertLessEqual(set(rule["checks"]), checks)
             self.assertEqual(rule["entry"]["scope"], "global")
+            # transcript.py flags owner turns that restate a rule by these words; each rule needs some.
+            self.assertTrue(rule["markers"], rule["entry"]["id"])
         # ACC-3: the pool holds many candidates, some of them in scopes the hosts cannot see.
         self.assertGreaterEqual(len(KIT["distractors"]), 10)
         self.assertTrue(any(item["scope"] != "global" for item in KIT["distractors"]))
@@ -270,6 +272,179 @@ class M4OwnerKit(unittest.TestCase):
         self.assertIn("checklist", quality["pairs"]["E"]["failed"])
         blank = sheet("blank", P2={"attention_seconds": ""})
         self.assertEqual((blank["passed"], blank["complete"]), (False, False))
+
+    def test_setup_writes_a_timing_log_with_a_row_per_task(self):
+        with open(self.root / "owner" / "timing.csv", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["order", "task", "arm", "segment", "activity", "start", "stop", "seconds",
+                                         "note"])
+        self.assertEqual([(r["order"], r["task"], r["arm"]) for r in rows],
+                         [(str(r["order"]), r["task"], r["arm"]) for r in KIT["schedule"]])
+        self.assertTrue(all(r["seconds"] == "" for r in rows))
+
+    def test_score_flags_a_timing_log_that_disagrees_with_the_sheet(self):
+        folder = self.tmp / "timed"
+        shutil.copytree(self.root / "owner", folder)
+        with open(folder / "sheet.csv", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        for row in rows:
+            total = len(KIT["pairs"][row["pair"]]["checklist"])
+            row.update(attention_seconds=120 if row["arm"] == "claudex" else 300, questions=0, corrections=1,
+                       retold_rules=0, manual_ops=0, rework=0, checklist_passed=total)
+        with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        columns = ["order", "task", "arm", "segment", "activity", "start", "stop", "seconds", "note"]
+        # P1 is logged in two segments that add up; P2 adds up to less than the sheet; the estimate pair is
+        # not logged at all, which is allowed (a single stopwatch total is enough).
+        timing = [{"order": 1, "task": "P1", "arm": "claudex", "segment": 1, "activity": "開場", "seconds": 20},
+                  {"order": 1, "task": "P1", "arm": "claudex", "segment": 2, "activity": "驗收", "seconds": 100},
+                  {"order": 2, "task": "P2", "arm": "empty", "segment": 1, "activity": "開場", "seconds": 250},
+                  {"order": 3, "task": "E1", "arm": "empty", "segment": 1, "activity": "", "seconds": ""}]
+        with open(folder / "timing.csv", "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, restval="")
+            writer.writeheader()
+            writer.writerows(timing)
+        report = script(self.env, M4 / "score.py", folder / "sheet.csv")
+        self.assertEqual(report["timing"], {"P1": {"logged": 120.0, "sheet": 120.0, "matches": True},
+                                            "P2": {"logged": 250.0, "sheet": 300.0, "matches": False}})
+        self.assertFalse(report["passed"])
+        self.assertIn("timing", report["pairs"]["P"]["failed"])
+        self.assertTrue(report["pairs"]["E"]["passed"])
+
+    def test_setup_refuses_folders_the_daily_install_watches(self):
+        # The trial must never run inside an allowlisted project (its hooks would queue the trial's sessions for
+        # the live pool) or inside the live pool itself.
+        home = self.tmp / "guarded-home"
+        demo, live = self.tmp / "demo", self.tmp / "live-pool"
+        for folder in (home / "claude-code", demo, live):
+            folder.mkdir(parents=True)
+        config = {"allowlist": [{"root": str(demo), "scope": "project:m1-demo"}], "repo": str(live)}
+        (home / "claude-code" / "hooks.json").write_text(json.dumps(config), encoding="utf-8")
+        env = dict(self.env, CLAUDEX_HOME=str(home))
+        self.assertIn("allowlist", script(env, M4 / "setup.py", demo / "m4-trial", expect=1))
+        self.assertIn("pool", script(env, M4 / "setup.py", live / "m4-trial", expect=1))
+        self.assertFalse((demo / "m4-trial").exists() or (live / "m4-trial").exists())
+
+
+def transcript_record(kind, content, cwd, n, **extra):
+    """One Claude Code transcript line with the fields transcript.py reads."""
+    return {"type": kind, "uuid": f"u{n}", "cwd": cwd, "sessionId": "s1", "timestamp": f"2026-12-05T10:00:{n:02d}Z",
+            "isSidechain": False, "message": {"role": kind, "content": content}, **extra}
+
+
+class M4Transcripts(unittest.TestCase):
+    """07 section 5: interventions are counted from the transcripts, then compared with the owner's sheet."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.tmp = Path(work.name)
+        self.env = hermetic_env(self.tmp)
+        self.root = self.tmp / "m4-trial"
+        for row in KIT["schedule"]:
+            (self.root / "tasks" / f"{row['order']}-{row['task']}").mkdir(parents=True)
+        (self.root / "owner").mkdir()
+        self.projects = self.tmp / "projects"
+
+    def write_transcript(self, task, records, name="s1", suffix=""):
+        folder = next(self.root.glob(f"tasks/*-{task}"))
+        slug = "".join(c if c.isascii() and c.isalnum() else "-" for c in str(folder)) + suffix
+        path = self.projects / slug / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return str(folder)
+
+    def p2_session(self):
+        cwd = str(next(self.root.glob("tasks/*-P2")))
+        human = {"origin": {"kind": "human"}, "promptId": "p"}
+        records = [
+            transcript_record("user", "請讀 brief.md 並完成任務。", cwd, 1, **human),
+            transcript_record("assistant", [{"type": "text", "text": "狀態要用什麼顏色？"}], cwd, 2),
+            transcript_record("user", "隨你", cwd, 3, **human),
+            transcript_record("assistant", [{"type": "tool_use", "id": "t1", "name": "AskUserQuestion",
+                                             "input": {"questions": []}}], cwd, 4),
+            transcript_record("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "選單一檔案"}], cwd, 5),
+            transcript_record("user", "<command-name>/mcp</command-name>", cwd, 6, **human),
+            transcript_record("user", "<bash-input>start prototype.html</bash-input>", cwd, 7, **human),
+            transcript_record("user", "[Request interrupted by user]", cwd, 8, **human),
+            transcript_record("user", "按鈕文字要用「展開」和「收合」", cwd, 9, **human),
+            transcript_record("assistant", [{"type": "text", "text": "已改好。"}], cwd, 10),
+            transcript_record("user", "卡片間距再大一點", cwd, 11, **human),
+            # Neither of these is the owner typing: a meta record and a background task notification.
+            transcript_record("user", "skill text", cwd, 12, isMeta=True, promptId="p"),
+            transcript_record("user", "<task-notification>done</task-notification>", cwd, 13,
+                              origin={"kind": "task-notification"}, promptId="p"),
+            transcript_record("user", "side question", cwd, 14, isSidechain=True, **human),
+        ]
+        return self.write_transcript("P2", records)
+
+    def extract(self, *extra, expect=0):
+        return script(self.env, M4 / "transcript.py", "extract", self.root, "--projects", self.projects, *extra,
+                      expect=expect)
+
+    def test_extract_labels_each_owner_turn_with_a_suggestion(self):
+        self.p2_session()
+        summary = self.extract()
+        self.assertEqual(summary["tasks"]["P2"]["turns"], 8)
+        self.assertEqual(summary["tasks"]["P1"]["transcripts"], [])
+        turns = json.loads((self.root / "owner" / "turns.json").read_text(encoding="utf-8"))["tasks"]["P2"]["turns"]
+        self.assertEqual([(t["kind"], t["label"]) for t in turns],
+                         [("prompt", "opening"), ("prompt", "question"), ("answer", "question"),
+                          ("command", "procedure"), ("bash", "manual"), ("interrupt", "correction"),
+                          ("prompt", "retold_rule"), ("prompt", "correction")])
+        self.assertEqual(turns[6]["rules"], ["prototype-toggle-check"])
+        self.assertTrue(all(t["label"] == t["suggested"] for t in turns))
+        self.assertEqual(turns[1]["before"], "狀態要用什麼顏色？")
+        # Labels may be edited afterwards, so extracting again would lose them.
+        self.assertIn("turns.json", self.extract(expect=1))
+
+    def test_extract_follows_worktree_folders_and_marks_the_change_request(self):
+        cwd = str(next(self.root.glob("tasks/*-E1")))
+        human = {"origin": {"kind": "human"}, "promptId": "p"}
+        change = KIT["pairs"]["E"]["tasks"]["E1"]["change"]
+        tree = str(Path(cwd, ".claude", "worktrees", "w1"))
+        records = [transcript_record("user", "請讀 brief.md 並完成任務。", tree, 1, **human),
+                   transcript_record("user", change, tree, 2, **human),
+                   transcript_record("user", "費率用一天 7 小時、每小時 80", tree, 3, **human)]
+        self.write_transcript("E1", records, suffix="--claude-worktrees-w1")
+        # A session filed beside this task's folder but working elsewhere is not this task.
+        other = [transcript_record("user", "unrelated", str(self.tmp / "elsewhere"), 1, **human)]
+        self.write_transcript("E1", other, name="other", suffix="-x")
+        self.extract()
+        turns = json.loads((self.root / "owner" / "turns.json").read_text(encoding="utf-8"))["tasks"]["E1"]
+        self.assertEqual(len(turns["transcripts"]), 1)
+        self.assertEqual([t["label"] for t in turns["turns"]], ["opening", "change", "retold_rule"])
+        self.assertEqual(turns["turns"][2]["rules"], ["estimate-rate"])
+
+    def test_tally_counts_labels_and_compares_them_with_the_sheet(self):
+        self.p2_session()
+        self.extract()
+        path = self.root / "owner" / "turns.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        # Claude reviews the suggestions: the last turn was a style wish, not a correction.
+        data["tasks"]["P2"]["turns"][-1]["label"] = "other"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        sheet = [{"order": 2, "pair": "P", "task": "P2", "arm": "empty", "questions": 2, "corrections": 3,
+                  "retold_rules": 1, "manual_ops": 0}]
+        with open(self.root / "owner" / "sheet.csv", "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(sheet[0]))
+            writer.writeheader()
+            writer.writerows(sheet)
+        report = script(self.env, M4 / "transcript.py", "tally", self.root)
+        p2 = report["tasks"]["P2"]
+        self.assertEqual(p2["counts"], {"questions": 2, "corrections": 1, "retold_rules": 1, "manual_ops": 1})
+        self.assertEqual(p2["relabelled"], 1)
+        # The transcript decides the three intervention counts; manual work outside it can only add.
+        self.assertEqual(p2["differences"], {"corrections": {"sheet": 3, "transcript": 1},
+                                             "manual_ops": {"sheet": 0, "transcript": 1}})
+        self.assertFalse(report["agrees"])
+        data["tasks"]["P2"]["turns"][0]["label"] = "maybe"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.assertIn("maybe", script(self.env, M4 / "transcript.py", "tally", self.root, expect=1))
 
 
 class CrossHostTasks(unittest.TestCase):

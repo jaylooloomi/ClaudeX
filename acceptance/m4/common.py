@@ -10,6 +10,8 @@ KIT = json.loads((HERE / "kit.json").read_text(encoding="utf-8"))
 SHEET_COLUMNS = ["order", "pair", "task", "arm", "attention_seconds", "questions", "corrections", "retold_rules",
                  "manual_ops", "rework", "checklist_total", "checklist_passed", "failed_items", "tokens",
                  "layout_style", "notes"]
+# One row per stopwatch segment of active attention; seconds add up to the sheet's attention_seconds.
+TIMING_COLUMNS = ["order", "task", "arm", "segment", "activity", "start", "stop", "seconds", "note"]
 
 
 def scopes():
