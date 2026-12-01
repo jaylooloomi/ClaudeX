@@ -44,8 +44,16 @@
    systeminfo | Select-String "Hyper-V"
    ```
 
-   - 成功：四行「Hyper-V 需求」後面都是「是」，或只有一行「偵測到 Hypervisor。將不會顯示 Hyper-V 所需的功能。」（表示已經開著）。
+   - 成功：四行「Hyper-V 需求」（英文介面是 `Hyper-V Requirements`）後面都是「是」（`Yes`），或只有一行「偵測到 Hypervisor。將不會顯示 Hyper-V 所需的功能。」（英文介面：`Hyper-V Requirements:      A hypervisor has been detected. Features required for Hyper-V will not be displayed.`）。
    - 失敗：「在韌體中啟用虛擬化：否」→ 進 BIOS/UEFI 打開 Intel VT-x 或 AMD-V 後再試。
+   - **「偵測到 Hypervisor」不代表 Hyper-V 已開啟**：WSL2 或「虛擬機器平台」也會讓這行出現（這台主機就是如此：只有 `vEthernet (WSL)` 虛擬網卡，找不到 `New-VM` 指令）。接著在同一個系統管理員視窗執行：
+
+     ```powershell
+     Get-Command New-VM -ErrorAction SilentlyContinue
+     (Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All).State
+     ```
+
+     只有第一行列出 `New-VM`，或第二行是 `Enabled`，才表示 Hyper-V 已開啟，可以略過第 2 步；否則一定要做第 2 步，不然 1.2 的 `New-VM` 會出現「無法辨識」（not recognized）。
 
 2. 開啟 Hyper-V，完成後重開機：
 
@@ -53,7 +61,7 @@
    Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
    ```
 
-   - 成功：最後一行 `RestartNeeded : True`，重開機後開始功能表找得到「Hyper-V 管理員」。
+   - 成功：最後一行 `RestartNeeded : True`，重開機後開始功能表找得到「Hyper-V 管理員」，而且在系統管理員 PowerShell 執行 `Get-VMSwitch "Default Switch"` 會列出一筆。
    - 失敗：`Feature name Microsoft-Hyper-V is unknown` 表示版本不是 Pro／Enterprise；改用另一台電腦。
 
 ### 1.2 建立 VM
@@ -78,7 +86,7 @@
    - 成功：跳出 VM 視窗，按任意鍵後進入 Windows 安裝畫面。
    - 失敗：`New-VM : ... Default Switch` 找不到 → 在 Hyper-V 管理員的「虛擬交換器管理員」看實際名稱後換掉；開機停在 `No operating system was loaded` → VM 視窗出現 `Press any key to boot from CD or DVD` 時要在幾秒內按鍵，來不及就「動作 → 重設」。
 
-3. 照畫面裝完 Windows。帳號可以用本機帳號或 Microsoft 帳號，之後步驟都假設使用者資料夾是 `C:\Users\<VM 使用者>`。
+3. 照畫面裝完 Windows。版本請選 **專業版（Pro）**：在輸入產品金鑰的畫面按「我沒有產品金鑰」（I don't have a product key），再從清單選 Windows 10／11 專業版。家用版（Home）的 VM 不支援 Hyper-V「增強工作階段」，1.6 的複製貼上檔案不能用。帳號可以用本機帳號或 Microsoft 帳號，之後步驟都假設使用者資料夾是 `C:\Users\<VM 使用者>`。用 Microsoft 帳號時，OneDrive 可能把桌面搬到 `C:\Users\<VM 使用者>\OneDrive\Desktop`；5.1 的指令會自動找到實際的桌面。
 
 ### 1.3 VM 內只裝這些東西
 
@@ -90,7 +98,7 @@
 | Git for Windows | git-scm.com | 換行設定保留預設（Checkout Windows-style, commit Unix-style）；Credential Manager 保留預設開啟 |
 | Claude Desktop | claude.ai/download | 登入自己的帳號；Code 分頁要能開 |
 | Node.js（只為了 Codex） | nodejs.org 的 Windows installer（LTS 版） | 主機的 Codex 是 npm 套件，跑在 Volta 管理的 Node.js 24.13.0 上；VM 不必裝 Volta，直接裝 Node.js 即可。記下 `node --version` |
-| Codex | 在 VM 的一般 PowerShell 執行 `npm install -g @openai/codex` | 記下 `codex --version` 的版本號，第 4 節要用 |
+| Codex | 在 VM 的一般 PowerShell 執行 `npm install -g @openai/codex` | 記下 `codex --version` 的版本號，第 4 節要用。這個指令印出 `codex-cli 0.164.0` 這種形式，只記 `codex-cli ` 後面的數字（例如 `0.164.0`）；第 4、5 節的 `$V` 只能有數字與點 |
 | Antigravity | antigravity.google | 完成首次登入 |
 
 不要安裝 ClaudeX、不要複製主機的任何設定資料夾。宿主登入是擁有者的事，Claude 不經手。
@@ -106,7 +114,7 @@
 | `git config --show-origin --get core.autocrlf` | `file:C:/Program Files/Git/etc/gitconfig  true` | 其他值也能用，但請記下；之後不要再改 |
 | `node --version` | `v` 開頭的版本號，例如 `v24.x.y` | 找不到指令 → 重裝 Node.js 後重開 PowerShell |
 | `npm ls -g @openai/codex` | 第一行是 npm 的資料夾，下一行含 `@openai/codex@<版本>`（主機是 `0.164.0`） | 出現 `(empty)` → 重跑 `npm install -g @openai/codex` |
-| `codex --version` | 一個版本號 | 找不到指令 → 確認 `npm config get prefix` 的資料夾在 PATH 裡，重開 PowerShell |
+| `codex --version` | `codex-cli <版本號>`，例如 `codex-cli 0.164.0`；只記後面的數字 | 找不到指令 → 確認 `npm config get prefix` 的資料夾在 PATH 裡，重開 PowerShell |
 | `Get-AppxPackage *Claude* \| Select-Object Name, Version` | 一筆 Claude，版本號 | 沒有輸出 |
 | `Test-Path $env:USERPROFILE\.claudex` | `False` | `True` 表示不是乾淨環境 |
 | `Get-ChildItem $env:USERPROFILE\.claude -ErrorAction SilentlyContinue \| Select-Object Name` | 只有 Code 分頁首次啟動產生的檔案，沒有 `projects` 底下的舊對話 | 出現從別處複製來的資料夾 |
@@ -127,13 +135,14 @@ Checkpoint-VM -Name ClaudeX-S3 -SnapshotName "s3-clean"
 
 ```powershell
 New-Item -ItemType Directory -Force D:\claudex-s3 | Out-Null
-git -C D:\git\claudex fetch
+git -C D:\git\claudex status -sb
 git -C D:\git\claudex bundle create D:\claudex-s3\claudex-product.bundle m1a-storage-foundation
 git -C D:\git\claudex rev-parse m1a-storage-foundation
 ```
 
+- `status -sb` 的第一行應是 `## m1a-storage-foundation...origin/m1a-storage-foundation`，後面沒有 `[ahead …]` 或 `[behind …]`：本機分支須與 `origin/m1a-storage-foundation` 相同。有 ahead 或 behind 時先告訴 Claude，不要打包。
 - 成功：最後一行印出 40 字元的 commit，請記下（Claude 會和 VM 上的對照）。
-- 把 `D:\claudex-s3\claudex-product.bundle` 複製到 VM 桌面：Hyper-V 的「增強工作階段」可以在主機檔案總管按複製、在 VM 桌面按貼上。
+- 把 `D:\claudex-s3\claudex-product.bundle` 複製到 VM 桌面：Hyper-V 的「增強工作階段」可以在主機檔案總管按複製、在 VM 桌面按貼上（VM 須是專業版，見 1.2 第 3 步）。不能貼上時，在主機的系統管理員 PowerShell 執行 `Enable-VMIntegrationService -VMName ClaudeX-S3 -Name "Guest Service Interface"`，再執行 `Copy-VMFile -Name ClaudeX-S3 -SourcePath D:\claudex-s3\claudex-product.bundle -DestinationPath C:\claudex-product.bundle -FileSource Host -CreateFullPath`，然後在 VM 把 `C:\claudex-product.bundle` 移到桌面。
 
 ## 2. 私人 GitHub 與 Forgejo repo（只放合成資料）
 
@@ -209,9 +218,9 @@ function cx {
     $argv = @("-I", "-B", "-m", "claudex")
     if ($Repo) { $argv += @("--repo", $Repo) }
     $out = & $PY @argv $Action --file $File
-    if ($LASTEXITCODE -ne 0) { Write-Host "[$Action] 失敗，結束碼 $LASTEXITCODE" -ForegroundColor Red; return }
     $text = $out | Out-String
-    Write-Host $text
+    if ($text.Trim()) { Write-Host $text }
+    if ($LASTEXITCODE -ne 0) { Write-Host "[$Action] 失敗，結束碼 $LASTEXITCODE" -ForegroundColor Red; return }
     return ($text | ConvertFrom-Json)
 }
 
@@ -227,7 +236,7 @@ function Approve-Example {
 }
 ```
 
-- `cx` 把參數寫成 UTF-8 檔再以 `--file` 交給 ClaudeX，避免 Windows PowerShell 5.1 管線的編碼問題；每次都印出完整 JSON，失敗時印紅字「失敗，結束碼 N」，ClaudeX 自己的錯誤訊息（`claudex: ...`）會在上一行。
+- `cx` 把參數寫成 UTF-8 檔再以 `--file` 交給 ClaudeX，避免 Windows PowerShell 5.1 管線的編碼問題；每次都先印出 ClaudeX 輸出的完整 JSON（失敗時也印，例如有項目不是 `ready` 的計畫，含各項 `status` 與 `reason`），失敗時再印紅字「失敗，結束碼 N」；ClaudeX 自己的錯誤訊息（`claudex: ...`，這種情況沒有 JSON）會在紅字上方。
 - `Approve-Example` 從 `examples/` 讀一筆合成候選，送出、預覽、核准，回傳核准結果（`status`、`version`）。
 - PowerShell 變數**不分大小寫**：`$c` 和 `$C` 是同一個變數。下面的指令已避開，自己加指令時請注意。
 
@@ -273,7 +282,8 @@ Claude 核對：`$h` 的 `remote_version` 等於 `$ok.version`；遠端檔案清
 
 ```powershell
 New-Item -ItemType Directory -Force C:\claudex, C:\claudex-evidence | Out-Null
-git clone -q -b m1a-storage-foundation "C:\Users\<VM 使用者>\Desktop\claudex-product.bundle" C:\claudex\product
+$bundle = Join-Path ([Environment]::GetFolderPath('Desktop')) 'claudex-product.bundle'
+git clone -q -b m1a-storage-foundation $bundle C:\claudex\product
 $SHA = git -C C:\claudex\product rev-parse HEAD
 $SHA
 Set-Location C:\claudex\product
@@ -289,7 +299,7 @@ Set-Location C:\claudex
 ```
 
 - 成功：輸出的 `module` 在 `C:\Users\<VM 使用者>\.claudex\product\<SHA>\claudex\__init__.py`，三個項目 `installed`。
-- 失敗：`plan changed` → 重跑 `runtime-plan` 再用新的 `plan_id`。
+- 失敗：`claudex: review a fresh plan; inputs or destination changed` → 重跑 `runtime-plan` 再用新的 `plan_id`。
 
 接著貼第 3 節的 VM 準備與兩個函式。
 
@@ -324,7 +334,7 @@ $done = cx $B restore-apply $rest
 ```
 
 - 成功：`installed: check-delivery, checklist`；`C:\claudex\env\skills\check-delivery\SKILL.md` 與 `C:\claudex\env\packages\checklist\checks.json` 存在。
-- 失敗：某項 `blocked` 並附原因（例如 `host-version`：`$V` 與 manifest 不一致，回第 4 節核對）。
+- 失敗：`ok` 為 false，某項 `incompatible`（`$V` 與 manifest 的 min／max 不一致，回第 4 節核對）或 `unavailable` 並附 `reason`（例如 `a numeric host version is required`：`$V` 不是純數字，例如誤抄成 `codex-cli 0.164.0`）。
 
 ### 5.4 四個宿主的設定
 
@@ -481,7 +491,7 @@ $D1 = "$S3\bare-one"; $D2 = "$S3\bare-two"
 cx $D1 init | Out-Null
 Copy-Item -Recurse -Force "$B\skills", "$B\manifests" $D1
 git -C $D1 add -- skills manifests
-git -C $D1 commit -qm "Synthetic approved restore manifest"
+git -C $D1 -c user.name="ClaudeX owner" -c user.email=owner@claudex.invalid commit -qm "Synthetic approved restore manifest"
 Approve-Example $D1 delivery "delivery-v1" | Out-Null
 $rp = cx $D1 remote-preview @{remote = $RB; branch = "main"}
 cx $D1 remote-set @{expected_head = $rp.expected_head; expected_old = $rp.expected_old; remote = $rp.remote; branch = $rp.branch; private_confirmed = $true} | Out-Null
@@ -562,11 +572,12 @@ claudex: topic conflict; working tree unchanged. base=<commit> local=<commit> re
 
 ```powershell
 git -C $B fetch --no-tags $R main
-git -C $B merge --no-ff --no-commit FETCH_HEAD
+git -C $B -c user.name="ClaudeX owner" -c user.email=owner@claudex.invalid merge --no-ff --no-commit FETCH_HEAD
 $u = git -C $B diff --name-only --diff-filter=U
+if (-not $u) { Write-Host '沒有 Git 衝突檔（或 merge 本身失敗）：已取消這次合併；把上面的訊息與 sync 訊息的 paths= 告訴 Claude' -ForegroundColor Yellow; git -C $B merge --abort; return }
 git -C $B checkout --theirs -- $u
 git -C $B add -A
-git -C $B commit -qm "Owner resolution: keep the remote version of $($u -join ', ')"
+git -C $B -c user.name="ClaudeX owner" -c user.email=owner@claudex.invalid commit -qm "Owner resolution: keep the remote version of $($u -join ', ')"
 # 只有當本機那筆是同主題檔裡「另一條」條目（entry.id 和遠端改的那條不同）時，才重新送審核准：
 # $d = Get-Content "$S3\local-entry.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 # $d.event_id = "local-entry-again"
