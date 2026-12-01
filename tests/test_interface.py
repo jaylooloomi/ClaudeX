@@ -269,6 +269,20 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
         self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
 
+    def test_claudecode_guard_checks_presence_and_prints_one_line(self):
+        # FU-33: the guard applies whenever CLAUDECODE is present (as hook.py and the docs say), empty included,
+        # and the refusal is a single error line instead of the whole argparse usage block.
+        for value in ("", "1"):
+            refused = self.claudex("--repo", str(self.repo), "sync", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
+            self.assertEqual(refused.returncode, 2, value)
+            self.assertEqual(refused.stdout, "")
+            lines = refused.stderr.splitlines()
+            self.assertEqual(len(lines), 1, refused.stderr)
+            self.assertTrue(lines[0].startswith("claudex: error: sync is refused inside Claude Code"), lines)
+            self.assertNotIn("usage:", refused.stderr)
+        allowed = self.claudex("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
     def test_each_action_has_its_own_help(self):
         # FU-01: `<action> --help` names the action's purpose and JSON fields instead of only the global usage.
         self.assertEqual(set(cli.HELP), {*cli.ACTIONS, "mcp"})

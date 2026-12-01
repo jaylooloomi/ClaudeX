@@ -317,13 +317,15 @@ def main(argv=None):
         parser.error(f"--config applies to {', '.join(sorted(CONFIGURED))} only")
     if opts.repo is None and opts.action not in REPOLESS:
         parser.error("the following arguments are required: --repo")
-    if os.environ.get("CLAUDECODE") and opts.action not in UNGUARDED:
+    if "CLAUDECODE" in os.environ and opts.action not in UNGUARDED:
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
-        # FU-33: propose alone has an in-session route (docs/usage.md, docs/pool.md), so its refusal names it.
+        # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
+        # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
         other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool or write the candidate to "
                  "the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
-        parser.error(f"{opts.action} is refused inside Claude Code (CLAUDECODE is set); "
-                     f"run it from your own terminal{other}")
+        print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+              f"run it from your own terminal{other}", file=sys.stderr)
+        return 2
     if opts.read_only and opts.action not in READ_ONLY:
         parser.error("this action requires write access")
     flags = {name: getattr(opts, name) for name in FLAGS if getattr(opts, name) is not None}
