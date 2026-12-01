@@ -299,7 +299,55 @@ git -C D:\claudex-m1\demo status --short
 
 ### 6.6 決定已驗證版本
 
-A1–A5 都在 Code 分頁 2.1.330 上通過時，擁有者可以把已驗證版本改成 2.1.330，讓 `hook-status` 不再顯示 `mismatch`。做法：複製 `D:/claudex-m1/evidence/adapter3.json` 為新檔，把 `"code_version": "2.1.309"` 改成 `"2.1.330"`，在 1.1 的 PowerShell 以 `$py` 執行 `adapter-plan`（預覽）、確認只改 `verified_version` 後再 `adapter-apply`（[環境還原](restore.md#claude-code)）。不改也可以，只是提醒會一直存在。
+A1–A5 都在 Code 分頁 2.1.330 上通過時，擁有者可以把已驗證版本改成 2.1.330，讓 `hook-status` 不再顯示 `mismatch`。不改也可以，只是提醒會一直存在。做法依[環境還原](restore.md#claude-code)：以 11-30 安裝時用的 `adapter3.json` 為底，只改 `code_version`，先預覽再套用。全部在 1.1 的 PowerShell 執行（必須是沒有 `CLAUDECODE` 的視窗，`adapter-apply` 在 Claude Code 內會被拒絕）。
+
+1. 產生新的輸入檔並備份目前的 `hooks.json`：
+
+   ```powershell
+   $ev  = 'D:/claudex-m1/evidence'
+   $in  = "$ev/adapter4.json"
+   $txt = [IO.File]::ReadAllText("$ev/adapter3.json") -replace '"code_version": "2.1.309"', '"code_version": "2.1.330"'
+   [IO.File]::WriteAllText($in, $txt)
+   Select-String -Path $in -Pattern 'code_version'
+   Copy-Item $cfg "$ev/hooks-before-6.6.json"
+   ```
+
+   應看到：`Select-String` 印出一筆結果（檔名、行號），內容是 `"code_version": "2.1.330",`。若仍是 2.1.309 或沒有輸出，停下來告訴 Claude。（`WriteAllText` 寫出的是沒有 BOM 的 UTF-8。）
+
+2. 預覽：
+
+   ```powershell
+   $out  = & $py -I -m claudex --repo $pool adapter-plan --file $in
+   [IO.File]::WriteAllText("$ev/plan6.json", ($out -join "`n"))
+   $plan = ($out -join "`n") | ConvertFrom-Json
+   $plan.ok
+   $plan.items | Format-Table id, status
+   ```
+
+   應看到：`$plan.ok` 為 `True`；表格中 `hooks-json` 為 `upgrade`，其他每一項（`inbox-scopes`、`guide:project:m1-demo`、`mcp:project:m1-demo`、`hooks`）都是 `satisfied`。預覽只顯示雜湊，不顯示欄位差異；欄位是否只改了 `verified_version` 在第 4 步確認。
+   **任何其他項目不是 `satisfied`、`ok` 不是 `True`，或出現錯誤：停下來，不要套用**，把 `plan6.json` 交給 Claude 看。這通常代表 11-30 之後還有別的東西變了（例如 `claude.exe` 已更新）。
+
+3. 把 `plan_id` 加進同一份輸入，套用：
+
+   ```powershell
+   $obj = [IO.File]::ReadAllText($in) | ConvertFrom-Json
+   $obj | Add-Member -NotePropertyName plan_id -NotePropertyValue $plan.plan_id
+   [IO.File]::WriteAllText("$ev/adapter4-apply.json", ($obj | ConvertTo-Json -Depth 10))
+   $res = & $py -I -m claudex --repo $pool adapter-apply --file "$ev/adapter4-apply.json"
+   [IO.File]::WriteAllText("$ev/apply6.json", ($res -join "`n"))
+   (($res -join "`n") | ConvertFrom-Json).ok
+   ```
+
+   應看到：最後一行 `True`。若是 `False` 或出現 `plan_id` 不符之類的錯誤，代表預覽之後有東西變了，回到第 2 步重新預覽，不要手動改 `hooks.json`。
+
+4. 確認只改了已驗證版本：
+
+   ```powershell
+   & $py -I -c "import json,sys; a=json.load(open(sys.argv[1],encoding='utf-8')); b=json.load(open(sys.argv[2],encoding='utf-8')); print(sorted(k for k in set(a)|set(b) if a.get(k)!=b.get(k)), b.get('verified_version'))" "$ev/hooks-before-6.6.json" $cfg
+   & $py -I -m claudex --config $cfg hook-status | Select-String mismatch
+   ```
+
+   應看到：第一行是 `['verified_version'] 2.1.330`；`hook-status` 中 `mismatch` 為 `false`。第一行若列出其他欄位，告訴 Claude，必要時以 `hooks-before-6.6.json` 對照還原（不要自己覆寫，先問 Claude）。
 
 ## 7. Claude 會執行的指令
 
