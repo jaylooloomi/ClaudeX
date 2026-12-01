@@ -131,6 +131,21 @@ class FirstUseMessageTests(unittest.TestCase):
                 self.assertIn(text, err)
             self.assertNotIn("missing-notes", err)
 
+    def test_distill_checks_every_source_on_the_first_page(self):  # FU-47
+        self.init()
+        notes = self.root / "notes.txt"
+        notes.write_text("Synthetic decision.", encoding="utf-8")
+        for bad, expected in (("missing-notes.txt", "not found"), (str(self.root / "screen.png"), ".txt, .md or .json")):
+            err = self.refused("--repo", str(self.repo), "distill", "--json",
+                               json.dumps({"sources": [str(notes), bad]}))
+            self.assertIn("sources[1]", err)
+            self.assertIn(expected, err)
+            self.assertNotIn("missing-notes", err)
+        code, out, err = self.claudex("--repo", str(self.repo), "distill", "--json",
+                                      json.dumps({"sources": [str(notes), str(notes)]}))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["next"], {"source_index": 1, "offset": 0})
+
     def test_approve_without_digest_asks_for_the_preview_digest(self):  # FU-54
         self.init()
         code, _, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",
