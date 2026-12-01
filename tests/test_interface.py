@@ -317,6 +317,28 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("feedback-revert", top.stdout)
         self.assertIn("claudex <action> --help", " ".join(top.stdout.split()))
 
+    def test_help_and_version_end_lines_alike(self):
+        # FU-01 (round two): global help, --version and `<action> --help` all end lines with LF, as JSON output does.
+        for args in (("--help",), ("--version",), ("approve", "--help")):
+            run = subprocess.run([sys.executable, "-m", "claudex", *args], cwd=PRODUCT, env=ENV,
+                                 capture_output=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertTrue(run.stdout.endswith(b"\n"), args)
+            self.assertNotIn(b"\r\n", run.stdout, args)
+
+    def test_help_links_use_ascii_anchors_that_exist(self):
+        # FU-01 (round two): some viewers cannot jump to anchors made from Chinese headings, so every link the
+        # CLI prints uses an ASCII anchor that the doc declares with <a id="...">.
+        texts = list(cli.HELP.values())
+        from claudex import worker
+        texts.append(Path(worker.__file__).read_text(encoding="utf-8"))
+        links = {link for text in texts for link in __import__("re").findall(r"docs/[a-z0-9-]+\.md#[^\s),]+", text)}
+        self.assertTrue(links)
+        for link in sorted(links):
+            path, anchor = link.split("#")
+            self.assertRegex(anchor, r"\A[a-z0-9-]+\Z", link)
+            self.assertIn(f'<a id="{anchor}"></a>', (PRODUCT / path).read_text(encoding="utf-8"), link)
+
     def test_user_docs_show_line_separator_escapes(self):
         # The docs describe how topic files escape U+2028/U+2029; they show the escapes, never the raw characters.
         docs = [PRODUCT / "README.md", *sorted((PRODUCT / "docs").glob("*.md"))]

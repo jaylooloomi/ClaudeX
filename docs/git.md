@@ -2,6 +2,8 @@
 
 每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate`）請從一般終端機執行，`layout-migrate` 的預覽也一樣；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
 
+<a id="git-init"></a>
+
 ## 初始化與健康檢查
 
 以下 POSIX shell 範例請先把本機路徑改成自己的新目錄。初始化只接受空目錄或尚不存在的目錄。上層目錄必須已存在且位於其他 Git 工作樹以外。
@@ -17,6 +19,8 @@ python -m claudex --repo /absolute/path/personal-pool status
 初始化建立 main 分支與第一個 commit：含庫身分識別碼的 `.claudex-memory`、入口檔 `CLAUDE.md` 與 `AGENTS.md`（內容相同）、規範 `RULES.md`、精簡索引 `MEMORY.md`，以及列出 `inbox/` 的 `.gitignore`。`preferences/`、`rules/`、`workflows/`、`experiences/` 與 `inbox/` 只建在磁碟上；Git 不記錄空資料夾，第一筆條目寫入後才出現在版本中。私有設定 `.git/claudex/config.json`（目前只有 `inbox_scopes`，預設 `["global"]`）與 commit 紀錄 `.git/claudex/commits.jsonl` 不進 Git。新建與連接先在同一檔案系統暫存，驗證完成才移入目的地。重跑會報告 `changed: false`。候選、授權、快取及寫入鎖均位於本機 Git 管理目錄。其他 Agent 透過配置給它們的 MCP 共用此工作副本；同一 OS 帳號底下具有完整檔案權限的其他程式仍能存取檔案。各帳號及企業邊界須由 OS 權限分隔。
 
 `health` 檢查庫身分、乾淨的工作樹、正式 Markdown 讀取及待審儲存區的實際寫入／讀回。建立下游候選的功能有獨立的收件流程測試。配置遠端後，加上 `--json '{"remote":true}'` 可核對遠端分支是否真的指向目前 commit。保留的工作樹修改、無法讀寫或遠端不一致時 CLI 傳回非零狀態。
+
+<a id="git-sync"></a>
 
 ## 配置與同步
 
@@ -46,6 +50,8 @@ python -m claudex --repo /absolute/path/second-pool connect \
 python -m claudex --repo /absolute/path/second-pool health --json '{"remote":true}'
 ```
 
+<a id="git-revert"></a>
+
 ## 衝突與回復
 
 同一 topic 檔案兩端都變動時，CLI 保留兩版，回報 base、本機與遠端三個 commit 以及檔名。不同檔名中的相同穩定 ID、相同範圍與標題、交叉連結／取代關係也會停在審查；跨檔文字語意仍由擁有者判斷。查閱差異可在記憶庫執行 `git diff BASE LOCAL -- <path>` 和 `git diff BASE REMOTE -- <path>`。若擁有者確定如何整合，可用標準 Git 合併、解決差異、檢查與提交，回到乾淨的工作樹後重跑 `sync`。本機未提交變更會列出檔名，ClaudeX 不會代為丟棄。
@@ -58,6 +64,8 @@ python -m claudex --repo /absolute/path/personal-pool revert --file reviewed-sna
 ```
 
 回復會在目前分支產生新的 commit。先前歷史仍可查詢，撤銷無法抹除歷史中的資料。選定內容已符合目前樹時不會新增提交。回復到相同版本的新快照和取得授權的環境還原可分開執行。
+
+<a id="layout-migrate"></a>
 
 ## 版面遷移
 

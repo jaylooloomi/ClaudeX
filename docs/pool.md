@@ -21,6 +21,8 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 }
 ```
 
+<a id="candidates"></a>
+
 ## 候選與正式版
 
 | 操作 | 輸入及結果 |
@@ -35,11 +37,13 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 | `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。另列未列管 commit 與自動提升。 |
 | `review` | `{"decisions":[{"event_id","decision","digest","why"}]}`，`decision` 為 `approve`、`return`、`reject` 或 `skip`，依序處理；`return` 與 `reject` 需附 `why`。見下方「批次審查」。 |
 
-Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#版面遷移)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。
+Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#layout-migrate)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。
 
 `scope` 支援 `global`、`category:<名稱>`、`project:<名稱>`。名稱、ID、topic 與 event ID 使用小寫英數、連字號及底線，首字元為英數，長度至多 80。選填的 `domains` 列 1–5 個領域名稱，第一個是主領域，決定 `experiences/` 底下的資料夾，其餘是關聯領域；新條目的領域名稱最長 32 個字元，不得是 Windows 保留名或以 `cc-` 開頭。偏好、個人背景與規則可以不給領域。類型為 `background`、`preference`、`collaboration-rule`、`judgment-principle`、`lesson`、`method`、`template`、`acceptance`、`project-context`、`decision`、`progress`、`resource`。宿主可以用 `unclassified` 送入分類不明的候選。只有完成分類並具來源、證據者可提升。`progress` 可放指向原專案進度的可攜引用；實際任務表由該專案維護。
 
 工作方法另附 `method` 物件，十個文字欄位為 `goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。其他選填資料包括 `tags`、`links`、`code_ref`。程式引用含 `repo`、`path`、`revision` 與選填的 `symbol`，scope 必須與引用的專案一致。外部一般知識以 `source_kind: "external"` 提名，核准前須有可公開引用的 HTTPS `source_url`、`source_version`、`license` 與驗證證據。其他來源可用 `personal`、`joint` 或 `agent`。來源連結儲存為資料。系統不自動取回、安裝或執行它。
+
+<a id="batch-review"></a>
 
 ## 批次審查
 
@@ -91,6 +95,8 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、回饋、回饋撤銷、自動提升、回復、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`），以及每一次自動提升（`auto_promotions`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
 
+<a id="live-correction"></a>
+
 ## 即時修正與證據
 
 宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時在同一 ID 提案 `status: "disabled"`，重新啟用時改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
@@ -100,6 +106,8 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。沒有獨立收據時保持待審。
 
 候選可在 `reviews` 中附最多五份獨立評審紀錄，含 `reviewer`、`specialty`、`vote`（support、oppose、abstain）、`why`、`evidence`、`counterevidence`。差異預覽保存分歧與反證。評審不能簽發收據，反對意見會暫停自動提升。測試使用合成評審資料；實際模型獨立性依宿主能力驗證。
+
+<a id="feedback"></a>
 
 ## 版本化回饋
 

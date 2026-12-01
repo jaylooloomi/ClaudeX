@@ -1156,7 +1156,7 @@ def dispatch(action, repo, context, args):
         # Round two: the place it looked, as the documented pattern rather than the resolved path.
         raise ValueError("hooks.json not found at <CLAUDEX_HOME>/claude-code/hooks.json (CLAUDEX_HOME, else "
                          "%USERPROFILE%/.claudex on Windows): Claude Code capture is not installed; run adapter-plan "
-                         "and adapter-apply with host claude-code (docs/restore.md#claude-code), "
+                         "and adapter-apply with host claude-code (docs/restore.md#claude-code-setup), "
                          "or pass --config with the hooks.json path")
     config = load(args["config"])
     if repo is not None and os.path.normcase(os.path.realpath(repo)) != os.path.normcase(os.path.realpath(config["repo"])):

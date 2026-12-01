@@ -52,97 +52,97 @@ HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
                "JSON: sources (absolute paths of UTF-8 .txt, .md or .json exports), optional source_index, offset, "
                "limit (characters, default 4000). Each page holds one source; merge the returned next into the "
-               "next call.\nSee docs/usage.md#從一般匯出檔開始",
+               "next call.\nSee docs/usage.md#distill-exports",
     "init": "Create a new standalone memory repository in an empty folder.\nJSON: none.\n"
-            "See docs/git.md#初始化與健康檢查",
+            "See docs/git.md#git-init",
     "connect": "Clone an existing private memory repository into a new folder.\n"
-               "JSON: remote, branch (default main), private_confirmed: true.\nSee docs/git.md#配置與同步",
+               "JSON: remote, branch (default main), private_confirmed: true.\nSee docs/git.md#git-sync",
     "health": "Check the repository layout, entries and history.\nJSON: optional remote (true compares with the "
-              "remote).\nSee docs/git.md#初始化與健康檢查",
-    "status": "Show the local version, working tree and remote settings.\nJSON: none.\nSee docs/git.md#配置與同步",
+              "remote).\nSee docs/git.md#git-init",
+    "status": "Show the local version, working tree and remote settings.\nJSON: none.\nSee docs/git.md#git-sync",
     "sync": "Fetch and fast-forward or merge from the remote; push only when asked.\n"
             "JSON: optional push: true with expected_remote (the configured remote again).\n"
-            "See docs/git.md#配置與同步",
+            "See docs/git.md#git-sync",
     "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main).\n"
-                      "See docs/git.md#配置與同步",
+                      "See docs/git.md#git-sync",
     "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, expected_head and expected_old from "
-                  "remote-preview, private_confirmed: true.\nSee docs/git.md#配置與同步",
+                  "remote-preview, private_confirmed: true.\nSee docs/git.md#git-sync",
     "revert-preview": "Preview restoring memory content to an older commit.\nJSON: version (full commit SHA).\n"
-                      "See docs/git.md#衝突與回復",
+                      "See docs/git.md#git-revert",
     "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
-              "expected_head).\nSee docs/git.md#衝突與回復",
+              "expected_head).\nSee docs/git.md#git-revert",
     "propose": "Submit a candidate entry for review; approval is a separate step.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
                "evidence; optional status, domains, tags, links, code_ref, method, supersedes, source_kind, "
                "source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
-               "Type method needs a method object with ten text fields.\nSee docs/pool.md#候選與正式版",
+               "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
     "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"
-               "See docs/pool.md#候選與正式版",
+               "See docs/pool.md#candidates",
     "approve": "Commit a reviewed candidate. Its base must equal HEAD: after a newer commit, rebase or use review.\n"
-               "JSON: event_id, digest (from the latest preview).\nSee docs/pool.md#候選與正式版",
+               "JSON: event_id, digest (from the latest preview).\nSee docs/pool.md#candidates",
     "pending": "List pending and returned candidates in the allowed scopes; takes the inbox first.\nJSON: none.\n"
-               "See docs/pool.md#候選與正式版",
-    "return": "Return a candidate for revision.\nJSON: event_id, why.\nSee docs/pool.md#候選與正式版",
-    "reject": "Close a candidate.\nJSON: event_id, why.\nSee docs/pool.md#候選與正式版",
+               "See docs/pool.md#candidates",
+    "return": "Return a candidate for revision.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
+    "reject": "Close a candidate.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
     "import": "Submit a batch of distilled candidates.\nJSON: proposals (1-1000 objects in the propose format).\n"
-              "See docs/pool.md#候選與正式版",
+              "See docs/pool.md#candidates",
     "rebase": "Move a candidate onto the current HEAD after reading the three-way diff.\n"
               "JSON: event_id, digest (from preview), optional entry (the revised full entry).\n"
-              "See docs/pool.md#候選與正式版",
+              "See docs/pool.md#candidates",
     "authorize": "Let an independent verifier receipt promote one approved entry, or revoke that.\n"
                  "JSON: id, receipt_file (absolute path outside both repositories), optional repeat_threshold "
-                 "(2-100); or id with revoke: true.\nSee docs/pool.md#即時修正與證據",
+                 "(2-100); or id with revoke: true.\nSee docs/pool.md#live-correction",
     "feedback": "Record a task outcome for an approved entry version.\n"
                 "JSON: event_id, id, version, context, outcome (pass, error, unknown, inapplicable), why, evidence, "
-                "attributable.\nSee docs/pool.md#版本化回饋",
+                "attributable.\nSee docs/pool.md#feedback",
     "feedback-list": "List feedback records in the allowed scopes.\nJSON: optional id.\n"
-                     "See docs/pool.md#版本化回饋",
+                     "See docs/pool.md#feedback",
     "feedback-revert": "Remove the effect of one feedback event in a new commit.\nJSON: event_id, why.\n"
-                       "See docs/pool.md#版本化回饋",
+                       "See docs/pool.md#feedback",
     "review-plan": "List pending candidates grouped for batch review, each with its review_digest.\nJSON: none.\n"
-                   "See docs/pool.md#批次審查",
+                   "See docs/pool.md#batch-review",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
-              "See docs/pool.md#批次審查",
+              "See docs/pool.md#batch-review",
     "search": "Find entries for a task.\nJSON: query, optional task, limit (default 5), since, until, domains.\n"
-              "See docs/usage.md#建立提案審查與讀取",
+              "See docs/usage.md#propose-review-read",
     "get": "Read one entry, or an older version of it.\nJSON: id, optional task, version (full commit SHA).\n"
-           "See docs/usage.md#建立提案審查與讀取",
+           "See docs/usage.md#propose-review-read",
     "index": "Print a short Markdown index of the allowed scopes.\nJSON: optional limit, task.\n"
-             "See docs/usage.md#建立提案審查與讀取",
+             "See docs/usage.md#propose-review-read",
     "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains.\n"
-              "See docs/usage.md#建立提案審查與讀取",
-    "reindex": "Rebuild the search index.\nJSON: none.\nSee docs/usage.md#建立提案審查與讀取",
-    "hosts": "List detected hosts, versions and capabilities.\nJSON: none.\nSee docs/restore.md#設定宿主",
+              "See docs/usage.md#propose-review-read",
+    "reindex": "Rebuild the search index.\nJSON: none.\nSee docs/usage.md#propose-review-read",
+    "hosts": "List detected hosts, versions and capabilities.\nJSON: none.\nSee docs/restore.md#host-setup",
     "restore-plan": "Preview restoring skills and packages from a commit.\n"
                     "JSON: revision, destination, artifacts, host, host_version, optional state.\n"
-                    "See docs/restore.md#從-cli-重現合成範例",
+                    "See docs/restore.md#restore-cli-example",
     "restore-apply": "Apply a reviewed restore plan.\nJSON: the restore-plan input plus plan_id.\n"
-                     "See docs/restore.md#從-cli-重現合成範例",
+                     "See docs/restore.md#restore-cli-example",
     "adapter-plan": "Preview a host's MCP and guide configuration.\n"
                     "JSON: host, config (absolute path), scopes, optional guide, read_only, state; claude-code also "
                     "takes allowlist, claude, mcp_scope, root, distill_mode, code_version, claude_json, remove.\n"
-                    "See docs/restore.md#設定宿主 and docs/restore.md#claude-code",
+                    "See docs/restore.md#host-setup and docs/restore.md#claude-code-setup",
     "adapter-apply": "Apply a reviewed adapter plan.\nJSON: the adapter-plan input plus plan_id.\n"
-                     "See docs/restore.md#設定宿主",
+                     "See docs/restore.md#host-setup",
     "distiller-login": "Sign in the isolated claude -p distiller.\nJSON: optional claude, root.\n"
-                       "See docs/restore.md#提煉程序",
+                       "See docs/restore.md#distiller",
     "distiller-check": "Check the isolated claude -p distiller once with synthetic data.\n"
-                       "JSON: optional claude, root.\nSee docs/restore.md#提煉程序",
+                       "JSON: optional claude, root.\nSee docs/restore.md#distiller",
     "layout-migrate": "Preview, or with --digest apply, moving entries to the current folder layout.\n"
-                      "JSON: optional digest (same as --digest).\nSee docs/git.md#版面遷移",
+                      "JSON: optional digest (same as --digest).\nSee docs/git.md#layout-migrate",
     "runtime-plan": "Preview a runtime snapshot and virtual environment for a reviewed commit.\n"
-                    "Flags or JSON: commit, optional checkout, root.\nSee docs/restore.md#執行環境",
+                    "Flags or JSON: commit, optional checkout, root.\nSee docs/restore.md#runtime",
     "runtime-apply": "Apply a reviewed runtime plan.\nFlags or JSON: commit, plan_id, optional checkout, root.\n"
-                     "See docs/restore.md#執行環境",
+                     "See docs/restore.md#runtime",
     "hook-status": "Report the Claude Code capture state without any text.\nJSON: none; --config names hooks.json.\n"
-                   "See docs/usage.md#執行環境與-claude-code-狀態",
+                   "See docs/usage.md#runtime-status",
     "distill-next": "Give the scheduled distiller its next queued jobs.\nJSON: optional limit (default 3).\n"
-                    "See docs/scheduled-distill.md#指令",
+                    "See docs/scheduled-distill.md#commands",
     "distill-submit": "Submit the scheduled distiller's JSON for a job.\nJSON: job, output.\n"
-                      "See docs/scheduled-distill.md#指令",
+                      "See docs/scheduled-distill.md#commands",
     "mcp": "Serve the local stdio MCP server (search, get, and propose when writable).\n"
-           "Input: JSON-RPC lines on stdin, not --json or --file.\nSee docs/usage.md#連接宿主",
+           "Input: JSON-RPC lines on stdin, not --json or --file.\nSee docs/usage.md#connect-hosts",
 }
 # Options that take a value; a value is never read as the action when looking for help.
 VALUED = {"--repo", "--scope", "--revision", "--json", "--file", "--digest", "--commit", "--checkout", "--root",
@@ -289,8 +289,21 @@ def _help_action(argv):
     return action if asked else None
 
 
+class _Parser(argparse.ArgumentParser):
+    def _print_message(self, message, file=None):
+        # FU-01 (round two): global help and --version end lines with LF, like `<action> --help` and JSON output;
+        # text-mode stdout would turn them into CRLF on Windows. Errors on stderr keep argparse's own writing.
+        file = sys.stdout if file is None else file
+        buffer = getattr(file, "buffer", None) if file is sys.stdout else None
+        if not message or buffer is None:
+            return super()._print_message(message, file)
+        file.flush()
+        buffer.write(message.encode("utf-8"))
+        buffer.flush()
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="claudex", description="Operate on a user-owned memory repository.",
         epilog="Actions accept a JSON object. Use --file - to read it from stdin. "
                "Run `claudex <action> --help` for an action's JSON fields. "

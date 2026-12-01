@@ -2,6 +2,8 @@
 
 還原由記憶庫擁有者從 CLI 發起，請在一般終端機執行：Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽，`restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕（排程提煉的 `distill-next`、`distill-submit` 例外，見[排程提煉](scheduled-distill.md)）。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
 
+<a id="restore-cli-example"></a>
+
 ## 從 CLI 重現合成範例
 
 以下 Bash / Python 指令從產品 repo 根目錄執行。Python 3.11+ 與 Git 必須可用。範例只會建立新的臨時目錄，內含記憶庫、套件來源、安裝目的地和私人收據。主機版本 `1.2` 是測試輸入。
@@ -49,7 +51,9 @@ Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `p
 
 CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先從 `hosts` 核對能取得的版本；GUI 或預覽版缺少可驗證版本時，維持未驗。上例的合成版本只用來測試比對機制。新來源、新 commit、權限、雜湊、配置、執行目的地或現有檔案一旦變更，就需要重新預覽。包在同一份已核准 manifest 的操作，會依項目逐一報告。
 
-備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為 ClaudeX 根目錄下的 `restore`（根目錄見[執行環境](#執行環境)）。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。收據以正規化後的路徑為鍵，Windows 上同一檔案換大小寫或斜線寫法仍找得到同一張收據。此規則之前的收據以當時的寫法為鍵，只有同一寫法找得到；下次以該寫法套用時會改寫到正規化鍵並刪除舊檔，之後任何寫法都找得到。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。收據記下每個還原檔案、其目的地與記憶庫身分（`.claudex-memory`）；選舊 commit 預覽時，收據顯示由同一記憶庫較新版本裝入、舊 manifest 已不列的檔案會列為 `orphan:<路徑>`：內容與收據相符者為 `remove`，套用時先備份再刪除檔案及變空的資料夾（結果列於 `removed`）；已被修改者為 `local-changes`，保留待擁有者處理。其他記憶庫還原到同一目的地的檔案不會列出，也不會刪除。此規則之前寫下的收據沒有記錄檔案路徑或記憶庫身分，這類檔案不會列出。
+備份、收據、安裝日誌皆放在 `state` 指定的私人目錄。預設為 ClaudeX 根目錄下的 `restore`（根目錄見[執行環境](#runtime)）。安裝目的地與 state 皆置於 Git 之外。備份可能含擁有者原有的宿主設定，請依該環境的私人資料規則保管。產品以原子替換寫檔，套用前重新檢查目的地，安裝後重算雜湊。使用同一 state 的安裝程序共用鎖。收據以正規化後的路徑為鍵，Windows 上同一檔案換大小寫或斜線寫法仍找得到同一張收據。此規則之前的收據以當時的寫法為鍵，只有同一寫法找得到；下次以該寫法套用時會改寫到正規化鍵並刪除舊檔，之後任何寫法都找得到。部分失敗後重新預覽並重跑，已相符項目直接跳過。保留手動編輯的目的檔；請自行比較及解決 `local-changes`。若需回復，選舊的 Git commit 重新預覽或從日誌指出的 backup 取回確認過的原檔。收據記下每個還原檔案、其目的地與記憶庫身分（`.claudex-memory`）；選舊 commit 預覽時，收據顯示由同一記憶庫較新版本裝入、舊 manifest 已不列的檔案會列為 `orphan:<路徑>`：內容與收據相符者為 `remove`，套用時先備份再刪除檔案及變空的資料夾（結果列於 `removed`）；已被修改者為 `local-changes`，保留待擁有者處理。其他記憶庫還原到同一目的地的檔案不會列出，也不會刪除。此規則之前寫下的收據沒有記錄檔案路徑或記憶庫身分，這類檔案不會列出。
+
+<a id="host-setup"></a>
 
 ## 設定宿主
 
@@ -70,6 +74,8 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 
 `read_only: true` 讓安裝預覽和套用都使用 `--read-only` 啟動 MCP，且引導檔只建議草擬候選供審查。後續更新若省略此欄位，會維持現有的唯讀模式。新舊模式可對有收據的受管區塊重跑預覽和套用，手動修改的區塊會保留待審。設定套用成功後才會更新引導檔。
 
+<a id="runtime"></a>
+
 ## 執行環境
 
 Claude Code 的 hooks 與 MCP 由專用執行環境啟動，不直接指向開發中的 checkout。先由擁有者在 checkout 中以系統 Python 預覽並套用：
@@ -80,6 +86,8 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 ```
 
 可加 `--checkout`（預設為目前產品）與 `--root`（預設為 ClaudeX 根目錄：有設定 `CLAUDEX_HOME` 時用它；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`）。不用 `%LOCALAPPDATA%`：Claude Desktop 是 MSIX 套件，它啟動的 Claude Code、hooks 與 Bash 工具寫入 `%LOCALAPPDATA%` 會被導向套件資料夾，與一般終端機看到的不同。根目錄位於 `%LOCALAPPDATA%/Packages` 內會被拒絕；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫以 `warnings` 提醒。套用以 `git -c core.autocrlf=false archive` 把該 commit 匯出成 `<root>/product/<commit>`，以 `python -m venv --without-pip` 建立 `<root>/runtime`，寫入指向快照的 `claudex.pth`，再從狀態資料夾以 `-I` 確認匯入位置在快照內，並在快照寫入 `claudex/_origin.json`（原始 checkout 與 commit）。收據記錄 commit、tree、`.pth` 摘要與逐檔摘要；不需要網路、pip 或 setuptools。產品目錄的檢查（拒絕把狀態、目標或記憶庫放進產品）同時涵蓋快照與它來自的 checkout。`--root` 與 checkout、執行中的 ClaudeX 產品或記憶庫重疊時，錯誤會說明是哪一個、怎麼重疊，例如「the root is inside the checkout」或「the root contains the memory repository」，不回顯路徑；換一個不在這些資料夾裡、也不包住它們的 `--root` 即可。
+
+<a id="claude-code-setup"></a>
 
 ## Claude Code
 
@@ -95,7 +103,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 }
 ```
 
-選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#提煉程序)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |
@@ -164,6 +172,8 @@ JSON
   "state_dir": "D:/claudex-sandbox/hooks"
 }
 ```
+
+<a id="distiller"></a>
 
 ### 提煉程序
 
