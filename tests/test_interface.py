@@ -253,6 +253,10 @@ class InterfaceTests(unittest.TestCase):
             refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
             self.assertEqual(refused.returncode, 2, action)
             self.assertIn("CLAUDECODE", refused.stderr, action)
+            self.assertIn("run it from your own terminal", refused.stderr, action)
+            # FU-33: only propose has an in-session route, so only its refusal names MCP propose and inbox/.
+            self.assertEqual("MCP" in refused.stderr, action == "propose", action)
+            self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
         # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
         # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30).
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",

@@ -231,7 +231,14 @@
 | 低 | feedback-list 保留已撤銷項目並加標記 | FU-29 | 已處理（f8c0474、d194b44）：新增 `revoked` 陣列，帶 `revoked: true`、`revert_reason`、`reverted_in`；撤銷再被 revert 回來的紀錄只列一次 |
 | 測試 | 計畫的 `t` 輔助與 FU-56、FU-65 步驟不應假設 UTF-8 主控台或 C: 槽 | 第 5 節 | 未處理：計畫與預測已鎖定，不改 plan.md、cases.json、data/；重測時沿用第 5 節的同樣修正 |
 
-第 6 節第 7 項的其他觀察（FU-05、FU-33、FU-45、FU-61）不在第 7 節表內，未處理；CLAUDECODE 防護的訊息依設計維持不變。
+第 6 節第 7 項的其他觀察（FU-05、FU-33、FU-45、FU-61）不在第 7 節表內，之後另外在沙箱（CLAUDEX_HOME、LOCALAPPDATA、HOME、USERPROFILE 都指到暫存資料夾）重現並判斷：
+
+| 來源 | 重現結果 | 判斷 | 狀態 |
+|---|---|---|---|
+| FU-05 | 沙箱裡 `hosts` 仍找到 codex、antigravity、claude-desktop、claude-code，路徑來自 PATH（例如 Volta 的 `bin`）與 `WindowsApps` | 不是問題。`hosts` 回報這台機器能啟動的宿主，PATH 不會因 HOME 改變；輸出的 `probe` 欄已寫明「PATH without the current directory, and known application paths」。只讀名稱與版本，不寫檔 | 不改 |
+| FU-33 | `propose` 與其他被擋的動作都只說「run it from your own terminal」 | 易用性問題：文件寫明 Claude Code 會話可改用 MCP 的 `propose` 或 `inbox/`，訊息卻沒提 | 已處理（18ba7fd）：只有 `propose` 的拒絕訊息多一句改用 MCP `propose` 工具或寫入記憶庫 `inbox/`（見 pool.md）；被擋的動作清單與結束碼 2 都不變，其他動作的訊息不變 |
+| FU-45 | `restore-plan` 不給 `state` 時，`state` 為 `<CLAUDEX_HOME>/restore`，不在記憶庫旁 | 不是問題。FU-45 的輸入範本自己帶了 `"state": "{{SANDBOX}}/state"`（照 restore.md 範例），所以 state 才出現在記憶庫旁；預設值與 restore.md 所寫的「ClaudeX 根目錄下的 `restore`」相符 | 不改 |
+| FU-61 | `.git/claudex/writer.lock`（1 位元組）在寫入結束後仍在；之後以 `wait=0` 立刻拿得到鎖；持鎖期間另一個 propose 回「another operation holds the memory lock; retry」；`git status` 乾淨、health 0 | 不是問題。鎖是作業系統的位元組鎖，程序結束就解除。`repository.lock` 鎖的是檔案的第 0 個位元組（Windows 上空檔會先補 1 位元組），本來就不刪檔，所以檔案存在不代表有人持鎖。檔案在 `.git` 內，不進版本；git.md 寫的「程序退出後解除」指的是鎖，不是檔案 | 不改 |
 
 ### 8.2 完整測試結果
 
