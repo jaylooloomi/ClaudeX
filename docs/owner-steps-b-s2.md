@@ -140,14 +140,37 @@ env -u CLAUDECODE "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan 
 | `review a fresh plan; inputs or destination changed` | `plan_id` 過期。從第 1 步重跑。 |
 | 執行環境升級過（例如階段 A 換了快照） | 計畫的 `module` 會變，第 3 步的核對仍會通過；但請告知 Claude，第 2 節的數字要更新。 |
 
-**還原**（任一宿主要回到原狀；可以在新開的 Git Bash 視窗執行，前三行會重新設定需要的變數）：
+**還原**（任一宿主要回到原狀）
+
+宿主會自己改寫這些設定檔：Codex 每開一個新的工作資料夾就在 `config.toml` 加一個 `[projects…]` 信任表（S2.3、HOST-07 都會開新資料夾），Claude Desktop 會改寫 `preferences`。所以**建議只刪掉 ClaudeX 加的那一段**，不要整份換回備份；整份換回會把套用之後宿主做的所有修改一起丟掉。
+
+先完整結束該宿主（理由同第 5 節），再用文字編輯器打開設定檔：
+
+- Claude Desktop（`C:\Users\User\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`）、Antigravity（`C:\Users\User\.gemini\config\mcp_config.json`）：在 `"mcpServers"` 裡刪掉 `"claudex": { … }` 整個項目，並刪掉因此多出來的逗號（JSON 最後一個項目後面不能有逗號）。其他項目不動。
+- Codex（`C:\Users\User\.codex\config.toml`）：刪掉 `# ClaudeX begin` 到 `# ClaudeX end`（含這兩行）。方案 A 若要讓舊設定回來，再把 `[mcp_servers.claudex-v1]` 改回 `[mcp_servers.claudex]`、`[mcp_servers.claudex-v1.env]` 改回 `[mcp_servers.claudex.env]`，該表的 `enabled = false` 改回 `true`。方案 B 刪掉的舊表不會回來。
+
+存檔後在 Git Bash 檢查（只讀，不寫檔）：
+
+```bash
+PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
+"$PY" -I -c "import json;print('claudex' in json.load(open(r'C:/Users/User/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json',encoding='utf-8')).get('mcpServers',{}))"
+"$PY" -I -c "import json;print('claudex' in json.load(open(r'C:/Users/User/.gemini/config/mcp_config.json',encoding='utf-8')).get('mcpServers',{}))"
+"$PY" -I -c "import tomllib;c=tomllib.load(open(r'C:/Users/User/.codex/config.toml','rb'));print(sorted(k for k in c.get('mcp_servers',{}) if 'claudex' in k), c.get('mcp_servers',{}).get('claudex',{}).get('command'))"
+```
+
+- 成功：前兩行（你改過的那個）印出 `False`。Codex 那行：方案 A 改回後印出 `['claudex']` 與舊 venv 的路徑（`…/.local/share/claudex/venv/…`），方案 A 不改回印出 `['claudex-v1'] None`，方案 B 印出 `[] None`。
+- 失敗：印出 `JSONDecodeError` 或 `TOMLDecodeError`（多刪或少刪了符號，照錯誤訊息的行號修正後再跑）；或仍印出 `True`、仍看到 `.claudex/runtime` 的路徑（ClaudeX 那段沒刪乾淨）。
+
+**備用：整份換回備份**。只有在設定檔從套用到現在完全沒被改過時才可以用。可以在新開的 Git Bash 視窗執行，前三行會重新設定需要的變數；第四行會先比對，沒印出 `unchanged` 就不要執行後面的 `cp`：
 
 ```bash
 cd D:/claudex-m1/evidence/stage-b
 PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
 H=antigravity      # 換成要還原的宿主：antigravity、codex 或 claude-desktop
+"$PY" -I -c "import json,sys,hashlib;r=json.load(open(sys.argv[1]))['items'][0];d=r['destination'];n=hashlib.sha256(open(d,'rb').read()).hexdigest();print(d);print('unchanged since apply: whole-file copy is safe' if n==r['sha256'] else 'CHANGED since apply: STOP, a whole-file copy would drop the host changes; use the targeted removal above')" applied-$H.json
 B=$("$PY" -I -c "import json,sys;print(json.load(open(sys.argv[1]))['items'][0]['backup'])" applied-$H.json)
 echo "$B"   # 備份檔：套用前一刻的設定檔
+# 以下只在上面印出 unchanged 時執行，且只執行該宿主那一行。
 # Claude Desktop：
 cp "$B" "C:/Users/User/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json"
 # Antigravity：
@@ -391,5 +414,5 @@ grep -c claudex D:/claudex-m1/evidence/stage-b/s2/host07-rollout.jsonl
 ## 8. 做完之後
 
 - 把第 6、7 節存下的檔案告訴 Claude，由 Claude 核對並更新 [驗收報告](acceptance.md) 與路線圖。
-- 測試結束想移除 ClaudeX：用第 4 節的「還原」把設定檔換回備份，重啟宿主。Codex 方案 A 的舊設定會一併回來。
+- 測試結束想移除 ClaudeX：照第 4 節「還原」的建議做法，只刪掉 ClaudeX 加的那一段，再重啟宿主。做過 S2.3、HOST-07 之後 Codex 的設定檔一定已被 Codex 改過，不要整份換回備份。
 - 範圍 `project:m1-demo` 只是為了這次實測；正式使用時是否給其他宿主這個範圍，由你決定，改 `inputs/<宿主>.json` 的 `scopes` 後，用 S2.4 的 `switch D:/claudex-m1/pool inputs/<宿主>.json` 套用（狀態會是 `upgrade`）。
