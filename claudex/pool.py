@@ -368,7 +368,7 @@ def _scoped_match(repo, version, item, context):
 
 
 def _public(row):
-    return {k: row[k] for k in ("event_id", "canonical_event", "id", "status", "version") if k in row}
+    return {k: row[k] for k in ("event_id", "canonical_event", "id", "status", "version", "duplicate_of") if k in row}
 
 
 def _event(repo, event, context):
@@ -443,6 +443,9 @@ def _approve(repo, row, context, review_digest):
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
         _save(_record(repo, row["event_id"]), row)
         return _public(row)
+    if view["base"] != view["current"] and view["effective"] == row["original"]:
+        # FU-62: only HEAD moved; the entry is as the candidate saw it, so rebase or batch review take it as is.
+        raise ValueError("base changed (HEAD moved); rebase or use review, which rebases an unchanged entry for you")
     require(view["base"] == view["current"], "base changed; review three-way diff and explicitly rebase")
     require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
     item = dict(row["entry"])
@@ -603,7 +606,7 @@ def _submit(repo, context, args):
     # CORE-5: content identical to HEAD is a duplicate whatever base the proposer saw.
     current, hidden_now = (found, hidden) if base == version else _scoped_match(repo, version, item, context)
     # A corrected classification or scope is high impact and needs a fresh human review.
-    status = "task-only" if intent == "once" else "pending"
+    status, duplicate_of = ("task-only" if intent == "once" else "pending"), None
     if status == "pending" and current:
         if _without_feedback(_content(current[1])) == _without_feedback(item):
             status = "duplicate"
@@ -611,7 +614,8 @@ def _submit(repo, context, args):
         for other in _siblings(repo, version, item):
             prior = _without_feedback(_content(other))
             if prior["scope"] == item["scope"] and prior | {"id": item["id"]} == _without_feedback(item):
-                status = "duplicate"
+                # FU-62: the same content under another ID; the reply names the entry that already holds it.
+                status, duplicate_of = "duplicate", prior["id"]
                 break
     if status == "pending":
         # Identical, still-open candidates share one review even if two
@@ -633,6 +637,8 @@ def _submit(repo, context, args):
            "channel": _channel(context)}
     if status == "duplicate":
         row["version"] = version
+        if duplicate_of:
+            row["duplicate_of"] = duplicate_of
     if hidden or hidden_now:
         # Private to the owner's review; the reply stays identical to an absent ID.
         row["conflict"] = "id-outside-scope"

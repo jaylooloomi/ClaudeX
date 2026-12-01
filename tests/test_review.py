@@ -244,6 +244,27 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(cards["draft"]["warnings"][0].startswith("not approvable yet: classification required"))
         self.assertNotIn("warnings", cards["ready"])
 
+    def test_single_approve_says_when_only_head_moved(self):
+        # FU-62: the entry is unchanged and only HEAD moved, so the reply names rebase and review.
+        self.propose("later", entry("later", "later"))
+        self.approved("first", entry("first", "first"))
+        with self.assertRaisesRegex(ValueError, r"^base changed \(HEAD moved\); rebase or use review"):
+            self.run_action("approve", event_id="later", digest=self.run_action("preview", event_id="later")["digest"])
+        # A changed entry still asks for the three-way review.
+        self.approved("seed", entry("seed", "seed"))
+        self.propose("fix-seed", entry("seed", "seed", body="Seed, revised."))
+        self.approved("other-fix", entry("seed", "seed", body="Seed, revised elsewhere."))
+        with self.assertRaisesRegex(ValueError, "^base changed; review three-way diff"):
+            self.run_action("approve", event_id="fix-seed",
+                            digest=self.run_action("preview", event_id="fix-seed")["digest"])
+
+    def test_identical_content_under_a_new_id_names_the_existing_entry(self):
+        # FU-62: pool.md documents the duplicate status; the reply says which entry already holds the content.
+        self.approved("seed", entry("same", "same"))
+        reply = self.propose("copy", dict(entry("same", "same"), id="same-copy"))
+        self.assertEqual((reply["status"], reply["duplicate_of"]), ("duplicate", "same"))
+        self.assertEqual(self.propose("copy", dict(entry("same", "same"), id="same-copy")), reply)
+
     def test_return_reject_skip_stale_and_refusals(self):
         for name in ("one", "two", "three", "four"):
             self.propose(name, entry(name, name))
