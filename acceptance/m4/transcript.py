@@ -29,6 +29,8 @@ COUNTS = {"questions": "question", "corrections": "correction", "retold_rules": 
           "manual_ops": "manual"}
 INTERRUPTED = "[Request interrupted by user"
 ASKING = "AskUserQuestion"
+# Records only the owner's keys produce; real transcripts write them without an origin field.
+OWNER_ONLY = ("<command-name>", "<command-message>", "<bash-input>", INTERRUPTED)
 
 
 def slug(folder):
@@ -90,7 +92,10 @@ def text_of(value):
 
 def typed(record, origins):
     """A person typed it: origin.kind or turnOrigin says human. Transcripts without either field fall back to
-    every plain user record, which only older Claude Code versions write."""
+    every plain user record, which only older Claude Code versions write. Slash commands, ! commands and Esc
+    interrupts are written without an origin even when typed prompts carry one, so their text decides."""
+    if text_of(record["message"].get("content")).lstrip().startswith(OWNER_ONLY):
+        return True
     origin = record.get("origin")
     if (isinstance(origin, dict) and origin.get("kind") == "human") or record.get("turnOrigin") == "human":
         return True
