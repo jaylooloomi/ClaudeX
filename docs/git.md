@@ -36,6 +36,8 @@ python -m claudex --repo /absolute/path/personal-pool sync \
 
 沒有遠端時，`sync` 只報告本機版本。有遠端時會 fetch，檢查識別碼及歷史，再快轉或合併可判斷為獨立的變更。合併不使用 `git merge`：以 `git merge-tree --write-tree` 計算合併樹，只有 `MEMORY.md` 是唯一衝突時才接受，再以合併後的主題檔重新產生 `MEMORY.md`，用 `commit-tree` 建立有兩個父版本的 commit 後快轉；失敗時工作目錄與 HEAD 都不變。取得與接受的樹只能含記憶庫的已知位置：入口與規範檔、`MEMORY.md`、`.gitignore`、`preferences/`、`rules/`、`workflows/`、`experiences/<領域>/` 的主題檔、舊的 `memory/` 與 `rules/` 底下的任何檔案，以及 `skills/`、`manifests/`、`adapters/`、`setup/`。推送會檢查送出的歷史版本是否含未核准的檔案位置。此限制無法辨認所有寫進合法 Markdown 或 Skill 的敏感資料，擁有者需在提交前審查內容。一般 push 完成後另讀遠端 SHA，只有與本機 SHA 相同才報告已同步。離線、遠端拒絕或新的競爭寫入都會保留本機 commit。恢復連線時可重跑同一批次。
 
+遠端必須是空的 repo，或已經是同一個記憶庫：在 GitHub、Forgejo 新建 repo 時不要勾 README、.gitignore 或 License。遠端分支沒有 `.claudex-memory` 時，`connect` 與 `sync` 會回報「the remote branch … is not a ClaudeX memory pool」並且不做任何變更。
+
 在另一台裝置上選擇一個新路徑以連接同一個庫。另可使用獲授權的 `ssh://`、SSH 的 `git@host:path` 或 `https://` 目的地。私有性是擁有者確認的前提，Git 傳輸本身無法證明主機權限或加密狀態。
 
 ```sh
