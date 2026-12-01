@@ -86,7 +86,9 @@ def domains(value, new=False):
 
 
 def string(value, name, *, empty=False, maximum=8192):
-    require(isinstance(value, str) and len(value) <= maximum, f"invalid {name}")
+    require(isinstance(value, str), f"invalid {name}")
+    # FU-29: say the limit, never the text.
+    require(len(value) <= maximum, f"{name} is longer than {maximum} characters; shorten it")
     require(not any(ord(c) < 32 and c not in "\n\t" for c in value), f"control character in {name}")
     value = value.strip()
     require(empty or value, f"missing {name}")
@@ -159,7 +161,8 @@ def validate(entry, stored=False):
 def promotable(item):
     # FU-19: name only the conditions that fail, so a filled source_ref or evidence is not called missing.
     missing = [(name, hint) for name, hint, ok in (
-        ("classification", "set type to one of the twelve types, not unclassified", item["type"] in TYPES),
+        ("classification", "set type to one of the twelve types in docs/pool.md: " + ", ".join(sorted(TYPES))
+         + "; unclassified cannot be approved", item["type"] in TYPES),
         ("source", "fill source_ref", item["source_ref"]),
         ("verification", "fill evidence", item["evidence"])) if not ok]
     if missing:
@@ -379,7 +382,11 @@ def _public(row):
 
 
 def _event(repo, event, context):
-    row = _load(_record(repo, event))
+    path = _record(repo, event)
+    # FU-54: say where to look, without echoing the event ID.
+    require(path.is_file() and not path.is_symlink(),
+            "no candidate has this event_id; check the event_id with pending, or propose the candidate first")
+    row = _load(path)
     _visible(context, row["entry"]["scope"])
     if row.get("original"):
         _visible(context, row["original"]["scope"])
@@ -443,6 +450,11 @@ def _approve(repo, row, context, review_digest):
     # FU-54: a missing digest is a skipped preview, not a changed one.
     require(isinstance(review_digest, str) and review_digest,
             "digest missing; run preview for this event_id and pass its digest")
+    if view["digest"] != review_digest and _head_moved(row, view):
+        # FU-62: the digest is the preview taken before HEAD moved and the entry has not changed since, as when
+        # another approval won the race; say so now rather than after one more preview.
+        seen = {k: v for k, v in view.items() if k != "digest"} | {"current": view["base"]}
+        require(digest(seen) != review_digest, HEAD_MOVED)
     require(view["digest"] == review_digest, "preview changed; review the current diff")
     require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
     if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"]):
@@ -450,13 +462,16 @@ def _approve(repo, row, context, review_digest):
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
         _save(_record(repo, row["event_id"]), row)
         return _public(row)
-    if view["base"] != view["current"] and view["effective"] == row["original"]:
-        # FU-62: only HEAD moved; the entry is as the candidate saw it, so rebase or batch review take it as is.
-        raise ValueError("base changed (HEAD moved); rebase or use review, which rebases an unchanged entry for you")
+    # FU-62: only HEAD moved; the entry is as the candidate saw it, so rebase or batch review take it as is.
+    require(not _head_moved(row, view), HEAD_MOVED)
     require(view["base"] == view["current"], "base changed; review three-way diff and explicitly rebase")
     require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
     item = dict(row["entry"])
-    promotable(item)
+    try:
+        promotable(item)
+    except ValueError as exc:
+        # FU-19: the same next step the propose warning names.
+        raise ValueError(f"{exc}; revise it with rebase, then preview and approve again") from None
     if item.get("supersedes"):
         prior = _find(repo, view["base"], item["supersedes"], "")
         require(prior and prior[1]["scope"] == item["scope"] and prior[1]["status"] != "active",
@@ -488,6 +503,14 @@ def _approve(repo, row, context, review_digest):
     row.update(status="prepared", prepared=commit, review_digest=review_digest)
     _save(_record(repo, row["event_id"]), row)
     return _apply_prepared(repo, row, context)
+
+
+HEAD_MOVED = "base changed (HEAD moved); rebase or use review, which rebases an unchanged entry for you"
+
+
+def _head_moved(row, view):
+    """HEAD moved past the candidate's base while its entry stayed as the candidate saw it."""
+    return view["base"] != view["current"] and view["effective"] == row["original"] and not row.get("conflict")
 
 
 def _subject(row):
@@ -582,11 +605,31 @@ def _warnings(item):
     return []
 
 
+def _separators(item):
+    """FU-12: a note, not a refusal, when text fields hold U+2028/U+2029; names the fields, never the text."""
+    def marked(value):
+        return isinstance(value, str) and ("\u2028" in value or "\u2029" in value)
+
+    fields = set()
+    for key, value in item.items():
+        if marked(value) or (key in {"tags", "links"} and isinstance(value, list) and any(map(marked, value))):
+            fields.add(key)
+        elif key in {"method", "code_ref"} and isinstance(value, dict):
+            fields.update(f"{key}.{name}" for name, text in value.items() if marked(text))
+    fields = sorted(fields)
+    if not fields:
+        return []
+    return [f"{', '.join(fields)} hold U+2028 or U+2029 line separators; they are kept as written (topic front "
+            "matter and review-plan show them escaped as \\u2028/\\u2029); replace them with a line break if "
+            "that was meant"]
+
+
 def _propose(repo, context, args):
     """Propose takes drafts (design: promotability is checked at approval); a reply warns when one cannot pass yet."""
     result = _submit(repo, context, args)
     if result.get("status") in {"pending", "returned"}:
-        warnings = _warnings(validate(args["entry"]))
+        item = validate(args["entry"])
+        warnings = _warnings(item) + _separators(item)
         if warnings:
             result["warnings"] = warnings
     return result
@@ -920,13 +963,22 @@ def _review_plan(repo, context):
             "auto_promotions": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-promotion"]}
 
 
+# The statuses a decision leaves behind; a review rerun finding one reports it as already applied.
+APPLIED = {"approve": {"approved", "duplicate"}, "return": {"returned"}, "reject": {"rejected"}}
+
+
 def _decide(repo, context, decision):
     event, choice = decision["event_id"], decision["decision"]
     if choice == "skip":
         return {"event_id": event, "status": "skipped"}
     try:
         row = _event(repo, event, context)
-        require(row["status"] == "pending" and "original" in row, "candidate is not pending")
+        if row["status"] != "pending" or "original" not in row:
+            # FU-60: a rerun of the same batch reports what already happened; another decision is an error.
+            if "original" in row and row["status"] in APPLIED[choice]:
+                return {"event_id": event, "status": "already-applied", "current": row["status"],
+                        **({"version": row["version"]} if row.get("version") else {})}
+            raise ValueError(f"candidate is not pending (it is {row['status']})")
         view = _preview(repo, row, context)
         if choice == "approve" and view["effective"] != row["original"]:
             # Another change reached this entry: the owner decides on the three-way diff.

@@ -266,6 +266,22 @@ class RuntimeTests(unittest.TestCase):
                     runtime.runtime_plan(self.args(self.first, root=str(root)))
             self.assertTrue(runtime.runtime_plan(self.args(self.first))["ok"])
 
+    def test_root_conflict_names_the_place_without_a_path(self):
+        # FU-65: the refusal says which place the root collides with and how, never echoing either path.
+        memory = self.base / "memory"
+        for root, repo, expected in ((self.checkout / "state", None, "the root is inside the checkout"),
+                                     (self.base, None, "the root contains the checkout"),
+                                     (memory / "state", memory, "the root is inside the memory repository"),
+                                     (self.base / "area", self.base / "area" / "memory",
+                                      "the root contains the memory repository")):
+            with self.assertRaises(ValueError, msg=root) as raised:
+                runtime.runtime_plan(self.args(self.first, root=str(root)), repo=repo)
+            message = str(raised.exception)
+            self.assertIn("apart", message)
+            self.assertIn(expected, message)
+            self.assertNotIn(str(self.base), message)
+            self.assertNotIn(self.base.name, message)
+
     def test_dispatch_serves_the_owner_cli_actions(self):
         owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global"], "read_only": False, "revisions": {}}
         memory = self.base / "memory"

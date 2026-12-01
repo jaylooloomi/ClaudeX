@@ -13,7 +13,9 @@
 
 ## 設定
 
-以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`，在輸入 JSON 加上 `"distill_mode": "scheduled"`（見[環境還原](restore.md#提煉程序)）。`hooks.json` 的 `distiller` 會寫成 `{"mode": "scheduled"}`，不再釘選 claude 執行檔；給了 `claude` 時仍用它登記 MCP。之後省略 `distill_mode` 會保留已存的模式；改回 `"claude-p"` 會重新釘選給定的 claude。排程模式下 `distiller-login` 與 `distiller-check` 會拒絕執行，因為不需要。
+以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`，在輸入 JSON 加上 `"distill_mode": "scheduled"`（見[環境還原](restore.md#distiller)）。`hooks.json` 的 `distiller` 會寫成 `{"mode": "scheduled"}`，不再釘選 claude 執行檔；給了 `claude` 時仍用它登記 MCP。之後省略 `distill_mode` 會保留已存的模式；改回 `"claude-p"` 會重新釘選給定的 claude。排程模式下 `distiller-login` 與 `distiller-check` 會拒絕執行，因為不需要。
+
+<a id="commands"></a>
 
 ## 指令
 

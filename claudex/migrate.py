@@ -45,8 +45,9 @@ def _plan(repo):
     # The digest binds the exact new texts without writing objects, so a preview leaves the pool untouched.
     texts = sorted((path, None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest())
                    for path, text in changes.items())
-    return {"version": version, "changed": bool(changes), "entries": rows, "files": files,
-            "digest": digest([version, rows, texts])}, changes
+    # FU-60: entries lists every entry, those already in place too (from equals to); moves counts the rest.
+    return {"version": version, "changed": bool(changes), "moves": sum(row["from"] != row["to"] for row in rows),
+            "entries": rows, "files": files, "digest": digest([version, rows, texts])}, changes
 
 
 def dispatch(action, repo, context, args):

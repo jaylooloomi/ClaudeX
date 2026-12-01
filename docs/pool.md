@@ -21,25 +21,29 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 }
 ```
 
+<a id="candidates"></a>
+
 ## 候選與正式版
 
 | 操作 | 輸入及結果 |
 |---|---|
-| `propose` | 使用上方格式。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。內容與目前版本相同時回 `status: "duplicate"`、不進待審：同一 ID 內容未變，或同一 scope 已有內容完全相同、只是 ID 不同的條目（此時 `duplicate_of` 指出已有條目的 ID）；與另一筆仍在待審的候選完全相同時也回 `duplicate`，並以 `canonical_event` 指向那一筆。提案只收草稿、不檢查能否提升；候選目前無法核准時（例如類型為 `method` 卻沒有 `method` 物件，或仍是 `unclassified`），回覆另附 `warnings` 說明原因，候選仍會進入待審，可用 `rebase` 附修訂後的 `entry` 補齊再核准。 |
+| `propose` | 使用上方格式。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。內容與目前版本相同時回 `status: "duplicate"`、不進待審：同一 ID 內容未變，或同一 scope 已有內容完全相同、只是 ID 不同的條目（此時 `duplicate_of` 指出已有條目的 ID）；與另一筆仍在待審的候選完全相同時也回 `duplicate`，並以 `canonical_event` 指向那一筆。提案只收草稿、不檢查能否提升；候選目前無法核准時（例如類型為 `method` 卻沒有 `method` 物件，或仍是 `unclassified`），回覆另附 `warnings` 說明原因，候選仍會進入待審，可用 `rebase` 附修訂後的 `entry` 補齊再核准。仍是 `unclassified` 時，訊息會列出十二種類型名稱。文字欄位含 U+2028／U+2029 時，`warnings` 另有一句提醒，列出是哪些欄位（不回顯內容；也檢查 `method` 各欄，例如 `method.goal`、`tags`／`links` 的每一項與 `code_ref.symbol`）；這只是提醒，候選照常進入待審，見下方[不可見字元的範圍](#不可見字元的範圍)。 |
 | `pending` | 依授權 scope 回傳待處理候選清單。 |
-| `preview` | 提供 `event_id`。輸出原版、現版、提議內容、來源、scope、差異、base/current commit 和 `digest`。 |
-| `approve` | 提供 `event_id` 與剛預覽的 `digest`。在乾淨且版本一致的記憶庫建立一筆本機 commit。重送同一份核准可恢復中斷的交易。候選的 base 必須等於目前 HEAD：同一 topic（或任何記憶檔）已有較新的 commit 時，例如剛核准同一主題的另一筆候選，單筆 `approve` 會回「base changed」，重新 `preview` 只會更新 `digest`、不會更新 base。條目本身沒變、只是 HEAD 移動時，訊息是「base changed (HEAD moved); rebase or use review …」；條目已被其他變更改動時則是「base changed; review three-way diff and explicitly rebase」，需先讀三方差異。這時先用 `rebase` 把候選移到目前 HEAD 再預覽與核准，或改用 `review` 批次審查，條目本身未變時它會自動 rebase。 |
+| `preview` | 提供 `event_id`。輸出原版、現版、提議內容、來源、scope、差異、base/current commit 和 `digest`。`event_id` 沒有對應的候選時（打錯字，或還沒 `propose`），`preview`、`approve`、`return`、`reject`、`rebase` 都回「no candidate has this event_id; check the event_id with pending, or propose the candidate first」，不回顯該 ID；先用 `pending` 查正確的 `event_id`。 |
+| `approve` | 提供 `event_id` 與剛預覽的 `digest`。在乾淨且版本一致的記憶庫建立一筆本機 commit。重送同一份核准可恢復中斷的交易。候選的 base 必須等於目前 HEAD：同一 topic（或任何記憶檔）已有較新的 commit 時，例如剛核准同一主題的另一筆候選，單筆 `approve` 會回「base changed」，重新 `preview` 只會更新 `digest`、不會更新 base。條目本身沒變、只是 HEAD 移動時，訊息是「base changed (HEAD moved); rebase or use review …」；並行核准中落後的一方，若手上的 `digest` 是 HEAD 移動前預覽的、條目也沒變，第一次 `approve` 就直接回這句，不必先重新 `preview`；條目已被其他變更改動時則是「base changed; review three-way diff and explicitly rebase」，需先讀三方差異。這時先用 `rebase` 把候選移到目前 HEAD 再預覽與核准，或改用 `review` 批次審查，條目本身未變時它會自動 rebase。候選還不能核准時（例如仍是 `unclassified`），錯誤訊息與 `propose` 的 `warnings` 一樣，最後指向「revise it with rebase, then preview and approve again」。 |
 | `return`、`reject` | 提供 `event_id` 與 `why`，留下處置理由。退回後可修訂，拒絕會關閉候選。 |
 | `rebase` | 先讀 `preview` 的三方差異，送入 `event_id`、`digest`，可附修訂後的完整 `entry`。維持同一 ID。取得新預覽，再核准。 |
 | `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
 | `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。另列未列管 commit 與自動提升。 |
 | `review` | `{"decisions":[{"event_id","decision","digest","why"}]}`，`decision` 為 `approve`、`return`、`reject` 或 `skip`，依序處理；`return` 與 `reject` 需附 `why`。見下方「批次審查」。 |
 
-Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#版面遷移)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。
+Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#layout-migrate)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。
 
 `scope` 支援 `global`、`category:<名稱>`、`project:<名稱>`。名稱、ID、topic 與 event ID 使用小寫英數、連字號及底線，首字元為英數，長度至多 80。選填的 `domains` 列 1–5 個領域名稱，第一個是主領域，決定 `experiences/` 底下的資料夾，其餘是關聯領域；新條目的領域名稱最長 32 個字元，不得是 Windows 保留名或以 `cc-` 開頭。偏好、個人背景與規則可以不給領域。類型為 `background`、`preference`、`collaboration-rule`、`judgment-principle`、`lesson`、`method`、`template`、`acceptance`、`project-context`、`decision`、`progress`、`resource`。宿主可以用 `unclassified` 送入分類不明的候選。只有完成分類並具來源、證據者可提升。`progress` 可放指向原專案進度的可攜引用；實際任務表由該專案維護。
 
 工作方法另附 `method` 物件，十個文字欄位為 `goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。其他選填資料包括 `tags`、`links`、`code_ref`。程式引用含 `repo`、`path`、`revision` 與選填的 `symbol`，scope 必須與引用的專案一致。外部一般知識以 `source_kind: "external"` 提名，核准前須有可公開引用的 HTTPS `source_url`、`source_version`、`license` 與驗證證據。其他來源可用 `personal`、`joint` 或 `agent`。來源連結儲存為資料。系統不自動取回、安裝或執行它。
+
+<a id="batch-review"></a>
 
 ## 批次審查
 
@@ -48,6 +52,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 核准時，若條目（以 ID 跨檔尋找）在目前 HEAD 與候選的原版相同，只是 base 移動了，ClaudeX 自動 rebase（記在 `rebases`，帶入目前的回饋）後核准；每筆核准各自成為一個 commit，無變更的核准不建 commit。
 - 條目已被其他變更改動時，該筆停在 `needs-review`，附原版、有效版、提議內容、兩份差異與 rebase 指令，由擁有者以 `rebase` 處理後再核准。
 - 摘要不符時該筆回報 `stale`；單筆錯誤不會中斷整批。同一候選列兩次、未知決定或 `decisions` 不是清單時整批拒絕。任何一筆為 `error` 或 `stale` 時 `ok` 為 false。
+- 重跑同一批決定是安全的：已經照該決定處理過的候選回 `status: "already-applied"`，`current` 是它目前的狀態（`approved`、`duplicate`、`rejected` 或 `returned`），核准過的另附 `version`；不會再建 commit，`ok` 維持 true。決定與目前狀態不同時（例如已拒絕的候選這次送 `approve`），該筆回 `error`，訊息寫明目前狀態，例如「candidate is not pending (it is rejected)」。
 - CLI 的 `review` 在真正的主控台上會逐筆顯示卡片並詢問 `a`（核准）、`r`（退回）、`j`（拒絕）、`s`（略過）、`q`（結束），最後一次送出。Git Bash／mintty 或管線不是主控台，需改用 `--file` 或 `--json`。
 
 ## 收件匣
@@ -83,12 +88,14 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 | U+2066–U+2069 | 雙向隔離 |
 
 - **ZWJ emoji 會被拒**：👩‍💻、👨‍👩‍👧 這類組合 emoji 以 U+200D 連接，因此整筆候選會被拒絕。請改用單一 emoji（例如 💻）或文字描述。單一碼位的 emoji 與一般中日韓文字不受影響。
-- **U+2028／U+2029 會被接受**：行分隔符與段落分隔符不在拒絕範圍內。主題檔 front matter 的條目行以 `\u2028`／`\u2029` 跳脫，讓每個條目維持單行；`review-plan` 也以 `\uXXXX` 顯示，審查者看得到它們。條目的 Markdown 正文（front matter 之後）保留原字元，`get` 也原樣取回，所以直接開啟 `.md` 檔時看到的是原字元。
+- **U+2028／U+2029 會被接受**：行分隔符與段落分隔符不在拒絕範圍內。主題檔 front matter 的條目行以 `\u2028`／`\u2029` 跳脫，讓每個條目維持單行；`review-plan` 也以 `\uXXXX` 顯示，審查者看得到它們。條目的 Markdown 正文（front matter 之後）保留原字元，`get` 也原樣取回，所以直接開啟 `.md` 檔時看到的是原字元。`propose` 遇到這兩個字元時會在 `warnings` 提醒是哪些欄位，若原本想要的是一般換行，請以 `rebase` 改掉；提醒不會阻擋候選。
 - 其他未列出的格式字元（例如 U+00AD 軟連字號、U+FEFF）不在拒絕範圍內，審查時請留意差異。
 
 ## Commit 紀錄
 
 ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、回饋、回饋撤銷、自動提升、回復、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`），以及每一次自動提升（`auto_promotions`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
+
+<a id="live-correction"></a>
 
 ## 即時修正與證據
 
@@ -99,6 +106,8 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。沒有獨立收據時保持待審。
 
 候選可在 `reviews` 中附最多五份獨立評審紀錄，含 `reviewer`、`specialty`、`vote`（support、oppose、abstain）、`why`、`evidence`、`counterevidence`。差異預覽保存分歧與反證。評審不能簽發收據，反對意見會暫停自動提升。測試使用合成評審資料；實際模型獨立性依宿主能力驗證。
+
+<a id="feedback"></a>
 
 ## 版本化回饋
 
@@ -112,7 +121,8 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 | `feedback field <欄位> contains a URL with user info; remove it` | 含帶帳號的網址（`https://名稱@主機`） |
 | `feedback field <欄位> contains credential-like content; remove it` | 含私鑰、GitHub／AWS／API 金鑰樣式 |
 | `feedback too long: with this record the entry would exceed 64 KiB; shorten why or evidence` | 加上這筆紀錄後條目超過 64 KiB；較舊的紀錄會先輪替掉，只有新紀錄本身放不下時才拒絕 |
-| `invalid context`、`invalid why`、`invalid evidence`、`missing context`、`missing why` | 型別不對、空白或超過欄位上限（`context` 200、`why` 8192、`evidence` 2048 字元） |
+| `context is longer than 200 characters; shorten it`（`why` 8192、`evidence` 2048 字元同理） | 超過欄位上限；訊息直接寫出上限，不回顯內容。條目的其他文字欄位超長時也是同樣格式，例如 `title is longer than 2048 characters` |
+| `invalid context`、`invalid why`、`invalid evidence`、`missing context`、`missing why` | 型別不對（不是字串）或空白 |
 | `invisible or control character in feedback fields`、`control character in <欄位>` | 含不可見或控制字元，見上方[不可見字元的範圍](#不可見字元的範圍) |
 | `invalid feedback outcome`、`attributable must be boolean`、`full used commit required` | `outcome`、`attributable` 或 `version` 的值不對 |
 | `experience not available`、`experience changed; review applicability` | 指定版本或目前版本沒有這個 ID，或內容已變、需先審查適用性 |

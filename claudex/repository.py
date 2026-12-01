@@ -103,7 +103,10 @@ def require_memory(repo):
     if (not gitdir.is_dir() or gitdir.is_symlink() or
             (repo / MARKER).is_symlink() or not (repo / MARKER).is_file()):
         # FU-54: a folder with no Git data most likely has not been set up yet.
-        hint = "; run init to create one, or check --repo" if not gitdir.exists() else ""
+        hint = "; run init to create one, or check --repo" if not gitdir.exists() else (
+            # FU-48: an ordinary Git repository; init would be refused as nested, so only --repo is suggested.
+            "; this folder is a Git repository but not a ClaudeX memory repository (no .claudex-memory marker); "
+            "check --repo")
         raise ValueError("a standalone ClaudeX memory repository is required" + hint)
     if _parse_identity((repo / MARKER).read_bytes()) != _identity(repo):
         raise ValueError("memory repository marker changed")

@@ -68,6 +68,8 @@ class MigrateTest(unittest.TestCase):
         preview = self.migrate()
         self.assertEqual((preview["version"], preview["changed"]), (version, True))
         self.assertEqual([(row["id"], row["from"], row["to"]) for row in preview["entries"]], MOVES)
+        # FU-60: the count says how many entries actually move; the list keeps the ones that stay.
+        self.assertEqual(preview["moves"], sum(old != to for _, old, to in MOVES))
         self.assertEqual({row["id"]: row["digest"] for row in preview["entries"]},
                          {ident: pool.digest(item) for ident, item in before.items()})
         self.assertEqual(preview["files"], {
@@ -96,6 +98,7 @@ class MigrateTest(unittest.TestCase):
         self.assertTrue(r.clean(self.repo))
         again = self.migrate()
         self.assertEqual((again["version"], again["changed"], again["files"]), (new, False, {}))
+        self.assertEqual(again["moves"], 0)
         self.assertEqual([(row["id"], row["from"], row["to"]) for row in again["entries"]], [(i, to, to) for i, _, to in MOVES])
         self.assertEqual(self.migrate(digest=again["digest"]), {"version": new, "changed": False})
         self.assertEqual(r.head(self.repo), new)

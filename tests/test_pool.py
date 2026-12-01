@@ -330,6 +330,53 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(self.run_action("feedback-list")["feedback"], [])
         self.assertTrue(repository.clean(self.repo))
 
+    def test_line_separators_get_a_non_blocking_warning(self):
+        # FU-12: the candidate is taken as before; the reply names the fields, never the text.
+        reply = self.host_propose("sep", entry(id="sep", title="檢查 輸出", body="第一段 第二段"))
+        self.assertEqual(reply["status"], "pending")
+        notes = [w for w in reply["warnings"] if "U+2028" in w]
+        self.assertEqual(len(notes), 1, reply["warnings"])
+        self.assertIn("body, title", notes[0])
+        self.assertNotIn("第一段", notes[0])
+        self.assertFalse(any(w.startswith("not approvable yet") for w in reply["warnings"]))
+        self.assertNotIn("warnings", self.host_propose("plain", entry(id="plain", body="No separators.")))
+        # Nested text counts too: method fields, tags and links items.
+        method = {k: "synthetic " + k for k in pool.METHOD}
+        field = sorted(pool.METHOD)[0]
+        method[field] = "first second"
+        nested = self.host_propose("sep-nested", entry(id="sep-nested", type="method", method=method,
+                                                       tags=["a b"], links=["plain"]))
+        self.assertEqual(nested["status"], "pending")
+        notes = [w for w in nested.get("warnings", []) if "U+2028" in w]
+        self.assertEqual(len(notes), 1, nested.get("warnings"))
+        self.assertIn(f"method.{field}", notes[0])
+        self.assertIn("tags", notes[0])
+        self.assertNotIn("links", notes[0])
+        self.assertNotIn("first", notes[0])
+
+    def test_long_fields_say_the_limit(self):
+        # FU-29: a value over the field limit says how long it may be instead of a bare "invalid".
+        version = self.approved("a", entry())["version"]
+        with self.assertRaises(ValueError) as raised:
+            self.run_action("feedback", event_id="long-context", id="delivery", version=version, outcome="pass",
+                            attributable=True, why="synthetic trial", evidence="fixture passed", context="x" * 201)
+        self.assertEqual(str(raised.exception), "context is longer than 200 characters; shorten it")
+        with self.assertRaisesRegex(ValueError, "^title is longer than 2048 characters"):
+            pool.validate(entry(title="t" * 2049))
+        with self.assertRaisesRegex(ValueError, "^invalid context$"):
+            pool.string(5, "context")
+
+    def test_unknown_event_id_points_to_pending_and_propose(self):
+        # FU-54: an event ID with no candidate says where to look, without echoing the ID.
+        for action in ("preview", "approve", "reject", "rebase"):
+            with self.assertRaises(ValueError) as raised:
+                self.run_action(action, event_id="never-proposed", digest="0" * 64, why="synthetic")
+            message = str(raised.exception)
+            self.assertIn("no candidate has this event_id", message)
+            self.assertIn("pending", message)
+            self.assertIn("propose", message)
+            self.assertNotIn("never-proposed", message)
+
     def test_format_topic_escapes_separators(self):
         stored = dict(entry(title="a\u2028b", why="c\u2029d", body="e\u0085f"), proposed_at=pool.now(), approved_at=pool.now())
         text = pool.format_topic([stored])
@@ -762,9 +809,13 @@ class PoolTest(unittest.TestCase):
                 pool.promotable(pool.validate(entry(**changes)))
             return str(raised.exception)
         only_type = refusal(type="unclassified")
-        self.assertTrue(only_type.startswith("classification required"), only_type)
-        self.assertNotIn("source", only_type)
-        self.assertNotIn("verification", only_type)
+        self.assertEqual(only_type.split(" (")[0], "classification required")
+        # The hint names the twelve types (one of them is resource), so only the conditions are checked here.
+        self.assertNotIn("source_ref", only_type)
+        self.assertNotIn("evidence", only_type)
+        for kind in pool.TYPES:
+            self.assertIn(kind, only_type)
+        self.assertIn("docs/pool.md", only_type)
         self.assertEqual(refusal(evidence="").split(" (")[0], "verification required")
         self.assertEqual(refusal(type="unclassified", source_ref="").split(" (")[0],
                          "classification and source required")
@@ -776,8 +827,10 @@ class PoolTest(unittest.TestCase):
         draft = entry(id="draft", topic="notes", type="unclassified")
         self.assertEqual(self.host_propose("draft", draft)["status"], "pending")
         review = self.run_action("preview", event_id="draft")
-        with self.assertRaisesRegex(ValueError, "classification"):
+        with self.assertRaisesRegex(ValueError, "classification") as raised:
             self.run_action("approve", event_id="draft", digest=review["digest"])
+        # FU-19: approve names the same next step as the propose warning.
+        self.assertIn("revise it with rebase", str(raised.exception))
         self.run_action("rebase", event_id="draft", digest=review["digest"],
                         entry=dict(draft, type="lesson", domains=["research"]))
         self.run_action("approve", event_id="draft", digest=self.run_action("preview", event_id="draft")["digest"])

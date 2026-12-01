@@ -578,3 +578,20 @@
 | 低（選用） | 正文含 U+2028/2029 時，propose 給一個不阻擋的 warning | FU-12 |
 | 低（外觀） | 全域說明與 `<動作> --help` 的行尾一致（目前 CRLF 與 LF 混用）；文件錨點避免中文標題在部分檢視器無法跳轉 | FU-01 |
 | 測試 | 下一版計畫：FU-01 記錄 claudex 自己的結束碼（先寫檔再 head，或 `${PIPESTATUS[0]}`）；FU-12 依文件改為預測接受，並加 U+200B 對照子案；FU-47 依 usage.md 改寫預測，並加入 2ec7c0f、63739dc 的步驟；FU-62 改走文件做法（rebase 或 review 批次）並預測 +4；FU-19 在 approve 前後記錄 commit 數；FU-33 加 `CLAUDECODE=""` 步驟；FU-60 的 layout-migrate 預測改為「files 為空、每個條目 from 等於 to」；FU-21、FU-65 的報告註明 v1 字面資料／步驟的結果 | FU-01、FU-12、FU-19、FU-21、FU-33、FU-47、FU-60、FU-62、FU-65 |
+
+### 10.6 第 10.5 節建議的處理狀態
+
+第 10.5 節「剩下的建議」中的產品項目都先對照程式確認過。全部處理完畢；其中三項因為「錯誤訊息不回顯路徑或輸入」的規則，只做了不回顯的部分。測試計畫那一列不是產品項目，留給下一版計畫。以下只跑了改到的檔案對應的單元測試，沒有在真實安裝上重測；新手實測要等下一輪。
+
+| 第 10.5 節建議 | 狀態 | Commit |
+|---|---|---|
+| 並行核准的失敗者第一次就回「base changed (HEAD moved)」（FU-62） | 已完成。手上的 `digest` 是 HEAD 移動前預覽的、條目也沒變時，直接回這句；隨便給的 digest 仍回「preview changed」。單筆 `approve` 仍要求 base 等於 HEAD，沒有改成自動 rebase | ed20699 |
+| review 冪等重跑回報候選目前狀態；layout-migrate 預覽加上搬移計數（FU-60） | 已完成。已照同一決定處理過的候選回 `already-applied` 與 `current`，不建 commit，`ok` 維持 true；決定不同時回 error 並寫明目前狀態。layout-migrate 預覽多了 `moves`（真正要搬的條目數），`entries` 照舊列出全部條目，digest 不變 | ed20699、afdd976 |
+| hooks.json 找不到時顯示實際查找的路徑（FU-43） | 部分完成。為了不在錯誤裡回顯本機路徑，訊息寫的是查找位置的樣式 `<CLAUDEX_HOME>/claude-code/hooks.json`，並說明 `CLAUDEX_HOME` 的預設值，不寫展開後的路徑 | 811cca5 |
+| `--repo` 指向一般 Git repo 時說明缺 `.claudex-memory`（FU-48） | 已完成。不提示 `init`（在既有 checkout 裡會被拒為巢狀），只請檢查 `--repo` | 811cca5 |
+| 不存在的 event_id 說出 event_id 並建議先 propose 或查 pending（FU-54） | 部分完成。建議 `pending` 與 `propose`；不回顯 event_id（輸入回顯規則） | ed20699 |
+| 分類提示列出十二種類型名稱；approve 的錯誤補上「revise it with rebase」（FU-19） | 已完成 | ed20699 |
+| feedback 欄位超長時直接說上限（FU-29） | 已完成。所有文字欄位超長時都回「<欄位> is longer than N characters; shorten it」；型別不對仍是「invalid <欄位>」 | ed20699 |
+| runtime root 與 checkout 衝突時指出衝突的位置（FU-65） | 部分完成。訊息說是 checkout、執行中的產品還是記憶庫，以及是「在裡面」還是「包住它」；不回顯路徑 | 811cca5 |
+| 正文含 U+2028/2029 時 propose 給不阻擋的 warning（FU-12） | 已完成。`warnings` 列出含這兩個字元的欄位名稱，不回顯內容；巢狀欄位（`method.*`、`tags`／`links` 項目、`code_ref.symbol`）也一併檢查 | ed20699（巢狀欄位為審查後補上） |
+| 說明與 `<動作> --help` 行尾一致；文件錨點避免中文標題（FU-01） | 已完成。全域說明與 `--version` 改為 LF；CLI 與錯誤訊息指到的文件段落都加了 ASCII 的 `<a id>` 錨點，文件之間的對應連結也一併改用 | 46923e4 |

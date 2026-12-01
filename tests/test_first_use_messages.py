@@ -107,12 +107,26 @@ class FirstUseMessageTests(unittest.TestCase):
             self.assertIn("empty or new folder", err)
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), [".git", "notes.txt"])
 
+    def test_repo_that_is_a_plain_git_repository_says_the_marker_is_missing(self):  # FU-48
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "--quiet"], cwd=self.repo, env=self.env, check=True, capture_output=True)
+        err = self.refused("--repo", str(self.repo), "pending")
+        self.assertIn("a standalone ClaudeX memory repository is required", err)
+        self.assertIn("Git repository but not a ClaudeX memory repository", err)
+        self.assertIn(".claudex-memory", err)
+        self.assertNotIn("run init", err)
+        self.assertNotIn("synthetic-pool", err)
+
     def test_hook_status_without_hooks_json_says_capture_is_not_installed(self):  # FU-43
         err = self.refused("hook-status")
         self.assertIn("hooks.json", err)
         self.assertIn("not installed", err)
         self.assertIn("adapter-apply", err)
         self.assertIn("--config", err)
+        # Round two: where it looked, as the documented pattern rather than the resolved path.
+        self.assertIn("<CLAUDEX_HOME>/claude-code/hooks.json", err)
+        self.assertNotIn(str(self.root), err)
+        self.assertNotIn("claudex-home", err)
 
     def test_distill_names_the_bad_source_and_the_fix(self):  # FU-47
         self.init()
