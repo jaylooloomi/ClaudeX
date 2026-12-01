@@ -21,11 +21,11 @@
 | 探測 13 與排程會話的工具隔離 | 手動執行一次排程任務確認權限設定；確認是否接受排程會話失去工具隔離（[排程提煉](scheduled-distill.md#隱私)） |
 | 其他無法無人值守的探測 | 設計 5.1 的 6、7（自動壓縮）、8、10、15 |
 | CASE-05 | 在 Code 分頁的同一會話確認核准後的下一個動作照新版 |
-| HOST-06、HOST-08、CASE-03 | 授權暫改 Claude Desktop 的 MCP 設定；Antigravity 首次登入；宿主輪替 |
+| HOST-06、HOST-08、CASE-03 | 授權暫改 Claude Desktop 的 MCP 設定；Antigravity 首次登入；宿主輪替（預覽與逐步腳本見[階段 B 擁有者步驟](owner-steps-b-s2.md)） |
 | S2.4、CASE-02 | 跨宿主實際執行原型與估算任務（[M4 擁有者實測套件](m4-owner-kit.md#跨宿主的兩種任務s24)） |
 | `benchmarks/results.json` | 重產需下載 tiktoken，須擁有者同意（BENCH-1 的 Windows 重跑已在 12-01 通過） |
 | RESTORE-10、GIT-06、GIT-07、CASE-01 | 提供乾淨 Windows VM；授權私有 GitHub／Forgejo 合成測試庫 |
-| HOST-07 | 以自己的 Codex 登入重跑，補存模型會話紀錄 |
+| HOST-07 | 以自己的 Codex 登入重跑，補存模型會話紀錄（[腳本](owner-steps-b-s2.md#7-host-07以擁有者的-codex-登入重跑並存紀錄)） |
 | CASE-12、CASE-07 | M4 真人實測、計時與評分 |
 | SPEC-7、舊 git 身分 | 03、06 的拼法與簡體字是否修改；已推上 GitHub 的舊身分 commit 是否改寫 |
 
