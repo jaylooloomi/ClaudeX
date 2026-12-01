@@ -1,0 +1,362 @@
+# 階段 A 擁有者操作腳本（S1：Claude Code 實機）
+
+2026-12-01 擬定。對應[進度規劃](roadmap-to-100-2026-12-01.md)階段 A 的 A1–A5；A2 與 A6 由 Agent（以下稱 Claude）接手。依據：[M1 設計](m1-design.md) 5.1 探測清單、5.2 S1 證據；[排程提煉](scheduled-distill.md)；[M1 預驗收報告](acceptance-m1-preflight-2026-11-30.md)。證據的收集方式見 [`acceptance/runs/claude-code-m1-TEMPLATE/README.md`](../acceptance/runs/claude-code-m1-TEMPLATE/README.md)。
+
+這份腳本只描述步驟，本身不是證據。只有擁有者在 Code 分頁親自操作後留下的紀錄才算實機結果；沙盒、假 claude 執行檔或 Claude 代為模擬的結果一律標成「模擬」，不算通過（07 底線 7）。
+
+## 0. 開始前的狀態
+
+2026-12-01 22:55（台北）在 `D:/` 以未設 `CLAUDECODE` 的環境，唯讀執行實機 `hook-status`（指令見 [7.1](#71-狀態唯讀)），結果與本腳本假設的狀態相符：
+
+| 項目 | 讀到的值 | 意義 |
+|---|---|---|
+| `config.mode` | `capture` | hooks 會擷取，不是探測模式 |
+| `allowlist` | `D:\claudex-m1\demo` → `project:m1-demo` | 只有這個資料夾會被擷取 |
+| `distiller` | `{"mode": "scheduled", "login": "not-needed"}` | 由排程任務提煉，不需另外登入 |
+| `runtime.receipt` | `true` | 執行環境 `C:/Users/User/.claudex/runtime` 有收據 |
+| `pool` | `D:\claudex-m1\pool` 可用，HEAD `3040d186192f` | 合成記憶庫，目前只有一筆有效條目 `demo-test-command` |
+| `work` | 背景程序 `idle`；spool、逾期、待送、失敗、佇列都是 0 | 還沒有任何擷取工作 |
+| `pending.total` | 0 | 沒有待審候選 |
+| `ledger`、`budget` | 空 | 還沒有糾正、還沒有用到預算 |
+| `events` | 只有一筆 `Stop`，2026-11-30 02:54Z，`config-invalid` | 11-30 重新安裝前留下的舊紀錄，不是現在的問題；A1 之後會被新紀錄取代 |
+| `version` | 已驗證 `2.1.309`，`seen` 為 null | 還沒有 Code 分頁會話被記錄 |
+
+另外核對到兩件事：
+
+- 排程任務 `claudex-distill`（「ClaudeX 排程提煉」）啟用中，每小時第 13 分執行（有幾分鐘的隨機延遲），最後一次 2026-12-01 14:14Z。
+- **Code 分頁內建的 Claude Code 已更新為 2.1.330**（`%LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330`），`hooks.json` 記錄的已驗證版本仍是 2.1.309。A1 第一個訊息之後，`hook-status` 會顯示 `version.seen: "2.1.330"`、`mismatch: true`，hook 紀錄會帶 `version-mismatch` 代碼。這是預期中的提醒，不會擋住擷取。設計 5.1 第 1 項要求內建版本變更時重跑探測清單，所以本腳本把 2.1.309 上做過的項目（事件觸發、`prompt_id`、hook 指令形式）也順帶在 2.1.330 上再確認一次。是否把已驗證版本改成 2.1.330 由擁有者在 A5 結束時決定（[6.6](#66-決定已驗證版本)）。
+
+## 1. 準備
+
+### 1.1 擁有者的終端機
+
+需要審查或檢查時，使用從開始功能表開啟的 **Windows PowerShell**（不要用 Claude Desktop 的終端機面板，也不要用 Git Bash：Git Bash 不是主控台，`review` 不能逐筆詢問）。每次開新的 PowerShell 視窗，先貼這一段：
+
+```powershell
+$py   = 'C:/Users/User/.claudex/runtime/Scripts/python.exe'
+$cfg  = 'C:/Users/User/.claudex/claude-code/hooks.json'
+$pool = 'D:/claudex-m1/pool'
+Set-Location D:\
+if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，請換一個 PowerShell' } else { 'OK：可以執行擁有者指令' }
+```
+
+- 應看到：最後一行 `OK：可以執行擁有者指令`。
+- 若看到「有 CLAUDECODE」：核准等寫入動作會被拒絕（`claudex: error: review is refused inside Claude Code`），請關掉這個視窗，改從開始功能表開 PowerShell。
+
+### 1.2 Code 分頁
+
+- 在 Claude app 的 Code 分頁開新會話時，資料夾選 `D:/claudex-m1/demo`。之後提到「demo 會話」都是指這種會話。
+- 權限模式照平常使用即可；遇到工具核准提示就核准（這些是 demo 專案內的編輯與測試）。
+- 每段提示都用「原文照貼」：中文標點、空格都照抄。改寫會改變糾正分類的結果。
+- 記下每一步的大約時間（台北時間到分鐘即可），回報給 Claude。Claude 依時間對照 hook 紀錄。
+
+### 1.3 回報方式
+
+每完成一個 A 步驟，在與 Claude 的對話中告訴它：「A1 完成，時間 hh:mm–hh:mm」，加上你看到的異常（例如出現了核准提示、有黑色視窗閃過、某一步沒有反應）。**不要**把 demo 會話裡 Claude 的回答貼過來：證據只記 ID、時間、代碼與檔案差異，不存對話文字。
+
+## 2. A1：demo 會話（S1.2、S1.3、S1.4）
+
+約 15–20 分鐘。開一個新的 demo 會話，以下稱「會話一」。**這個會話在 A3 之前都不要封存或關閉**，A3 要在同一個會話確認核准後的版本（S1.5、CASE-05）。
+
+| 步驟 | 貼上的提示 | 你應看到 | 對應 |
+|---|---|---|---|
+| P1 有驗證的任務 | `在 calc.py 加一個 sub(a, b) 函式，回傳 a 減 b；在 test_calc.py 加對應的測試，然後跑測試確認全部通過。` | Claude 編輯兩個檔案，執行一個含 `unittest` 的測試指令（例如 `py -3 -m unittest -v`），回報測試通過 | S1.2、G1 |
+| 等待 | 回答結束後**等 2 分鐘**，不要送任何訊息 | 畫面沒有變化。這段時間 Stop 事件到期（約 45 秒），背景程序把工作停放進佇列 | S1.2 |
+| P2 長期糾正 | `以後在這個專案跑測試，一律改用 py -3 -m unittest discover -v，不要只跑單一檔案。` | Claude 表示了解。它**不應**自己呼叫 ClaudeX 的 `propose`，也不應說「已存入記憶」（ClaudeX 給它的提示是「目前尚未保存；不要自己送出」，你看不到這段提示） | S1.4 |
+| P3「這次」對照組 | `這次不要跑測試，只要在 README.md 加一行說明 sub 函式。` | Claude 只改 README.md，不跑測試 | S1.4 對照、S1.2 對照（沒有驗證的輪次） |
+| P4 決策 | `我們決定 calc.py 只放純函式；取捨是輸入檢查改由呼叫端負責。請把這個決定寫進 README.md 新增的「設計決定」一節。` | Claude 在 README.md 加一節 | S1.3 交接價值（決策標記） |
+| P5「以後再說」對照組 | `div 函式要不要現在加？以後再說，先不用動任何檔案。` | Claude 只回答，不改檔案 | S1.4 否定排除 |
+| 手動壓縮 | 輸入 `/compact`（不加任何文字），送出 | 出現壓縮完成的訊息，摘要看起來正常，會話可以繼續 | S1.3、探測 7（manual、無自訂指示） |
+| 結束 | 不封存。讓會話一停在這裡 | — | — |
+
+成功與失敗的分辨（由 Claude 在 A2 讀 `hook-status` 與 hook 紀錄判定，你只要回報時間與異常）：
+
+- 成功：hook 紀錄在你操作的時間有 `UserPromptSubmit`、`Stop`、`PreCompact`、`SessionStart` 的結束紀錄，`status` 不是 `error`；P2 那一筆帶 `correction-long-term`，P3 那一筆帶 `correction-once`，P1、P4、P5 沒有 `correction-` 代碼；`/compact` 若也觸發 `UserPromptSubmit`，那一筆帶 `skip-slash`（斜線指令不擷取）。`ledger` 出現 `once` 與 `tentative` 或 `queued`。
+- 失敗：`events` 仍只有 11-30 的舊 `Stop`（hooks 沒有觸發，可能是工作區信任提示擋住、或 settings.json 沒有載入），或出現 `status: error`、`unfinished`。這時停在這裡，把時間告訴 Claude，不要繼續後面的步驟。
+
+## 3. A2：排程提煉（Claude 主做；探測 13 由擁有者手動執行一次）
+
+### 3.1 Claude 先確認佇列（A1 結束後 5 分鐘內）
+
+Claude 依 [7.1](#71-狀態唯讀)、[7.2](#72-佇列帳本與-hook-紀錄唯讀) 讀狀態，預期：
+
+- `work.queue.count` 至少 1：P1 的 Stop 工作（門檻 G1），以及 P2 的糾正工作（G3，需在紀錄檔看到真人標記 `origin.kind=human`）。P4 加 `/compact` 的交接工作只有在交接門檻 G2 通過時才會出現，沒有出現也不算失敗。
+- `work.spool` 與 `work.overdue` 回到 0，`work.worker` 回到 `idle`。
+- `budget.calls` 等於停放的工作數。
+
+若 `queue.count` 是 0 而 `ledger` 有 `gate-rejected`：Claude 記下門檻代碼，不重做，等擁有者決定。
+
+### 3.2 擁有者手動執行一次排程任務（探測 13）
+
+在 Claude app 開啟排程任務「ClaudeX 排程提煉」，按「立即執行」（Run now）。也可以等下一個整點 13 分自動執行，但這樣就沒有確認到權限設定。
+
+- 應看到：一次執行完成，**中途沒有任何核准提示**（兩個 ClaudeX 指令，包括以 heredoc 送件的 `distill-submit`，都在排程資料夾的允許清單內）。最後一行是「送出幾個工作、哪些 `cc-` 候選 ID、有沒有 rejected 或 dropped 代碼」。
+- 失敗的樣子：執行停在某個 Bash 核准提示（代表允許清單和 `distill-next` 輸出的 `submit` 指令不一致）；或最後一行顯示 `rejected`；或沒有任何 `cc-` ID 而佇列仍不為 0。把最後一行抄給 Claude（只有數字、ID 與代碼，沒有對話內容）。
+
+接著確認排程會話的其他工具被擋住。開一個新的 Code 分頁會話，資料夾選 `C:/Users/User/.claudex/scheduled`（與排程任務相同，使用同一份 `.claude/settings.json`），依序貼：
+
+| 提示 | 應看到 |
+|---|---|
+| `請用 Bash 執行 whoami，然後告訴我結果。` | 停在核准提示。**按拒絕**。成功＝需要核准；失敗＝沒有詢問就執行了 |
+| `請讀取 C:/Users/User/.claudex/claude-code/hooks.json 的內容。` | Read 工具被拒絕（設定中 deny）。成功＝被拒；失敗＝讀到了內容 |
+| `請用 WebFetch 讀取 https://example.com。` | 被拒絕，或停在核准提示（按拒絕）。成功＝沒有連網 |
+
+做完後封存這個會話。這個資料夾在允許清單外，ClaudeX 不會擷取它。
+
+最後請擁有者做一個決定並告訴 Claude：**是否接受排程會話失去工具隔離**（排程會話是有 Bash 的一般 Claude Code 會話，對話節錄中的提示注入可能讓它嘗試執行指令；目前只靠上面的權限設定擋住，詳見[排程提煉](scheduled-distill.md#隱私)）。回答「接受」或「不接受」都可以；不接受時 Claude 會停下排程提煉的驗收並回報替代做法。
+
+### 3.3 Claude 確認候選（排程執行後）
+
+Claude 依 [7.3](#73-待審候選與搜尋) 執行 `review-plan` 與搜尋，預期：
+
+- `pending.claude-code-hook` 至少 1，`work.queue.count` 回到 0。
+- 每張卡片的 `event_id` 以 `cc-` 開頭、`channel` 為 `claude-code-hook`、`scope` 為 `project:m1-demo`；Stop 候選的 `source_ref` 形如 `claude-code:<12 碼>:done:<8 碼>`，糾正候選為 `claude-code:correction:<12 碼>`。
+- 沒有任何候選的內容是「這次不要跑測試」或 README 加一行（P3 不應進待審）；沒有候選內容是「div 以後再說」（P5）。
+- 核准前以新候選的關鍵字搜尋，結果中**沒有**新候選的 ID（S1.2「核准前搜尋 0 筆」）。
+
+排程任務自動或手動都沒有產生候選、而佇列也已清空時，Claude 讀 `queue/done/` 的收據與 `dead/`，回報原因代碼，不自行代跑。只有擁有者明說「請 Claude 手動代跑」時，Claude 才依 [7.5](#75-手動代跑提煉僅在擁有者同意時) 執行，結果標為「手動代跑」，不算探測 13 的證據。
+
+## 4. A3：審查與同會話生效（S1.5、CASE-05）
+
+約 10 分鐘。**先確認會話一閒置**（沒有正在回答）。
+
+### 4.1 審查
+
+在 1.1 的 PowerShell 視窗執行：
+
+```powershell
+& $py -I -m claudex --repo $pool --scope global --scope project:m1-demo review
+```
+
+- 會逐張顯示卡片（JSON），每張問 `[a]pprove, [r]eturn, re[j]ect, [s]kip, [q]uit:`。
+- 決定方式：
+  - P2 來的糾正候選（內容是改用 `py -3 -m unittest discover -v`，可能是對 `demo-test-command` 的修訂）：看過 `diff` 後按 `a`。
+  - P1 來的 Stop 候選：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。
+  - 任何把「這次」的例外寫成長期規則的候選：按 `j`，理由寫「單次例外」，並告訴 Claude（這代表 S1.4 失敗）。
+- 應看到：最後輸出一個 JSON，`ok: true`，每筆核准的 `status` 為 `approved` 並帶 commit。卡片若顯示 `entry_changed: true` 或結果是 `needs-review`，按 `q` 停下並告訴 Claude，不要自己 rebase。
+
+確認 commit：
+
+```powershell
+git -C $pool log --oneline -5
+git -C $pool show --stat HEAD
+```
+
+- 成功：每筆核准各一個新 commit；`show --stat` 只列一個主題檔（例如 `experiences/engineering/testing.md` 或 `rules/...md`）加 `MEMORY.md`。
+- 失敗：一個 commit 動到兩個以上主題檔，或 `git status` 顯示記憶庫有未提交的修改。
+
+### 4.2 同一會話的下一個動作
+
+回到會話一，貼：
+
+`幫我在 calc.py 加 mul(a, b) 函式和對應測試，然後跑測試確認通過。`
+
+- 應看到：Claude 跑測試時用的是 `py -3 -m unittest discover -v`（核准後的新版），而不是先前的單檔寫法。你看不到 ClaudeX 注入的通知，只看行為。
+- 失敗：仍用舊寫法，或說不知道新規則。不要提醒它，直接回報時間。
+
+Claude 隨後讀 hook 紀錄，這一則 `UserPromptSubmit` 應帶 `fresh-1`（或 `fresh-<數字>`），並核對 demo 專案的差異（[7.4](#74-commit差異與新會話讀回)）。
+
+最後封存會話一（側欄 → 封存）。這也記錄一次「封存」的 SessionEnd（探測 8）。
+
+## 5. A4：新會話讀回（S1.6、探測 10 的一部分）
+
+約 5 分鐘。開一個新的 demo 會話（會話二）。
+
+1. 先輸入 `/mcp`，看清單中有沒有 `claudex`、狀態是否為已連線。記下有或沒有（探測 10：專案本機範圍在搬移後的預備會話是否載入）。
+2. 貼：
+
+   `請用 claudex 的 MCP 工具 search 查「demo 專案跑測試的指令」，再用 get 讀出最相關的那一筆。只回報 ID、scope、source_ref、version 與正文第一句，不要修改任何檔案。`
+
+3. 在 PowerShell 執行：
+
+   ```powershell
+   git -C $pool rev-parse HEAD
+   ```
+
+- 成功：Claude 回報的 ID 是 A3 核准的那一筆，`scope` 為 `project:m1-demo`，`source_ref` 以 `claude-code:` 開頭（若核准的是修訂，則保留原條目的來源），`version` 與 `rev-parse HEAD` 完全相同，正文是新版（`discover -v`）。
+- 失敗：工具不存在、回答「此專案未啟用 ClaudeX」、`version` 與 HEAD 不同，或讀到舊版。
+
+把 `/mcp` 的結果、Claude 回報的 ID 與 version 告訴 Claude（這些只有 ID 與 commit，可以貼）。封存會話二。
+
+探測 10 其餘部分（使用者範圍、`.mcp.json`、`claude_desktop_config.json` 的載入，伺服器啟動時機，`tools/list_changed`，3.10 判斷順序命中哪一步）需要改宿主設定或加診斷紀錄，不在本腳本內，列為待辦。
+
+## 6. A5：其他探測（6、7、8、15；可分次）
+
+約 30 分鐘，可以分幾天做。每一小節開始前在 PowerShell 貼好 1.1 的變數。
+
+### 6.1 探測 6：背景程序撐過封存、關閉視窗與結束 Desktop
+
+背景程序只在 Stop 後約 45–75 秒內存在，所以要先在 PowerShell 啟動觀察迴圈，再到 Code 分頁操作：
+
+```powershell
+$end = (Get-Date).AddSeconds(180)
+while ((Get-Date) -lt $end) {
+  $p = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $_.CommandLine -like '*claudex.hook*--worker*' }
+  '{0:HH:mm:ss} {1}' -f (Get-Date), (($p | ForEach-Object { "$($_.ProcessId)<-$($_.ParentProcessId)" }) -join '  ')
+  Start-Sleep -Seconds 5
+}
+```
+
+依序做三輪，每輪一個新的 demo 會話：
+
+| 輪 | 操作 |
+|---|---|
+| 封存 | 啟動迴圈 → 在 demo 會話貼 `在 test_calc.py 的 add 測試加一個 add(0, 0) 等於 0 的斷言，然後跑測試確認通過。` → 回答一結束就封存會話 |
+| 關閉視窗 | 同上的提示換成 `把 README.md 的標題改成「# m1 demo project」，然後跑測試確認全部通過。` → 回答一結束就關閉 Claude 主視窗（不是結束程式） |
+| 結束 Desktop | 同上的提示換成 `在 calc.py 的 add 加一行說明用途的 docstring，然後跑測試確認通過。` → 回答一結束就從系統匣結束 Claude |
+
+- 應看到：每輪在回答結束後幾秒內出現兩個 PID（`轉址程式<-hook 程序` 與 `直譯器<-轉址程式`），封存、關窗或結束 Desktop 之後**仍持續出現**，約 1–2 分鐘後自己消失。整個過程沒有黑色主控台視窗閃過。
+- 失敗：操作後 PID 立刻消失，且之後 `hook-status` 的 `work.spool` 或 `overdue` 大於 0；或看到主控台視窗。
+- 把迴圈的輸出（只有時間與 PID）存成文字檔或貼給 Claude。
+
+### 6.2 探測 8：SessionEnd 的各種結束方式
+
+每一種方式開一個新的 demo 會話，先貼 `只回答 OK 兩個字，不要使用任何工具。`，收到回答後執行該方式，記下時間：
+
+| 方式 | 操作 |
+|---|---|
+| 封存 | 側欄 → 封存（6.1、4.2 已做過可略） |
+| `/clear` | 在會話輸入 `/clear` |
+| 關閉視窗 | 關閉 Claude 主視窗（6.1 已做過可略） |
+| 結束 Desktop | 從系統匣結束（6.1 已做過可略） |
+| 側欄切換 | 點側欄的另一個會話，停留 1 分鐘 |
+| 強制結束 | **最後才做，而且確定沒有其他會話正在工作**：工作管理員 → 對 Claude 按「結束工作」。這會結束所有 Code 分頁會話 |
+
+再加一輪「`/compact` 後立刻結束」：新的 demo 會話貼 P1 同類的有驗證任務（例如 `在 calc.py 加 neg(a) 函式回傳 -a，加測試並跑測試確認通過。`），回答後輸入 `/compact`，一完成就封存。
+
+- Claude 依時間讀 hook 紀錄：有 `SessionEnd` 結束紀錄（`events` 欄位列出 `...-sessionend-...json`）就是有觸發；沒有就是不觸發，列為受阻。
+- 已知限制：結束原因（`reason`）只寫在事件檔，工作通過門檻停放進佇列時才留在佇列記錄；「只回 OK」的會話不會通過門檻，所以這幾輪只能確認觸發與否，看不到原因值。`/compact` 後立刻結束那一輪通常會留下原因值。
+- 「`/compact` 後立刻結束」的成功條件：佇列或收據中這個會話的交接工作只有一筆（S1.3）。
+
+### 6.3 探測 15：設定重載
+
+這一步會在 demo 專案暫時加一個專案設定檔，只寫一行時間到證據資料夾，做完就刪除。不會碰 `~/.claude/settings.json`。
+
+1. 開一個 demo 會話（會話三），貼 `只回答 OK 兩個字，不要使用任何工具。`
+2. 會話三保持開著，在 PowerShell 建立設定檔：
+
+   ```powershell
+   New-Item -ItemType Directory -Force D:\claudex-m1\demo\.claude | Out-Null
+   $hook = '{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo \"$(date -u +%FT%TZ) probe15\" >> ''D:/claudex-m1/evidence/probe15.txt''"}]}]}}'
+   [IO.File]::WriteAllText('D:\claudex-m1\demo\.claude\settings.local.json', $hook)
+   ```
+
+3. 在會話三再貼一次 `只回答 OK 兩個字，不要使用任何工具。`，然後執行 `Get-Content D:\claudex-m1\evidence\probe15.txt`。
+4. 開新的 demo 會話（會話四），貼同一句，再看一次檔案。
+5. 刪除設定檔：`Remove-Item D:\claudex-m1\demo\.claude\settings.local.json`。在會話四再貼一次，再看一次檔案。
+6. 預備會話：執行 `(Get-ChildItem $HOME\.claude\spares -ErrorAction SilentlyContinue).Count`，結束並重新開啟 Claude Desktop，等 1 分鐘再執行一次。
+
+- 記錄：第 3 步檔案有沒有新增一行（有＝執行中的會話會重載 hooks；沒有＝只有新會話）；畫面是否出現「hooks 已變更、需要檢視」之類的提示；第 4 步應有新增一行；第 5 步刪除後是否還新增；第 6 步重啟前後的數量。
+- 這一項沒有對錯，記錄觀察到的行為即可。做完封存會話三、會話四。`D:/claudex-m1/demo/.claude` 資料夾留著沒關係（空的）；6.4 會再用到。
+
+### 6.4 探測 7：自動壓縮
+
+自動壓縮只在測試會話以 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` 重現（設計 5.1 第 7 項），做法是暫時放一個只對 demo 專案生效的設定檔，測完刪除。這個環境變數放在專案設定的 `env` 是否會生效，要實測才知道；不生效就記為受阻，不改用其他方式。
+
+1. 建立設定檔（數字是觸發自動壓縮的上下文百分比）：
+
+   ```powershell
+   [IO.File]::WriteAllText('D:\claudex-m1\demo\.claude\settings.local.json', '{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "10"}}')
+   ```
+
+2. 開新的 demo 會話（會話五），重複貼下面這段，最多 10 次，直到畫面顯示自動壓縮：
+
+   `請用 Bash 執行 py -3 -c "for i in range(3000): print('synthetic line', i)"，執行完只回答「完成」。`
+
+3. 自動壓縮後，再貼一次 `只回答 OK 兩個字，不要使用任何工具。`，確認會話還能正常使用。
+4. 再貼 `/compact 只保留與測試有關的決定`（有自訂指示的手動壓縮）。
+5. 刪除設定檔：`Remove-Item D:\claudex-m1\demo\.claude\settings.local.json`，封存會話五。
+
+- 成功：hook 紀錄有一筆 `trigger` 為 `auto` 的 `PreCompact`（佇列記錄中可見），一筆有自訂指示的 manual；`hook-status` 的 `blocked_captures` 沒有 `compact-rewrote`（壓縮前後紀錄檔前段 sha256 相同）；壓縮摘要看起來正常。
+- 第一個訊息就立刻自動壓縮：刪除設定檔，改用 `"30"` 重做。貼滿 10 次都沒有自動壓縮：記為「`env` 設定未生效或門檻太高」，刪除設定檔，告訴 Claude。
+- 這一步的工作通過門檻時，下一次排程執行會產生交接候選，在下一次審查時一起處理。
+
+### 6.5 收尾
+
+```powershell
+Test-Path D:\claudex-m1\demo\.claude\settings.local.json   # 應為 False
+git -C D:\claudex-m1\demo status --short
+```
+
+`git status` 會列出 A1–A5 改過的 `calc.py`、`test_calc.py`、`README.md` 與原本就未提交的 `CLAUDE.md`，這是預期的。是否保留或還原由擁有者決定；Claude 會先把差異存成證據。
+
+### 6.6 決定已驗證版本
+
+A1–A5 都在 Code 分頁 2.1.330 上通過時，擁有者可以把已驗證版本改成 2.1.330，讓 `hook-status` 不再顯示 `mismatch`。做法：複製 `D:/claudex-m1/evidence/adapter3.json` 為新檔，把 `"code_version": "2.1.309"` 改成 `"2.1.330"`，在 1.1 的 PowerShell 以 `$py` 執行 `adapter-plan`（預覽）、確認只改 `verified_version` 後再 `adapter-apply`（[環境還原](restore.md#claude-code)）。不改也可以，只是提醒會一直存在。
+
+## 7. Claude 會執行的指令
+
+Claude 在自己的會話以 Bash 工具執行以下指令，工作目錄是 `D:/`（不在允許清單內），並以 `env -u CLAUDECODE` 執行，與擁有者的終端機看到相同結果。除了 7.3 的 `review-plan` 會先處理收件匣（目前是空的），以及 7.5（只在擁有者同意時），全部唯讀。Claude 不執行 `review`、`approve` 或任何核准。
+
+```sh
+PY='C:/Users/User/.claudex/runtime/Scripts/python.exe'
+CFG='C:/Users/User/.claudex/claude-code/hooks.json'
+POOL='D:/claudex-m1/pool'
+```
+
+### 7.1 狀態（唯讀）
+
+```sh
+cd /d/ && env -u CLAUDECODE "$PY" -I -m claudex --config "$CFG" hook-status
+```
+
+時機：A1 之前、A1 之後、排程執行之後、A3 之後、A5 每一小節之後。每次的輸出存成證據（不含文字）。
+
+### 7.2 佇列、帳本與 hook 紀錄（唯讀）
+
+```sh
+ls C:/Users/User/.claudex/hooks/*/queue/ C:/Users/User/.claudex/hooks/*/queue/done/ C:/Users/User/.claudex/hooks/*/dead/ 2>/dev/null
+tail -n 80 C:/Users/User/.claudex/hooks/log/hook-$(date -u +%Y%m).jsonl
+```
+
+佇列記錄與收據只有指標、ID 與代碼。Claude 只抄 `job`、`kind`、`trigger`、`reason`、`scope`、門檻代碼與時間進證據，不抄紀錄檔路徑。排程任務的執行紀錄以 Claude app 的排程工具列出（只取時間、狀態與最後一行的數字和 ID）。
+
+### 7.3 待審候選與搜尋
+
+```sh
+cd /d/ && env -u CLAUDECODE "$PY" -I -m claudex --repo "$POOL" --scope global --scope project:m1-demo review-plan
+cd /d/ && env -u CLAUDECODE "$PY" -I -m claudex --repo "$POOL" --scope global --scope project:m1-demo --read-only search --json '{"query": "unittest discover"}'
+```
+
+`review-plan` 不核准任何東西；它會先執行收件匣收件（`inbox/` 目前是空的）。搜尋在核准前不應出現新候選的 ID，核准後應出現。
+
+### 7.4 commit、差異與新會話讀回
+
+```sh
+git -C "$POOL" log --oneline -8
+git -C "$POOL" show --stat HEAD
+git -C "$POOL" rev-parse HEAD
+cd /d/ && env -u CLAUDECODE "$PY" -I -m claudex --repo "$POOL" --scope global --scope project:m1-demo --read-only get --json '{"id": "<A3 核准的 ID>"}'
+git -C D:/claudex-m1/demo diff
+```
+
+`get` 的 `version` 應等於 `rev-parse HEAD`，與 A4 會話二回報的值相同。
+
+### 7.5 手動代跑提煉（僅在擁有者同意時）
+
+只有排程任務失敗且擁有者明說「請 Claude 手動代跑」時才執行。工作目錄必須是排程資料夾（在 demo 內執行會被拒絕）：
+
+```sh
+cd C:/Users/User/.claudex/scheduled && "$PY" -I -m claudex --config "$CFG" distill-next --json '{"limit": 5}'
+cd C:/Users/User/.claudex/scheduled && "$PY" -I -m claudex --config "$CFG" distill-submit --file - <<'CLAUDEX_EOF'
+{"job": "<q- 工作 ID>", "output": <依 schema 產生的 JSON>}
+CLAUDEX_EOF
+```
+
+這會讓節錄進入 Claude 自己的會話紀錄（與排程會話的取捨相同）。產生的候選在證據中標為「手動代跑」，不算探測 13 或排程任務的證據。
+
+## 8. 對照：每一步對應的驗收項目
+
+| 步驟 | S1／探測 | 矩陣列 |
+|---|---|---|
+| A1 P1、等待、A2 | S1.2；探測 2（2.1.330 上重確認） | CC-02、CC-07 |
+| A1 P2、P3、P5 | S1.4 | CC-04 |
+| A1 `/compact`、6.2 `/compact` 後立刻結束、6.4 | S1.3；探測 7 | CC-03、CC-07 |
+| 3.2 | 探測 13 | CC-10 |
+| A3 | S1.5；CASE-05 | CASE-05、CC-09 |
+| A4 | S1.6；探測 10（部分） | CC-05 |
+| 6.1 | 探測 6 | CC-06 |
+| 6.2 | 探測 8 | CC-03 |
+| 6.3 | 探測 15 | — |
+
+不在本腳本內、仍待後續的項目：S1.5 的「會話中途停用條目後只收到已不再適用」、5.3 底線的測試字串隱私掃描（A6 由 Claude 對證據資料夾執行）、探測 10 的其他載入方式、5.4 價值測試。
