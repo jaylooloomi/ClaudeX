@@ -7,7 +7,7 @@
 - 程式版本：`m1a-storage-foundation` 分支。依 07 加入 Claude Code adapter、hooks 擷取、排程提煉，以及避開 MSIX 重導向的預設根目錄；11-29 缺口逐項處理（[缺口處理狀態](gaps-status-2026-11-30.md)）。
 - 完整測試：HEAD `545da02` 單獨執行 345 個測試全部通過（約 18 分鐘，[首次使用者實測 8.2 節](first-use-test-2026-12-01.md#82-完整測試結果)）。11-28 的 39 項是當時的數字。
 - M1 預驗收：沙盒模擬與無人值守的實機檢查通過，實機安裝已切換為排程提煉，Code 分頁排程任務 `claudex-distill` 每小時執行。到 12-01 01:13Z 共 14 次成功，但佇列一直是空的，還沒有提煉過真實工作（[M1 預驗收報告](acceptance-m1-preflight-2026-11-30.md#5-2026-12-01-更新)）。
-- S2.6：Windows 重跑檢索量測，10,000 條暖查詢 p95 124.49 ms，三種規模的完全相符查詢都 `passed: true`；這次執行不含寬鬆查詢，S2.6 要等 BENCH-1 重跑後才能整體判定（見「檢索效能」）。
+- S2.6：Windows 重跑檢索量測，10,000 條暖查詢 p95 124.49 ms，三種規模的完全相符查詢都 `passed: true`；12-01 在安靜的 Windows 重跑含寬鬆查詢的量測（`b6aaf76`），三種規模都 `passed: true`，10,000 條暖查詢 p95 完全相符 114.52 ms、寬鬆 223.15 ms，S2.6 在 Windows 通過（BENCH-1）。
 - 首次使用者實測：65 個案例預測先鎖定，60 個符合、5 個不符，判定為產品缺陷的 0 個；文件與易用性建議已處理並重測（[首次使用者實測](first-use-test-2026-12-01.md)）。
 - 非功能需求核對：[2026-11-30 核對](nfr-check-2026-11-30.md)。
 
@@ -23,7 +23,7 @@
 | CASE-05 | 在 Code 分頁的同一會話確認核准後的下一個動作照新版 |
 | HOST-06、HOST-08、CASE-03 | 授權暫改 Claude Desktop 的 MCP 設定；Antigravity 首次登入；宿主輪替 |
 | S2.4、CASE-02 | 跨宿主實際執行原型與估算任務（[M4 擁有者實測套件](m4-owner-kit.md#跨宿主的兩種任務s24)） |
-| BENCH-1 | 在安靜的 Windows 重跑含寬鬆查詢的量測；`benchmarks/results.json` 重產需下載 tiktoken，須擁有者同意 |
+| `benchmarks/results.json` | 重產需下載 tiktoken，須擁有者同意（BENCH-1 的 Windows 重跑已在 12-01 通過） |
 | RESTORE-10、GIT-06、GIT-07、CASE-01 | 提供乾淨 Windows VM；授權私有 GitHub／Forgejo 合成測試庫 |
 | HOST-07 | 以自己的 Codex 登入重跑，補存模型會話紀錄 |
 | CASE-12、CASE-07 | M4 真人實測、計時與評分 |
@@ -118,7 +118,7 @@ S2.6 的 Windows 重跑（原始輸出 `D:/claudex-m1/evidence/bench-windows.jso
 | 1,000 | 128.66 ms | 837.01 ms | 278.63 ms | 99.82% |
 | 10,000 | 124.49 ms | 6,334.75 ms | 272.21 ms | 99.98% |
 
-三種規模都只回傳標註條目、無答案查詢為空，`passed: true`，完全相符查詢符合 07 S2.6 的門檻。07 S2.6 依 `benchmarks/README.md` 預先宣告的門檻，其中也包括寬鬆查詢，所以 S2.6 還不能整體判定通過。這份輸出沒有 `loose` 區段，是寬鬆查詢量測（`e3c533e`、`6b56349`）加入前的版本產生的；11-30 在有其他測試同時執行的本機量到 10,000 條寬鬆查詢暖查 p95 仍超過 250 ms，須擁有者在安靜的 Windows 重跑（BENCH-1）。
+三種規模都只回傳標註條目、無答案查詢為空，`passed: true`，完全相符查詢符合 07 S2.6 的門檻。07 S2.6 依 `benchmarks/README.md` 預先宣告的門檻，其中也包括寬鬆查詢，所以 S2.6 還不能整體判定通過。這份輸出沒有 `loose` 區段，是寬鬆查詢量測（`e3c533e`、`6b56349`）加入前的版本產生的；11-30 在有其他測試同時執行的本機量到 10,000 條寬鬆查詢暖查 p95 仍超過 250 ms，須擁有者在安靜的 Windows 重跑（BENCH-1）。12-01 重開機後在安靜的 Windows 於 `b6aaf76` 重跑：三種規模都 `passed: true`，10,000 條暖查詢 p95 完全相符 114.52 ms、寬鬆 223.15 ms，寬鬆查詢傳回的 ID 與預期相同，S2.6 在 Windows 通過（`D:/claudex-m1/evidence/bench-windows-loose-1201.json`）。
 
 ## 傳輸與備份的原始紀錄
 

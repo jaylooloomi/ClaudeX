@@ -33,7 +33,7 @@
 | SRCH-1 | 先前已修正 | d0284b5 OverflowError 轉為 ValueError，MCP 伺服器不退出 |
 | MCP-3 | 已修正 | 182eb01 唯讀模式改用不要求 `propose` 的說明 |
 | MCP-2 | 已修正 | 3c81d29 協商 2025-03-26 時支援批次，其他版本明確拒絕 |
-| BENCH-1 | 已修正（門檻需要擁有者） | e3c533e、6b56349、7641647 補寬鬆查詢量測並優化排序；10,000 條寬鬆查詢在本機（同時有其他測試）暖查詢 p95 仍超過 250 ms，須擁有者在安靜的 Windows 重跑；`benchmarks/results.json` 重產需下載 tiktoken，須擁有者同意 |
+| BENCH-1 | 已修正（2026-12-01 Windows 通過） | e3c533e、6b56349、7641647 補寬鬆查詢量測並優化排序；12-01 重開機後在安靜的 Windows 於 `b6aaf76` 重跑（不含 tokenizer），三種規模都 `passed: true`，10,000 條暖查詢 p95：完全相符 114.52 ms、寬鬆 223.15 ms，寬鬆查詢傳回的 ID 與預期五筆相同（`D:/claudex-m1/evidence/bench-windows-loose-1201.json`）；`benchmarks/results.json` 重產需下載 tiktoken，仍待擁有者同意 |
 | RO-1 | 先前已修正 | 752a159 每個程序保留一份索引，只刷新變動的主題 |
 | IDX-1 | 先前已修正 | 752a159 損壞索引自動重建，被鎖住的檔案只回報不刪除 |
 
