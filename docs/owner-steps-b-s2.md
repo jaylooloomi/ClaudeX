@@ -119,21 +119,23 @@ PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
 cd D:/claudex-m1/evidence/stage-b
 H=antigravity
 "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > replan-$H.json
-rm -f apply-$H.json
+rm -f apply-$H.json applied-$H.json
 "$PY" -I -B -c "import json,sys;h=sys.argv[1];p=json.load(open(f'replan-{h}.json'));q=json.load(open('plan-claude-desktop.json'));i=json.load(open(f'inputs/{h}.json'));assert p['ok'] and p['stdio']==q['stdio'] and [r['status'] for r in p['items']]==['ready'],p;i['plan_id']=p['plan_id'];json.dump(i,open(f'apply-{h}.json','w'),indent=2);print('plan_id',p['plan_id'])" $H \
   && "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-apply --file apply-$H.json > applied-$H.json; echo exit=$?
+"$PY" -I -c "import json,sys,os;f=sys.argv[1];t=open(f,encoding='utf-8').read() if os.path.exists(f) else '';[print('item',r['id'],r['status'],r.get('reason','')) for r in json.loads(t)['items']] if t.strip() else print('no apply result: read the error printed above')" applied-$H.json
 "$PY" -I -B -m claudex --repo D:/claudex-m1/pool adapter-plan --file inputs/$H.json > recheck-$H.json; grep '"status"' recheck-$H.json
 ```
 
 逐步預期（`PY`、`cd`、`H` 三行之後）：
 
 1. 重新預覽，產生 `replan-$H.json`，沒有錯誤訊息。
-2. 刪掉上一輪留下的套用輸入，避免誤用舊的 `plan_id`。
+2. 刪掉上一輪留下的套用輸入與結果，避免誤用舊的 `plan_id` 或看到舊結果。
 3. 先核對：計畫 `ok`、啟動指令與第 2 節相同、唯一的項目是 `ready`；都符合才寫出帶 `plan_id` 的 `apply-$H.json`、印出 `plan_id`，並接著套用。任何一項不符會印出 `AssertionError` 與計畫內容，不會套用，最後印出非 0 的 `exit=`；這時停下，把輸出給 Claude 看。
    套用成功：印出 `exit=0`；`applied-$H.json` 有 `"ok": true`、項目 `"status": "installed"`、`"backup"` 指向 `C:\Users\User\.claudex\restore\backups\<原檔 sha256>`。
+   套用結果寫在 `applied-$H.json`，不會印在畫面上；`echo exit=` 的下一行會印出每個項目的摘要。成功是 `item <id> installed`。單一項目失敗時（例如 `destination changed; preview again`）畫面上只有 `exit=1`，原因在 `item <id> failed <原因>` 這一行。若印出 `no apply result`，表示套用沒有開始（核對沒過，或 `review a fresh plan` 這類錯誤），原因在它上面的錯誤訊息。
 4. 再預覽：印出 `"status": "satisfied"`，表示設定已是計畫的樣子，重跑不會再改。
 
-失敗時：
+失敗時（訊息出現在 `item … failed` 那一行，或畫面上的錯誤訊息）：
 
 | 訊息 | 原因與處理 |
 |---|---|
