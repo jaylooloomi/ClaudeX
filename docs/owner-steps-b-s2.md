@@ -322,8 +322,18 @@ cd D:/claudex-m1/s2/codex-s23 && py -3 -m unittest -v && wc -l calc.py
 
 照 [M4 擁有者實測套件](m4-owner-kit.md#跨宿主的兩種任務s24)。那套用自己的合成記憶庫 `D:\s24-trial\pool`，所以估算那一邊的宿主要暫時改指向它。以 Antigravity 為例：
 
+先建立合成記憶庫與任務資料夾（`D:/s24-trial` 必須還不存在）：
+
 ```bash
-python -B acceptance/prototype.py prepare D:/s24-trial      # 在 ClaudeX checkout 執行
+cd D:/git/claudex && python -B acceptance/prototype.py prepare D:/s24-trial
+```
+
+- 成功：印出一個 JSON，含 `"pool": "D:\\s24-trial\\pool"`、`"tasks"`（`prototype`、`estimate` 兩個資料夾）與 `"hosts"`。
+- 失敗：`can't open file`（不在 `D:/git/claudex`）、`prototype: use a new folder`（`D:/s24-trial` 已存在，改用新資料夾名，下面的路徑一起改）。這時不要往下做。
+
+成功後再把 Antigravity 換到合成記憶庫（同一個 Git Bash 視窗，`PY` 要先照第 6 節開頭設定）：
+
+```bash
 cd D:/claudex-m1/evidence/stage-b
 printf '{"host": "antigravity", "config": "C:/Users/User/.gemini/config/mcp_config.json", "scopes": ["global"], "read_only": false}\n' > inputs/antigravity-s24.json
 switch() {  # 用法：switch 記憶庫 輸入檔；只接受 upgrade，啟動指令的 --repo 必須是給定的記憶庫
@@ -335,7 +345,7 @@ switch() {  # 用法：switch 記憶庫 輸入檔；只接受 upgrade，啟動�
 switch D:/s24-trial/pool inputs/antigravity-s24.json
 ```
 
-預期：印出 `plan_id`、套用結果 `"status": "installed"` 與 `exit=0`（受管項目從主記憶庫換成 `D:\s24-trial\pool`）。之後重啟 Antigravity。`prototype\` 在 Code 分頁開，`estimate\` 在 Antigravity 開，照套件文件做完後執行 `python -B acceptance/prototype.py verify D:/s24-trial`。
+預期：印出 `plan_id`、套用結果 `"status": "installed"` 與 `exit=0`（受管項目從主記憶庫換成 `D:\s24-trial\pool`）。之後重啟 Antigravity。`prototype\` 在 Code 分頁開，`estimate\` 在 Antigravity 開，照套件文件做完後執行 `cd D:/git/claudex && python -B acceptance/prototype.py verify D:/s24-trial`。
 
 - 通過：`auto_passed: true`，且你確認 `owner_pending` 各項，以及兩條教訓分別由 Claude Code 與 Antigravity 寫回。
 - 失敗：`auto_passed: false`（看 `tasks` 裡哪一項失敗）。
