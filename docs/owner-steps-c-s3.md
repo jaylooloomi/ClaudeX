@@ -9,7 +9,7 @@
 
 | 誰 | 做什麼 |
 |---|---|
-| 擁有者 | 建 VM、裝 Windows 與五樣軟體；建 GitHub、Forgejo 帳號與私人 repo；在主機與 VM 上用 Git 自己的登入視窗登入一次；登入四個宿主；S3.5 時拔掉、接回 VM 網路；把第 3–8 節的寫入指令貼到**一般 PowerShell** 執行 |
+| 擁有者 | 建 VM、裝 Windows 與 1.3 列的軟體；建 GitHub、Forgejo 帳號與私人 repo；在主機與 VM 上用 Git 自己的登入視窗登入一次；登入四個宿主；S3.5 時拔掉、接回 VM 網路；把第 3–8 節的寫入指令貼到**一般 PowerShell** 執行 |
 | Claude | 在 VM 的 Code 分頁跑預覽與核對（`hosts`、`restore-plan`、`adapter-plan`、`get`、`health`、`status`），讀輸出判定成功或失敗，整理證據 |
 
 - **權杖、密碼、私鑰一律不貼給 Claude**，也不寫進任何 JSON、指令或遠端網址。網址只寫 `https://github.com/<帳號>/<repo>.git` 這種目的地。登入由 Git for Windows 內建的 Git Credential Manager（瀏覽器視窗）或 SSH agent 處理。
@@ -32,7 +32,7 @@
 
 ## 1. 乾淨 Windows VM（C1）
 
-07 S3.2 的條件：全新安裝的 Windows，只預裝 Python 3.11 以上、Git 與四個宿主（Claude Desktop 含 Code 分頁、Codex、Antigravity；Claude Desktop 聊天與 Code 分頁是同一個 app）。
+07 S3.2 的條件：全新安裝的 Windows，只預裝 Python 3.11 以上、Git 與四個宿主（Claude Desktop 含 Code 分頁、Codex、Antigravity；Claude Desktop 聊天與 Code 分頁是同一個 app）。Codex 是 npm 套件，要先有 Node.js；Node.js 算 Codex 這個宿主的前置需求，不是 ClaudeX 的（見 1.3 與第 10 節）。
 
 ### 1.1 在主機開啟 Hyper-V（Windows 10 Pro 內建）
 
@@ -80,7 +80,7 @@
 
 3. 照畫面裝完 Windows。帳號可以用本機帳號或 Microsoft 帳號，之後步驟都假設使用者資料夾是 `C:\Users\<VM 使用者>`。
 
-### 1.3 VM 內只裝五樣東西
+### 1.3 VM 內只裝這些東西
 
 在 VM 裡依序安裝，安裝器選項用預設值，下面特別註明的除外：
 
@@ -89,7 +89,8 @@
 | Python 3.11 以上 | python.org 的 Windows installer | 勾選「Add python.exe to PATH」 |
 | Git for Windows | git-scm.com | 換行設定保留預設（Checkout Windows-style, commit Unix-style）；Credential Manager 保留預設開啟 |
 | Claude Desktop | claude.ai/download | 登入自己的帳號；Code 分頁要能開 |
-| Codex | 跟主機相同的安裝方式 | 記下 `codex --version` 的版本號，第 4 節要用 |
+| Node.js（只為了 Codex） | nodejs.org 的 Windows installer（LTS 版） | 主機的 Codex 是 npm 套件，跑在 Volta 管理的 Node.js 24.13.0 上；VM 不必裝 Volta，直接裝 Node.js 即可。記下 `node --version` |
+| Codex | 在 VM 的一般 PowerShell 執行 `npm install -g @openai/codex` | 記下 `codex --version` 的版本號，第 4 節要用 |
 | Antigravity | antigravity.google | 完成首次登入 |
 
 不要安裝 ClaudeX、不要複製主機的任何設定資料夾。宿主登入是擁有者的事，Claude 不經手。
@@ -103,14 +104,16 @@
 | `python --version` | `Python 3.11.x` 或更新 | 找不到指令，或開出 Microsoft Store → 重裝 Python 並勾選 PATH |
 | `git --version` | `git version 2.x.windows.y` | 找不到指令 |
 | `git config --show-origin --get core.autocrlf` | `file:C:/Program Files/Git/etc/gitconfig  true` | 其他值也能用，但請記下；之後不要再改 |
-| `codex --version` | 一個版本號 | 找不到指令 → 確認 Codex 安裝方式與 PATH |
+| `node --version` | `v` 開頭的版本號，例如 `v24.x.y` | 找不到指令 → 重裝 Node.js 後重開 PowerShell |
+| `npm ls -g @openai/codex` | 第一行是 npm 的資料夾，下一行含 `@openai/codex@<版本>`（主機是 `0.164.0`） | 出現 `(empty)` → 重跑 `npm install -g @openai/codex` |
+| `codex --version` | 一個版本號 | 找不到指令 → 確認 `npm config get prefix` 的資料夾在 PATH 裡，重開 PowerShell |
 | `Get-AppxPackage *Claude* \| Select-Object Name, Version` | 一筆 Claude，版本號 | 沒有輸出 |
 | `Test-Path $env:USERPROFILE\.claudex` | `False` | `True` 表示不是乾淨環境 |
 | `Get-ChildItem $env:USERPROFILE\.claude -ErrorAction SilentlyContinue \| Select-Object Name` | 只有 Code 分頁首次啟動產生的檔案，沒有 `projects` 底下的舊對話 | 出現從別處複製來的資料夾 |
 
 ### 1.5 建立「乾淨」檢查點
 
-五樣都裝好、宿主都登入後，在主機的系統管理員 PowerShell：
+上面都裝好、宿主都登入後，在主機的系統管理員 PowerShell：
 
 ```powershell
 Checkpoint-VM -Name ClaudeX-S3 -SnapshotName "s3-clean"
@@ -628,3 +631,4 @@ cx $B sync @{push = $true; expected_remote = $R}
 - 證據存在 VM 的 `C:\claudex-evidence\` 與主機的 `D:\claudex-s3\evidence\`：1.4 的基準輸出、每一節貼上的指令與完整輸出（`Start-Transcript -Path <檔名>` 開始、`Stop-Transcript` 結束）、GitHub 與 Forgejo 網頁上 commit 清單的截圖（截圖只當輔助，判定以指令輸出為準）。
 - 證據裡不得出現權杖或密碼。Claude 整理前會先搜尋 `ghp_`、`github_pat_`、`token`、`password` 等字樣，有就停下請擁有者處理。
 - 有任何一項失敗或受阻（例如某宿主版本無法取得），逐項記下版本與限制，該項列為未通過（07 底線 7）。
+- 「乾淨」的證據要寫明 VM 除了 Python、Git 與四個宿主之外，還多了 Node.js：它是 Codex 的執行環境，ClaudeX 本身不需要也不呼叫 Node.js。1.4 的 `node --version` 輸出要一起留下。
