@@ -14,7 +14,7 @@
 
 | 檔案 | 內容與欄位 | 來源（操作腳本） |
 |---|---|---|
-| `environment.json` | `kind`；`date`；Claude Desktop 版本；Code 分頁 Claude Code 版本（內建資料夾名稱）；`hooks.json` 的 sha256 與 `mode`、`distiller`、`verified_version`；runtime 快照 commit；ClaudeX 分支與 commit；記憶庫 HEAD（開始與結束）；demo 專案 HEAD | 0、7.1 |
+| `environment.json` | `kind`；`date`；Claude Desktop 版本；Code 分頁 Claude Code 版本（內建資料夾名稱）；會話使用的模型；`hooks.json` 的 sha256 與 `mode`、`distiller`、`verified_version`；runtime 快照 commit；ClaudeX 分支與 commit；記憶庫 HEAD（開始與結束）；demo 專案 HEAD | 0、7.1 |
 | `hook-status/<步驟>.json` | 每次 `hook-status` 的完整輸出，檔名為步驟，例如 `00-before.json`、`a1-after.json`、`a2-after-run.json`、`a3-after.json`、`a5-6.1.json` | 7.1 |
 | `hook-log.jsonl` | hook 紀錄中本次操作時段的行，原樣複製（只有事件、雜湊、代碼、事件檔名、耗時與版本） | 7.2 |
 | `queue.json` | 每個停放工作與收據一列：佇列記錄的 `job`、`kind`（`stop`／`handoff`／`correction`）、`gate`、`scope`、`queued_at`，以及 `events[]` 的 `event`、`at`、`trigger`、`reason`；收據的 `status`、`code`、`candidates`（`cc-` ID）、`rejected`、`at`；**不含** `transcript` | 7.2 |

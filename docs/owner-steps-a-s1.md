@@ -49,6 +49,7 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 - 權限模式照平常使用即可；遇到工具核准提示就核准（這些是 demo 專案內的編輯與測試）。
 - 每段提示都用「原文照貼」：中文標點、空格都照抄。改寫會改變糾正分類的結果。
 - 記下每一步的大約時間（台北時間到分鐘即可），回報給 Claude。Claude 依時間對照 hook 紀錄。
+- 模型：`~/.claude/settings.json` 目前預設 `haiku`。驗收時在 Code 分頁的模型選單選平常工作用的模型（例如 Opus 或 Sonnet），整個階段 A 都用同一個，並把模型名稱回報給 Claude，記進證據的 `environment.json`。
 
 ### 1.3 回報方式
 
