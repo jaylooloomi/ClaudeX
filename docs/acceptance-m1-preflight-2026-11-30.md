@@ -89,7 +89,7 @@
 ### 5.3 排程任務 claudex-distill
 
 - Claude app Code 分頁的排程任務 `claudex-distill`（標題「ClaudeX 排程提煉」），排程為每小時第 13 分，啟用中。提示依[排程提煉](scheduled-distill.md#排程任務)。
-- 執行紀錄：到 2026-12-01 01:13Z 共 14 次，第一次 2026-11-30 12:12Z，全部 succeeded，每次 13–19 秒。有摘要的各次都回報 `jobs` 為空、`remaining` 0、沒有送件。佇列一直是空的，原因是還沒有任何允許清單內的 Code 分頁會話被擷取（`D:/claudex-m1/demo` 尚未有擁有者的會話）。所以這 14 次只證明排程任務會按時啟動並執行兩個指令，**還沒有提煉過任何真實工作**。
+- 執行紀錄：到 2026-12-01 01:13Z 共 14 次，第一次 2026-11-30 12:12Z，全部 succeeded，每次約 13–19 秒（啟動到最後活動）。14 次中有 7 次留下摘要，都回報佇列沒有待處理工作、沒有送件；其中 2 次明列 `jobs` 為空，4 次明列 `remaining` 0。佇列一直是空的，原因是還沒有任何允許清單內的 Code 分頁會話被擷取（`D:/claudex-m1/demo` 尚未有擁有者的會話）。所以這 14 次只證明排程任務會按時啟動並執行兩個指令，**還沒有提煉過任何真實工作**。
 - Claude Dispatch 正分批停用（support.claude.com 文章 13947068）：停止的是在 Dispatch 建立、留在本機的排程，Claude Code Remote Control 明確不受影響；`claudex-distill` 是在 Code 分頁建立的排程任務，不是 Dispatch 建立的，不受影響。
 
 ### 5.4 仍待擁有者
