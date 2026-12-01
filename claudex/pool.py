@@ -554,14 +554,22 @@ def _promote(repo, row, context):
     return _public(row)
 
 
+def _warnings(item):
+    """Why a candidate cannot be approved yet, as propose and review-plan show it; empty when it can."""
+    try:
+        promotable(item)
+    except ValueError as exc:
+        return [f"not approvable yet: {exc}; revise it with rebase before approving"]
+    return []
+
+
 def _propose(repo, context, args):
     """Propose takes drafts (design: promotability is checked at approval); a reply warns when one cannot pass yet."""
     result = _submit(repo, context, args)
     if result.get("status") in {"pending", "returned"}:
-        try:
-            promotable(validate(args["entry"]))
-        except ValueError as exc:
-            result["warnings"] = [f"not approvable yet: {exc}; revise it with rebase before approving"]
+        warnings = _warnings(validate(args["entry"]))
+        if warnings:
+            result["warnings"] = warnings
     return result
 
 
@@ -845,6 +853,10 @@ def _card(repo, row, context):
             "base_diff": view["base_diff"], "revise": _revise(view)}
     if row.get("conflict"):
         card["conflict"] = row["conflict"]
+    # FU-21: the same "not approvable yet" warnings propose gave, for an owner reviewing someone else's candidate.
+    warnings = _warnings(row["entry"])
+    if warnings:
+        card["warnings"] = warnings
     return _shown(card)
 
 

@@ -32,7 +32,7 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 | `return`、`reject` | 提供 `event_id` 與 `why`，留下處置理由。退回後可修訂，拒絕會關閉候選。 |
 | `rebase` | 先讀 `preview` 的三方差異，送入 `event_id`、`digest`，可附修訂後的完整 `entry`。維持同一 ID。取得新預覽，再核准。 |
 | `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
-| `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；不可見字元以 `\uXXXX` 顯示。另列未列管 commit 與自動提升。 |
+| `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。另列未列管 commit 與自動提升。 |
 | `review` | `{"decisions":[{"event_id","decision","digest","why"}]}`，`decision` 為 `approve`、`return`、`reject` 或 `skip`，依序處理；`return` 與 `reject` 需附 `why`。見下方「批次審查」。 |
 
 Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#版面遷移)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。

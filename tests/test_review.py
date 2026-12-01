@@ -233,6 +233,17 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(pool._load(pool._record(self.repo, "fix-gamma-2"))["status"], "pending")
         self.assertTrue(result["ok"])
 
+    def test_review_plan_cards_carry_the_propose_warnings(self):
+        # FU-21: an owner reviewing someone else's candidate sees "not approvable yet" before deciding.
+        incomplete = self.propose("method-draft", entry("handoff", "handoff", type="method"))
+        self.propose("draft", entry("draft", "draft", type="unclassified"))
+        self.propose("ready", entry("ready", "ready"))
+        cards = self.cards(self.run_action("review-plan"))
+        self.assertEqual(cards["method-draft"]["warnings"], incomplete["warnings"])
+        self.assertIn("`method` object", cards["method-draft"]["warnings"][0])
+        self.assertTrue(cards["draft"]["warnings"][0].startswith("not approvable yet: classification required"))
+        self.assertNotIn("warnings", cards["ready"])
+
     def test_return_reject_skip_stale_and_refusals(self):
         for name in ("one", "two", "three", "four"):
             self.propose(name, entry(name, name))
