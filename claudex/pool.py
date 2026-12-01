@@ -607,7 +607,16 @@ def _warnings(item):
 
 def _separators(item):
     """FU-12: a note, not a refusal, when text fields hold U+2028/U+2029; names the fields, never the text."""
-    fields = sorted(k for k, v in item.items() if isinstance(v, str) and ("\u2028" in v or "\u2029" in v))
+    def marked(value):
+        return isinstance(value, str) and ("\u2028" in value or "\u2029" in value)
+
+    fields = set()
+    for key, value in item.items():
+        if marked(value) or (key in {"tags", "links"} and isinstance(value, list) and any(map(marked, value))):
+            fields.add(key)
+        elif key in {"method", "code_ref"} and isinstance(value, dict):
+            fields.update(f"{key}.{name}" for name, text in value.items() if marked(text))
+    fields = sorted(fields)
     if not fields:
         return []
     return [f"{', '.join(fields)} hold U+2028 or U+2029 line separators; they are kept as written (topic front "

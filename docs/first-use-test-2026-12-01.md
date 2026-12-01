@@ -593,5 +593,5 @@
 | 分類提示列出十二種類型名稱；approve 的錯誤補上「revise it with rebase」（FU-19） | 已完成 | ed20699 |
 | feedback 欄位超長時直接說上限（FU-29） | 已完成。所有文字欄位超長時都回「<欄位> is longer than N characters; shorten it」；型別不對仍是「invalid <欄位>」 | ed20699 |
 | runtime root 與 checkout 衝突時指出衝突的位置（FU-65） | 部分完成。訊息說是 checkout、執行中的產品還是記憶庫，以及是「在裡面」還是「包住它」；不回顯路徑 | 811cca5 |
-| 正文含 U+2028/2029 時 propose 給不阻擋的 warning（FU-12） | 已完成。`warnings` 列出含這兩個字元的欄位名稱，不回顯內容 | ed20699 |
+| 正文含 U+2028/2029 時 propose 給不阻擋的 warning（FU-12） | 已完成。`warnings` 列出含這兩個字元的欄位名稱，不回顯內容；巢狀欄位（`method.*`、`tags`／`links` 項目、`code_ref.symbol`）也一併檢查 | ed20699（巢狀欄位為審查後補上） |
 | 說明與 `<動作> --help` 行尾一致；文件錨點避免中文標題（FU-01） | 已完成。全域說明與 `--version` 改為 LF；CLI 與錯誤訊息指到的文件段落都加了 ASCII 的 `<a id>` 錨點，文件之間的對應連結也一併改用 | 46923e4 |

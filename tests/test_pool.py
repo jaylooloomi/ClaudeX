@@ -340,6 +340,19 @@ class PoolTest(unittest.TestCase):
         self.assertNotIn("第一段", notes[0])
         self.assertFalse(any(w.startswith("not approvable yet") for w in reply["warnings"]))
         self.assertNotIn("warnings", self.host_propose("plain", entry(id="plain", body="No separators.")))
+        # Nested text counts too: method fields, tags and links items.
+        method = {k: "synthetic " + k for k in pool.METHOD}
+        field = sorted(pool.METHOD)[0]
+        method[field] = "first second"
+        nested = self.host_propose("sep-nested", entry(id="sep-nested", type="method", method=method,
+                                                       tags=["a b"], links=["plain"]))
+        self.assertEqual(nested["status"], "pending")
+        notes = [w for w in nested.get("warnings", []) if "U+2028" in w]
+        self.assertEqual(len(notes), 1, nested.get("warnings"))
+        self.assertIn(f"method.{field}", notes[0])
+        self.assertIn("tags", notes[0])
+        self.assertNotIn("links", notes[0])
+        self.assertNotIn("first", notes[0])
 
     def test_long_fields_say_the_limit(self):
         # FU-29: a value over the field limit says how long it may be instead of a bare "invalid".
