@@ -619,7 +619,8 @@ def _separators(item):
     fields = sorted(fields)
     if not fields:
         return []
-    return [f"{', '.join(fields)} hold U+2028 or U+2029 line separators; they are kept as written (topic front "
+    verb = "holds" if len(fields) == 1 else "hold"
+    return [f"{', '.join(fields)} {verb} U+2028 or U+2029 line separators; they are kept as written (topic front "
             "matter and review-plan show them escaped as \\u2028/\\u2029); replace them with a line break if "
             "that was meant"]
 

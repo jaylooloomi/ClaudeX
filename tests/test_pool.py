@@ -353,6 +353,8 @@ class PoolTest(unittest.TestCase):
         self.assertIn("tags", notes[0])
         self.assertNotIn("links", notes[0])
         self.assertNotIn("first", notes[0])
+        single = self.host_propose("sep-one", entry(id="sep-one", body="第一段 第二段"))
+        self.assertIn("body holds U+2028", [w for w in single["warnings"] if "U+2028" in w][0])
 
     def test_long_fields_say_the_limit(self):
         # FU-29: a value over the field limit says how long it may be instead of a bare "invalid".
