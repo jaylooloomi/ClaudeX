@@ -146,6 +146,50 @@ class FirstUseMessageTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["next"], {"source_index": 1, "offset": 0})
 
+    def test_repo_pointing_at_a_file_is_refused_before_staging(self):  # FU-03
+        target = self.root / "pool.txt"
+        target.write_text("synthetic", encoding="utf-8")
+        for args in (("init",), ("connect", "--json", json.dumps({"remote": str(self.root / "remote.git"),
+                                                                   "private_confirmed": True}))):
+            err = self.refused("--repo", str(target), *args)
+            self.assertIn("the target is a file, not a folder; choose an empty or new folder", err)
+            self.assertNotIn("pool.txt", err)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["pool.txt"])
+
+    def test_file_argument_that_is_a_folder_or_unreadable(self):  # FU-17
+        self.init()
+        folder = self.root / "decisions-folder"
+        folder.mkdir()
+        err = self.refused("--repo", str(self.repo), "pending", "--file", str(folder))
+        self.assertIn("the --file path is a folder or cannot be read", err)
+        self.assertNotIn("decisions-folder", err)
+
+    def test_utf16_without_bom_gets_the_encoding_hint(self):  # FU-59
+        self.init()
+        bare = self.root / "args.json"
+        bare.write_bytes(json.dumps({"query": "x"}).encode("utf-16-le"))
+        err = self.refused("--repo", str(self.repo), "search", "--file", str(bare))
+        self.assertIn("not UTF-8", err)
+        self.assertNotIn("not valid JSON", err)
+        err = self.refused("--repo", str(self.repo), "search", "--file", "-", data=bare.read_bytes())
+        self.assertIn("stdin is not UTF-8", err)
+
+    def test_explicit_config_that_does_not_exist_says_so(self):  # FU-43
+        err = self.refused("hook-status", "--config", str(self.root / "elsewhere" / "hooks.json"))
+        self.assertIn("the --config path does not exist", err)
+        self.assertNotIn("not installed", err)
+        self.assertNotIn("elsewhere", err)
+
+    def test_missing_pool_suggests_init_and_connect_without_remote_is_clear(self):  # FU-54
+        err = self.refused("--repo", str(self.repo), "pending")
+        self.assertIn("run init", err)
+        self.init()
+        err = self.refused("--repo", str(self.repo), "connect", "--json",
+                           json.dumps({"remote": str(self.root / "remote.git"), "private_confirmed": True}))
+        self.assertIn("has no remote", err)
+        self.assertIn("remote-preview", err)
+        self.assertNotIn("different remote", err)
+
     def test_approve_without_digest_asks_for_the_preview_digest(self):  # FU-54
         self.init()
         code, _, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",

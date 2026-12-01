@@ -220,6 +220,14 @@ def parse_revision(value):
     return name, sha
 
 
+def _not_utf8(opts):
+    # The hint follows the source: a named file needs re-saving; a pipe usually carries the shell's encoding.
+    if opts.file == "-":
+        return ValueError("stdin is not UTF-8 (the pipe's encoding, as in Windows PowerShell, is UTF-16 or a "
+                          "legacy code page); write the JSON to a UTF-8 file and pass it with --file PATH")
+    return ValueError("the --file content is not UTF-8 (UTF-16 or a legacy code page?); save the file as UTF-8")
+
+
 def read_arguments(opts):
     # FU-17, FU-58: say what is wrong with the input and how to pass it, never echoing the path or the text.
     try:
@@ -231,13 +239,15 @@ def read_arguments(opts):
             raw = opts.json if opts.json is not None else "{}"
     except FileNotFoundError:
         raise ValueError("the --file path was not found; check it, or use --file - to read stdin") from None
+    except OSError:
+        # A folder (PermissionError on Windows, IsADirectoryError elsewhere) or a file this user cannot read.
+        raise ValueError("the --file path is a folder or cannot be read; pass a readable JSON file") from None
     except UnicodeDecodeError:
-        # The hint follows the source: a named file needs re-saving; a pipe usually carries the shell's encoding.
-        if opts.file == "-":
-            raise ValueError("stdin is not UTF-8 (the pipe's encoding, as in Windows PowerShell, is UTF-16 or a "
-                             "legacy code page); write the JSON to a UTF-8 file and pass it with --file PATH") from None
-        raise ValueError("the --file content is not UTF-8 (UTF-16 or a legacy code page?); "
-                         "save the file as UTF-8") from None
+        raise _not_utf8(opts) from None
+    if opts.file and "\0" in raw:
+        # FU-59: UTF-16 without a BOM decodes as UTF-8 with a zero byte beside each ASCII character. JSON text never
+        # holds a raw NUL, so give the encoding hint rather than a JSON position.
+        raise _not_utf8(opts)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as error:
@@ -353,6 +363,10 @@ def main(argv=None):
             if args.setdefault(name, value) != value:
                 raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
         if opts.action in CONFIGURED - {"mcp"}:
+            if opts.config is not None and not opts.config.is_file():
+                # FU-43: a given --config that is missing is a wrong path, not a missing installation.
+                raise ValueError("the --config path does not exist or is not a file; check it, or omit --config "
+                                 "to use the installed hooks.json")
             from .runtime import default_root
             args.setdefault("config", str(opts.config or default_root() / "claude-code" / "hooks.json"))
         report = intake(repo) if opts.action in INTAKE else None

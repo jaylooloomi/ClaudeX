@@ -93,7 +93,7 @@ def _proposal(data, event):
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise Refused("encoding", "invalid UTF-8") from None
+        raise Refused("encoding", "not UTF-8 (a legacy code page such as Big5?); save the file as UTF-8") from None
     lines = text.replace("\r\n", "\n").split("\n", 3)
     _require(len(lines) >= 3 and lines[0] == lines[2] == "---", "front-matter",
              "start with a --- line, one line of JSON and a closing --- line")

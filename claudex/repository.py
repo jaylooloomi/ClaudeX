@@ -102,7 +102,9 @@ def require_memory(repo):
     gitdir = repo / ".git"
     if (not gitdir.is_dir() or gitdir.is_symlink() or
             (repo / MARKER).is_symlink() or not (repo / MARKER).is_file()):
-        raise ValueError("a standalone ClaudeX memory repository is required")
+        # FU-54: a folder with no Git data most likely has not been set up yet.
+        hint = "; run init to create one, or check --repo" if not gitdir.exists() else ""
+        raise ValueError("a standalone ClaudeX memory repository is required" + hint)
     if _parse_identity((repo / MARKER).read_bytes()) != _identity(repo):
         raise ValueError("memory repository marker changed")
     return repo
@@ -377,9 +379,17 @@ def _create(repo, args, connect):
             raise ValueError(f"the target folder is {kind} not a ClaudeX memory repository; "
                              "choose an empty or new folder")
         require_memory(repo)
-        if connect and _state(repo) != {"remote": remote, "branch": branch}:
+        state = _state(repo) if connect else None
+        if connect and state is None:
+            # FU-54: connect only fills an empty or new folder; this one already holds a local-only repository.
+            raise ValueError("this folder already holds a memory repository that has no remote; connect only "
+                             "fills an empty or new folder, so add the remote with remote-preview and remote-set")
+        if connect and state != {"remote": remote, "branch": branch}:
             raise ValueError("existing repository has a different remote; preview a remote change")
         return {"repo": str(repo), "version": head(repo), "changed": False}
+    if repo.exists() and not repo.is_dir():
+        # FU-03: refuse before staging; afterwards it would read as a destination that changed during setup.
+        raise ValueError("the target is a file, not a folder; choose an empty or new folder")
     if not repo.parent.is_dir():
         raise ValueError("create the parent directory first")
     # Never leave an incomplete init/clone in the chosen destination.

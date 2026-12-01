@@ -132,6 +132,10 @@ class InboxTest(unittest.TestCase):
         listed = inbox.list_errors(self.repo)
         self.assertEqual(listed["errors"], sorted(report["errors"], key=lambda e: e["file"]))
         self.assertNotIn("Backslashes", json.dumps(listed))
+        # FU-59: a legacy code page (Big5, Latin-1) gets the same cause and fix as --file.
+        legacy = next(e["error"] for e in listed["errors"] if e["file"] == "latin1.md")
+        self.assertIn("not UTF-8", legacy)
+        self.assertIn("save the file as UTF-8", legacy)
         self.assertFalse(any(chr(0x1B) in str(e) or chr(0x202E) in str(e) or "zzzz" in str(e) for e in listed["errors"]))
         self.assertTrue(repository.clean(self.repo))
         # A corrected file is taken in; a removed one is no longer listed.
