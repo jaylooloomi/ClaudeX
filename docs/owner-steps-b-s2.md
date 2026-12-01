@@ -17,7 +17,7 @@
 
 ## 1. 預覽前的確認：`adapter-plan` 不改宿主
 
-從程式確認（`claudex/restore.py` @ `857bd9e`；實機執行環境是 `888acaa` 的快照，這段邏輯相同，見快照的 `restore.py:1258`、`1264`）：
+從程式確認（`claudex/restore.py` @ `857bd9e`；實機執行環境是 `b8bb492` 的快照，它的 `restore.py` 與 `857bd9e` 完全相同，下面的行號直接適用）：
 
 - `dispatch`（1330–1355 行）只有 `-apply` 才取狀態鎖（1348 行），預覽在 1354–1355 行就回傳計畫。所有寫入（`_atomic`、備份、收據、`logs/`）都在這之後。
 - `_state_for`（168–176 行）只算出狀態資料夾路徑，不建立資料夾。
@@ -56,9 +56,11 @@ C:\Users\User\.claudex\runtime\Scripts\python.exe -I -m claudex --repo D:\claude
 
 | 宿主 | 版本（本機讀到） | 預覽 | 會改的內容 |
 |---|---|---|---|
-| Claude Desktop 聊天 | MSIX 6.28899.6.0 | `ready`，`plan_id 5315756a…` | 在 `mcpServers` 末尾加一個 `"claudex"`，既有的 `second-brain`、`filesystem`、`preferences` 等不動。新檔 sha256 `46ff6d47…` |
-| Antigravity | Antigravity IDE 2.5.5（另裝 Antigravity 2.36.0.0、CLI `agy`） | `ready`，`plan_id fe2b5f16…` | 空檔變成 `{"mcpServers": {"claudex": {…}}}`。新檔 sha256 `078cf310…` |
+| Claude Desktop 聊天 | MSIX 6.28899.6.0 | `ready`，`plan_id 6f9081c4…` | 在 `mcpServers` 末尾加一個 `"claudex"`，既有的 `second-brain`、`filesystem`、`preferences` 等不動。新檔 sha256 `46ff6d47…` |
+| Antigravity | Antigravity IDE 2.5.5（另裝 Antigravity 2.36.0.0、CLI `agy`） | `ready`，`plan_id 983633b3…` | 空檔變成 `{"mcpServers": {"claudex": {…}}}`。新檔 sha256 `078cf310…` |
 | Codex | 桌面 OpenAI.Codex 26.1120.6357.0；PATH 上的 `codex` CLI 指向的 Volta 套件已失效，無法執行 | **失敗**：`invalid or conflicting codex configuration; inspect the file`（結束碼 1） | 無（見下） |
+
+（執行環境 `b8bb492`，2026-12-01 重新預覽，證據在 `D:/claudex-m1/evidence/ready-check/`；啟動指令、項目狀態、新檔 sha256 與受管雜湊都和先前相同，只有 `plan_id` 與計畫中的 `module` 路徑隨執行環境改變。）
 
 `plan_id` 會隨設定檔內容變動。Claude Desktop 會自己改寫它的設定檔（例如偏好設定），所以套用前一定要重新預覽，用新的 `plan_id`（第 4 節的指令已包含這一步）。
 
@@ -130,7 +132,7 @@ rm -f apply-$H.json applied-$H.json
 
 1. 重新預覽，產生 `replan-$H.json`，沒有錯誤訊息。
 2. 刪掉上一輪留下的套用輸入與結果，避免誤用舊的 `plan_id` 或看到舊結果。
-3. 先核對：計畫 `ok`、啟動指令與第 2 節相同、唯一的項目是 `ready`；都符合才寫出帶 `plan_id` 的 `apply-$H.json`、印出 `plan_id`，並接著套用。任何一項不符會印出 `AssertionError` 與計畫內容，不會套用，最後印出非 0 的 `exit=`；這時停下，把輸出給 Claude 看。
+3. 先核對：計畫 `ok`、啟動指令與第 2 節相同、唯一的項目是 `ready`；都符合才寫出帶 `plan_id` 的 `apply-$H.json`、印出 `plan_id`，並接著套用。任何一項不符會印出 `AssertionError` 與計畫內容；若第 1 步的預覽本身失敗（畫面上有 `claudex: ...` 訊息），這裡會印出以 `JSONDecodeError: Expecting value` 結尾的錯誤。兩種情況都不會套用，最後印出非 0 的 `exit=`；這時停下，把輸出給 Claude 看。
    套用成功：印出 `exit=0`；`applied-$H.json` 有 `"ok": true`、項目 `"status": "installed"`、`"backup"` 指向 `C:\Users\User\.claudex\restore\backups\<原檔 sha256>`。
    套用結果寫在 `applied-$H.json`，不會印在畫面上；`echo exit=` 的下一行會印出每個項目的摘要。成功是 `item <id> installed`。單一項目失敗時（例如 `destination changed; preview again`）畫面上只有 `exit=1`，原因在 `item <id> failed <原因>` 這一行。若印出 `no apply result`，表示套用沒有開始（核對沒過，或 `review a fresh plan` 這類錯誤），原因在它上面的錯誤訊息。
 4. 再預覽：印出 `"status": "satisfied"`，表示設定已是計畫的樣子，重跑不會再改。
@@ -142,6 +144,7 @@ rm -f apply-$H.json applied-$H.json
 | `destination changed; preview again` | 預覽和套用之間宿主改寫了設定檔（Claude Desktop 常見）。從第 1 步重跑。 |
 | `invalid or conflicting codex configuration` | Codex 前置步驟沒做或沒成功。 |
 | `review a fresh plan; inputs or destination changed` | `plan_id` 過期。從第 1 步重跑。 |
+| `JSONDecodeError: Expecting value` | 第 1 步的預覽失敗，`replan-$H.json` 是空的；原因在它上面的 `claudex:` 訊息（例如 Codex 前置步驟沒做）。 |
 | 執行環境升級過（例如階段 A 換了快照） | 計畫的 `module` 會變，第 3 步的核對仍會通過；但請告知 Claude，第 2 節的數字要更新。 |
 
 **還原**（任一宿主要回到原狀）
@@ -165,7 +168,9 @@ PY=C:/Users/User/.claudex/runtime/Scripts/python.exe
 - 成功：前兩行（你改過的那個）印出 `False`。Codex 那行：方案 A 改回後印出 `['claudex']` 與舊 venv 的路徑（`…/.local/share/claudex/venv/…`），方案 A 不改回印出 `['claudex-v1'] None`，方案 B 印出 `[] None`。
 - 失敗：印出 `JSONDecodeError` 或 `TOMLDecodeError`（多刪或少刪了符號，照錯誤訊息的行號修正後再跑）；或仍印出 `True`、仍看到 `.claudex/runtime` 的路徑（ClaudeX 那段沒刪乾淨）。
 
-**備用：整份換回備份**。只有在設定檔從套用到現在完全沒被改過時才可以用。可以在新開的 Git Bash 視窗執行，前三行會重新設定需要的變數；第四行會先比對，沒印出 `unchanged` 就不要執行後面的 `cp`：
+**備用：整份換回備份**。只有在設定檔從套用到現在完全沒被改過時才可以用。分兩步：先執行「檢查」那一段（只讀，不寫檔），確認印出 `unchanged` 後，**只執行**要還原那個宿主的一段（每段只有一行 `cp`）。不要把下面所有區塊一起貼上。
+
+檢查（可以在新開的 Git Bash 視窗執行，前三行會重新設定需要的變數）：
 
 ```bash
 cd D:/claudex-m1/evidence/stage-b
@@ -174,14 +179,31 @@ H=antigravity      # 換成要還原的宿主：antigravity、codex 或 claude-d
 "$PY" -I -c "import json,sys,hashlib;r=json.load(open(sys.argv[1]))['items'][0];d=r['destination'];n=hashlib.sha256(open(d,'rb').read()).hexdigest();print(d);print('unchanged since apply: whole-file copy is safe' if n==r['sha256'] else 'CHANGED since apply: STOP, a whole-file copy would drop the host changes; use the targeted removal above')" applied-$H.json
 B=$("$PY" -I -c "import json,sys;print(json.load(open(sys.argv[1]))['items'][0]['backup'])" applied-$H.json)
 echo "$B"   # 備份檔：套用前一刻的設定檔
-# 以下只在上面印出 unchanged 時執行，且只執行該宿主那一行。
-# Claude Desktop：
+```
+
+沒印出 `unchanged` 就停在這裡。印出 `unchanged` 時，在**同一個視窗**（需要上面的 `B`）只執行對應宿主的一段：
+
+Claude Desktop（`H=claude-desktop`）：
+
+```bash
 cp "$B" "C:/Users/User/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json"
-# Antigravity：
+```
+
+Antigravity（`H=antigravity`）：
+
+```bash
 cp "$B" "C:/Users/User/.gemini/config/mcp_config.json"
-# Codex 方案 A（連改名一起還原，舊的 claudex 表回來）：
+```
+
+Codex 方案 A（`H=codex`；連改名一起還原，舊的 claudex 表回來）：
+
+```bash
 cp "C:/Users/User/.codex/config.toml.before-stage-b" "C:/Users/User/.codex/config.toml"
-# Codex 方案 B（沒有 before-stage-b；回到你手動刪表之後、套用之前的樣子，刪掉的舊表不會回來）：
+```
+
+Codex 方案 B（`H=codex`；沒有 before-stage-b；回到你手動刪表之後、套用之前的樣子，刪掉的舊表不會回來）：
+
+```bash
 cp "$B" "C:/Users/User/.codex/config.toml"
 ```
 
@@ -325,7 +347,7 @@ cd D:/claudex-m1/s2/codex-s23 && py -3 -m unittest -v && wc -l calc.py
 先建立合成記憶庫與任務資料夾（`D:/s24-trial` 必須還不存在）：
 
 ```bash
-cd D:/git/claudex && python -B acceptance/prototype.py prepare D:/s24-trial
+cd D:/git/claudex && python -X utf8 -B acceptance/prototype.py prepare D:/s24-trial
 ```
 
 - 成功：印出一個 JSON，含 `"pool": "D:\\s24-trial\\pool"`、`"tasks"`（`prototype`、`estimate` 兩個資料夾）與 `"hosts"`。
@@ -345,7 +367,7 @@ switch() {  # 用法：switch 記憶庫 輸入檔；只接受 upgrade，啟動�
 switch D:/s24-trial/pool inputs/antigravity-s24.json
 ```
 
-預期：印出 `plan_id`、套用結果 `"status": "installed"` 與 `exit=0`（受管項目從主記憶庫換成 `D:\s24-trial\pool`）。之後重啟 Antigravity。`prototype\` 在 Code 分頁開，`estimate\` 在 Antigravity 開，照套件文件做完後執行 `cd D:/git/claudex && python -B acceptance/prototype.py verify D:/s24-trial`。
+預期：印出 `plan_id`、套用結果 `"status": "installed"` 與 `exit=0`（受管項目從主記憶庫換成 `D:\s24-trial\pool`）。之後重啟 Antigravity。`prototype\` 在 Code 分頁開，`estimate\` 在 Antigravity 開，照套件文件做完後執行 `cd D:/git/claudex && python -X utf8 -B acceptance/prototype.py verify D:/s24-trial`。
 
 - 通過：`auto_passed: true`，且你確認 `owner_pending` 各項，以及兩條教訓分別由 Claude Code 與 Antigravity 寫回。
 - 失敗：`auto_passed: false`（看 `tasks` 裡哪一項失敗）。
@@ -415,12 +437,15 @@ cat verify.txt; wc -c verify.txt; sha256sum verify.txt | tee D:/claudex-m1/evide
 3. 複製這次會話的紀錄（Codex 把會話存成 `~/.codex/sessions/年/月/日/rollout-*.jsonl`）：
 
 ```bash
-F=$(ls -t ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1); echo "$F"
+V=$(tr -d '
+' < D:/claudex-m1/s2/host07/verify.txt); F=$(grep -l "$V" ~/.codex/sessions/*/*/*/rollout-*.jsonl | head -1); echo "$F"
 cp "$F" D:/claudex-m1/evidence/stage-b/s2/host07-rollout.jsonl
 grep -c claudex D:/claudex-m1/evidence/stage-b/s2/host07-rollout.jsonl
 ```
 
-預期：`echo` 印出今天日期資料夾裡的檔案；`grep -c` 大於 0。若最新的檔案不是這次會話（例如期間又開了別的對話），用檔案時間挑對的那個。
+這裡用 `verify.txt` 的隨機值挑紀錄檔：這個值只出現在這次會話。不要改用「修改時間最新的檔案」：長時間執行的其他 Codex 會話會持續寫入較早日期的紀錄檔，修改時間反而最新。
+
+預期：`echo` 印出剛好一個檔案；`grep -c` 大於 0。若 `echo` 印出空白，表示 Codex 沒有讀 `verify.txt`，記為失敗。
 
 - 通過：紀錄中看得到對 `claudex` 的 `search`、`get` 呼叫與回傳，回覆的值與 CLI、`verify.txt` 一致。之後由 Claude 讀這份複本整理成驗收紀錄。
 - 失敗：Codex 沒有呼叫工具、紀錄中找不到 `claudex`、或值不一致。
