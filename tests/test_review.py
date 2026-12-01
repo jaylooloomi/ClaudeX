@@ -258,6 +258,43 @@ class ReviewTest(unittest.TestCase):
             self.run_action("approve", event_id="fix-seed",
                             digest=self.run_action("preview", event_id="fix-seed")["digest"])
 
+    def test_concurrent_loser_hears_head_moved_first(self):
+        # FU-62 (round two): the loser's digest was taken before the other approval; only HEAD moved since,
+        # so the first reply already names rebase or review instead of "preview changed".
+        self.propose("winner", entry("winner", "winner"))
+        self.propose("loser", entry("loser", "loser"))
+        seen = self.run_action("preview", event_id="loser")["digest"]
+        self.run_action("approve", event_id="winner", digest=self.run_action("preview", event_id="winner")["digest"])
+        head = repository.head(self.repo)
+        with self.assertRaisesRegex(ValueError, r"^base changed \(HEAD moved\); rebase or use review"):
+            self.run_action("approve", event_id="loser", digest=seen)
+        self.assertEqual(repository.head(self.repo), head)
+        # A digest that never matched any preview is still a changed preview.
+        with self.assertRaisesRegex(ValueError, "^preview changed"):
+            self.run_action("approve", event_id="loser", digest="0" * 64)
+
+    def test_review_rerun_reports_decisions_already_applied(self):
+        # FU-60: a rerun of the same batch says what already happened and stays ok; a different decision errs.
+        for name in ("one", "two", "three"):
+            self.propose(name, entry(name, name))
+        plan = self.run_action("review-plan")
+        decisions = [self.decide(plan, "one"), self.decide(plan, "two", "reject", why="not reusable"),
+                     self.decide(plan, "three", "return", why="needs a source")]
+        first = self.run_action("review", decisions=decisions)
+        self.assertTrue(first["ok"])
+        head = repository.head(self.repo)
+        again = self.run_action("review", decisions=decisions)
+        self.assertEqual([(r["status"], r.get("current")) for r in again["results"]],
+                         [("already-applied", "approved"), ("already-applied", "rejected"),
+                          ("already-applied", "returned")])
+        self.assertEqual(again["results"][0]["version"], first["results"][0]["version"])
+        self.assertTrue(again["ok"])
+        self.assertEqual(repository.head(self.repo), head)
+        changed = self.run_action("review", decisions=[dict(decisions[1], decision="approve")])
+        self.assertEqual(changed["results"][0]["status"], "error")
+        self.assertIn("rejected", changed["results"][0]["error"])
+        self.assertFalse(changed["ok"])
+
     def test_identical_content_under_a_new_id_names_the_existing_entry(self):
         # FU-62: pool.md documents the duplicate status; the reply says which entry already holds the content.
         self.approved("seed", entry("same", "same"))
