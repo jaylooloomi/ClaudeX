@@ -354,6 +354,29 @@ class MemoryGitTests(unittest.TestCase):
         self.assertFalse(self.two.exists())
         self.assertFalse(list(self.base.glob(".claudex-setup-*")))
 
+    def test_remote_that_is_not_a_memory_pool_is_named(self):
+        # A new GitHub or Forgejo repository created with "Add a README" already has a main branch without the
+        # .claudex-memory marker. Connect and sync must say so plainly and change nothing.
+        r.git(self.base, "init", "--bare", "-b", "main", self.remote)
+        seed = self.base / "seed"
+        r.git(self.base, "init", "-b", "main", str(seed))
+        (seed / "README.md").write_text("# synthetic\n", encoding="utf-8")
+        r.git(seed, "add", "README.md")
+        r.git(seed, "commit", "-qm", "Initial commit")
+        r.git(seed, "push", "-q", self.remote, "main")
+        readme = r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main")
+        hint = "remote branch main is not a ClaudeX memory pool"
+        with self.assertRaisesRegex(ValueError, hint + r".*empty repository"):
+            self.call("connect", self.two, remote=self.remote, private_confirmed=True)
+        self.assertFalse(self.two.exists())
+        self.assertFalse(list(self.base.glob(".claudex-setup-*")))
+        self.configure()
+        version = r.head(self.one)
+        with self.assertRaisesRegex(ValueError, hint):
+            self.call("sync", push=True, expected_remote=self.remote)
+        self.assertEqual(r.head(self.one), version)
+        self.assertEqual(r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main"), readme)
+
     def hold_lock(self, seconds):
         holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(self.one), str(seconds)],
                                   cwd=r.PRODUCT, env=ENV, stdout=subprocess.PIPE, text=True)

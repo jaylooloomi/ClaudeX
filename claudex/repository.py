@@ -348,6 +348,14 @@ def _check_checkout(repo):
         raise ValueError("finish the existing Git operation first")
 
 
+def _require_marker(repo, rev, branch):
+    """A fetched branch without the marker is someone else's history, typically a new hosted repository's README."""
+    if _run(repo, "cat-file", "-e", f"{rev}:{MARKER}", check=False).returncode:
+        raise ValueError(f"the remote branch {branch} is not a ClaudeX memory pool (no {MARKER}); nothing was "
+                         "changed. A new GitHub or Forgejo repository created with a README, license or .gitignore "
+                         "already has this branch: use an empty repository, or another branch")
+
+
 def _check_tree(repo, rev):
     # A private, explicitly trusted memory remote is still data, not executable
     # installation instructions. Reject links, submodules and Git control files.
@@ -401,6 +409,7 @@ def _create(repo, args, connect):
         if connect:
             _check_route(staged, remote)
             git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+            _require_marker(staged, "FETCH_HEAD", branch)
             _check_tree(staged, "FETCH_HEAD")
             record_commits(staged, git(staged, "rev-list", "--reverse", "FETCH_HEAD").split(), "fetched")
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
@@ -533,6 +542,7 @@ def _sync(repo, args):
     if advertised:
         git(repo, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
         fetched = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+        _require_marker(repo, fetched, branch)
         _check_tree(repo, fetched)
         if _identity(repo, fetched) != _identity(repo):
             raise ValueError("different memory identity; local and remote commits preserved")
