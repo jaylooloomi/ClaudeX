@@ -215,8 +215,12 @@ def tally(root):
     sheet = {}
     path = root / "owner" / "sheet.csv"
     if path.is_file():
-        with open(path, encoding="utf-8-sig", newline="") as handle:
-            sheet = {row.get("task"): row for row in csv.DictReader(handle)}
+        try:
+            with open(path, encoding="utf-8-sig", newline="") as handle:
+                sheet = {row.get("task"): row for row in csv.DictReader(handle)}
+        except UnicodeDecodeError:
+            # Excel's plain "CSV (Comma delimited)" saves Big5 (cp950) on a Traditional Chinese Windows.
+            raise ValueError(f"{path} is not UTF-8; in Excel use Save As -> CSV UTF-8 (Comma delimited)") from None
     report, agrees = {}, True
     for name, task in data["tasks"].items():
         counts = {column: sum(t["label"] == label for t in task["turns"]) for column, label in COUNTS.items()}

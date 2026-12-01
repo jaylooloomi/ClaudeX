@@ -8,6 +8,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import sys
 
 from common import KIT
 
@@ -16,9 +17,16 @@ NUMBERS = ("attention_seconds", "questions", "corrections", "retold_rules", "man
 LIMIT = "小樣本：擁有者一人、2 組配對、各 1 次；不推論至其他人或其他模型。"
 
 
+NOT_UTF8 = "{} is not UTF-8; in Excel use Save As -> CSV UTF-8 (Comma delimited)"
+
+
 def read(path):
-    with open(path, encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as handle:
+            return list(csv.DictReader(handle))
+    except UnicodeDecodeError:
+        # Excel's plain "CSV (Comma delimited)" saves Big5 (cp950) on a Traditional Chinese Windows.
+        raise ValueError(NOT_UTF8.format(path)) from None
 
 
 def value(row, name):
@@ -33,28 +41,39 @@ def timing(path, rows):
     """Each task logged in timing.csv beside the sheet, with its segments' sum and the sheet's total.
 
     The log is optional: a task without any filled seconds is left out, a single stopwatch total is enough.
+    Seconds on a row whose task is blank or not in the sheet count toward no task; they are reported under "?"
+    with their segment numbers so a hand-added row with its task left out is visible.
     """
     log = Path(path).with_name("timing.csv")
     if not log.is_file():
         return {}
-    logged = {}
+    sheet = {row.get("task"): value(row, "attention_seconds") for row in rows}
+    logged, strays = {}, []
     for row in read(log):
         seconds = value(row, "seconds")
-        if seconds is not None:
-            logged[row.get("task")] = logged.get(row.get("task"), 0.0) + seconds
-    sheet = {row.get("task"): value(row, "attention_seconds") for row in rows}
+        if seconds is None:
+            continue
+        task = (row.get("task") or "").strip()
+        if task not in sheet:
+            strays.append((row.get("segment") or "", seconds))
+            continue
+        logged[task] = logged.get(task, 0.0) + seconds
     # A stopwatch reads tenths at best; rounding keeps 10.1 + 20.2 (30.299999999999997) equal to 30.3.
-    logged = {task: round(total, 1) for task, total in logged.items()}
-    return {task: {"logged": total, "sheet": sheet.get(task),
-                   "matches": sheet.get(task) is not None and total == round(sheet[task], 1)}
-            for task, total in logged.items()}
+    report = {task: {"logged": round(total, 1), "sheet": sheet.get(task),
+                     "matches": sheet.get(task) is not None and round(total, 1) == round(sheet[task], 1)}
+              for task, total in logged.items()}
+    if strays:
+        report["?"] = {"logged": round(sum(s for _, s in strays), 1), "sheet": None, "matches": False,
+                       "rows": [segment for segment, _ in strays]}
+    return report
 
 
 def score(path):
     rows = read(path)
     logs = timing(path, rows)
     pairs = {}
-    complete = True
+    # Seconds that belong to no task make the timing log unusable until the owner fills in their task.
+    complete = "?" not in logs
     for key in KIT["pairs"]:
         arms = {row["arm"]: row for row in rows if row.get("pair") == key}
         if set(arms) != {"claudex", "empty"}:
@@ -98,4 +117,8 @@ def score(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sheet", type=Path)
-    print(json.dumps(score(parser.parse_args().sheet), ensure_ascii=False, indent=2))
+    try:
+        result = score(parser.parse_args().sheet)
+    except ValueError as error:
+        sys.exit(f"score: {error}")
+    print(json.dumps(result, ensure_ascii=False, indent=2))

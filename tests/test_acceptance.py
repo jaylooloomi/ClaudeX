@@ -318,6 +318,56 @@ class M4OwnerKit(unittest.TestCase):
         self.assertIn("timing", report["pairs"]["P"]["failed"])
         self.assertTrue(report["pairs"]["E"]["passed"])
 
+    def test_score_reports_timing_rows_without_a_known_task(self):
+        # A segment added by hand with the task column left blank must not vanish into no task's total.
+        folder = self.tmp / "untasked"
+        shutil.copytree(self.root / "owner", folder)
+        with open(folder / "sheet.csv", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        for row in rows:
+            total = len(KIT["pairs"][row["pair"]]["checklist"])
+            row.update(attention_seconds=100 if row["arm"] == "claudex" else 300, questions=0, corrections=1,
+                       retold_rules=0, manual_ops=0, rework=0, checklist_passed=total)
+        with open(folder / "sheet.csv", "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        columns = ["order", "task", "arm", "segment", "activity", "start", "stop", "seconds", "note"]
+        timing = [{"order": 1, "task": "P1", "arm": "claudex", "segment": 1, "activity": "開場", "seconds": 10.1},
+                  {"order": "", "task": "", "arm": "", "segment": 2, "activity": "驗收", "seconds": 89.9},
+                  {"order": 9, "task": "X9", "arm": "", "segment": 3, "activity": "", "seconds": 5}]
+        with open(folder / "timing.csv", "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, restval="")
+            writer.writeheader()
+            writer.writerows(timing)
+        report = script(self.env, M4 / "score.py", folder / "sheet.csv")
+        self.assertEqual(report["timing"]["?"], {"logged": 94.9, "sheet": None, "matches": False,
+                                                 "rows": ["2", "3"]})
+        self.assertNotIn("", report["timing"])
+        self.assertNotIn("X9", report["timing"])
+        self.assertEqual((report["passed"], report["complete"]), (False, False))
+
+    def test_score_and_tally_name_a_sheet_that_is_not_utf8(self):
+        folder = self.tmp / "big5" / "owner"
+        shutil.copytree(self.root / "owner", folder)
+        text = (folder / "sheet.csv").read_text(encoding="utf-8-sig") + "中文備註\n"
+        (folder / "sheet.csv").write_bytes(text.encode("cp950"))
+        error = script(self.env, M4 / "score.py", folder / "sheet.csv", expect=1)
+        self.assertIn("not UTF-8", error)
+        self.assertIn("CSV UTF-8", error)
+        self.assertNotIn("Traceback", error)
+        (folder / "turns.json").write_text(json.dumps({"labels": {}, "tasks": {}}), encoding="utf-8")
+        error = script(self.env, M4 / "transcript.py", "tally", folder.parent, expect=1)
+        self.assertIn("not UTF-8", error)
+        self.assertIn("CSV UTF-8", error)
+
+    def test_setup_refuses_to_run_inside_claude_code_before_creating_the_folder(self):
+        target = self.tmp / "inside-claude-code"
+        error = script(dict(self.env, CLAUDECODE="1"), M4 / "setup.py", target, expect=1)
+        self.assertIn("CLAUDECODE", error)
+        self.assertNotIn("Traceback", error)
+        self.assertFalse(target.exists())
+
     def test_setup_refuses_folders_the_daily_install_watches(self):
         # The trial must never run inside an allowlisted project (its hooks would queue the trial's sessions for
         # the live pool) or inside the live pool itself.

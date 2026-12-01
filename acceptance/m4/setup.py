@@ -5,6 +5,7 @@ Nothing outside the new folder is read or written. Every entry is synthetic and 
 import argparse
 import csv
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -104,6 +105,9 @@ def owner_files(folder):
 
 def setup(root):
     root = Path(root).absolute()
+    if "CLAUDECODE" in os.environ:
+        # The CLI refuses init inside Claude Code; checking first leaves no half-made folder behind.
+        raise ValueError("run setup.py from your own PowerShell, not inside Claude Code (CLAUDECODE is set)")
     reason = watched(root)
     if reason:
         raise ValueError(reason)
