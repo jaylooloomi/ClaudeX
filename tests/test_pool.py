@@ -718,6 +718,23 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(self.tracked(), ["experiences/engineering/notes.md", "experiences/general/export.md",
                                           "experiences/general/notes.md"])
 
+    def test_promotable_names_only_the_missing_conditions(self):
+        # FU-19: a candidate that already has source_ref and evidence is not pointed at them.
+        def refusal(**changes):
+            with self.assertRaises(ValueError) as raised:
+                pool.promotable(pool.validate(entry(**changes)))
+            return str(raised.exception)
+        only_type = refusal(type="unclassified")
+        self.assertTrue(only_type.startswith("classification required"), only_type)
+        self.assertNotIn("source", only_type)
+        self.assertNotIn("verification", only_type)
+        self.assertEqual(refusal(evidence="").split(" (")[0], "verification required")
+        self.assertEqual(refusal(type="unclassified", source_ref="").split(" (")[0],
+                         "classification and source required")
+        self.assertEqual(refusal(type="unclassified", source_ref="", evidence="").split(" (")[0],
+                         "classification, source and verification required")
+        self.assertIn("source_ref", refusal(source_ref=""))
+
     def test_unclassified_candidate_has_no_destination_until_rebased(self):
         draft = entry(id="draft", topic="notes", type="unclassified")
         self.assertEqual(self.host_propose("draft", draft)["status"], "pending")

@@ -150,7 +150,15 @@ def validate(entry, stored=False):
 
 
 def promotable(item):
-    require(item["type"] in TYPES and item["source_ref"] and item["evidence"], "classification, source and verification required")
+    # FU-19: name only the conditions that fail, so a filled source_ref or evidence is not called missing.
+    missing = [(name, hint) for name, hint, ok in (
+        ("classification", "set type to one of the twelve types, not unclassified", item["type"] in TYPES),
+        ("source", "fill source_ref", item["source_ref"]),
+        ("verification", "fill evidence", item["evidence"])) if not ok]
+    if missing:
+        names = [name for name, _ in missing]
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        raise ValueError(f"{joined} required ({'; '.join(hint for _, hint in missing)})")
     if item["source_kind"] == "external":
         require(all(item.get(k) for k in ("source_url", "license", "source_version")), "external candidate requires provenance, version and license")
     if item["type"] == "method":
