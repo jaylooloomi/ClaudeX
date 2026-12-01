@@ -2,6 +2,7 @@
 
 Each pair passes only if the ClaudeX arm passes the whole checklist, took less active attention than the
 empty arm, and needed zero repeated corrections of rules the pool already held. Both pairs must pass.
+When owner/timing.csv beside the sheet logs a task's stopwatch segments, they must add up to its total.
 """
 import argparse
 import csv
@@ -28,8 +29,30 @@ def value(row, name):
         return None
 
 
+def timing(path, rows):
+    """Each task logged in timing.csv beside the sheet, with its segments' sum and the sheet's total.
+
+    The log is optional: a task without any filled seconds is left out, a single stopwatch total is enough.
+    """
+    log = Path(path).with_name("timing.csv")
+    if not log.is_file():
+        return {}
+    logged = {}
+    for row in read(log):
+        seconds = value(row, "seconds")
+        if seconds is not None:
+            logged[row.get("task")] = logged.get(row.get("task"), 0.0) + seconds
+    sheet = {row.get("task"): value(row, "attention_seconds") for row in rows}
+    # A stopwatch reads tenths at best; rounding keeps 10.1 + 20.2 (30.299999999999997) equal to 30.3.
+    logged = {task: round(total, 1) for task, total in logged.items()}
+    return {task: {"logged": total, "sheet": sheet.get(task),
+                   "matches": sheet.get(task) is not None and total == round(sheet[task], 1)}
+            for task, total in logged.items()}
+
+
 def score(path):
     rows = read(path)
+    logs = timing(path, rows)
     pairs = {}
     complete = True
     for key in KIT["pairs"]:
@@ -53,6 +76,8 @@ def score(path):
             failed.append("attention")
         if with_["retold_rules"]:
             failed.append("retold_rules")
+        if any(not logs[arms[arm]["task"]]["matches"] for arm in arms if arms[arm]["task"] in logs):
+            failed.append("timing")
         pairs[key] = {
             "passed": not failed, "failed": failed,
             "tasks": {arm: arms[arm]["task"] for arm in arms},
@@ -67,7 +92,7 @@ def score(path):
             "layout_style": {arm: arms[arm].get("layout_style", "") for arm in arms},
         }
     return {"passed": complete and all(p["passed"] for p in pairs.values()), "complete": complete,
-            "pairs": pairs, "limit": LIMIT}
+            "pairs": pairs, "timing": logs, "limit": LIMIT}
 
 
 if __name__ == "__main__":

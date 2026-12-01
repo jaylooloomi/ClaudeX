@@ -8,7 +8,31 @@ import json
 from pathlib import Path
 import sys
 
-from common import KIT, PRODUCT, SHEET_COLUMNS, cli, scopes, task_folder
+from common import KIT, PRODUCT, SHEET_COLUMNS, TIMING_COLUMNS, cli, scopes, task_folder
+
+sys.path.insert(0, str(PRODUCT))
+from claudex.runtime import default_root  # noqa: E402
+from claudex.session import within  # noqa: E402
+
+
+def watched(root):
+    """Why the daily install makes root off limits, or None.
+
+    Inside an allowlisted project the installed hooks would queue the trial's sessions for the live pool, and
+    the live pool itself must never hold synthetic trial entries. hooks.json is only read, never changed.
+    """
+    try:
+        config = json.loads((default_root() / "claude-code" / "hooks.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    for entry in config.get("allowlist") or []:
+        if isinstance(entry, dict) and within(root, entry.get("root")):
+            return f"{root} is inside the allowlisted project {entry['root']}; choose a folder outside it"
+    if within(root, config.get("repo")):
+        return f"{root} is inside the live pool {config['repo']}; choose a folder outside it"
+    return None
 
 
 def seed(repo):
@@ -71,10 +95,18 @@ def owner_files(folder):
     for name, task in KIT["pairs"]["E"]["tasks"].items():
         schedule.append(f"- {name}：Agent 第一次交付 estimate.json 後，原文送出「{task['change']}」")
     (folder / "schedule.md").write_text("\n".join(schedule) + "\n", encoding="utf-8", newline="\n")
+    with open(folder / "timing.csv", "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=TIMING_COLUMNS, restval="")
+        writer.writeheader()
+        writer.writerows({"order": row["order"], "task": row["task"], "arm": row["arm"], "segment": 1}
+                         for row in KIT["schedule"])
 
 
 def setup(root):
     root = Path(root).absolute()
+    reason = watched(root)
+    if reason:
+        raise ValueError(reason)
     if root.exists():
         raise ValueError("use a new folder for the trial")
     root.mkdir(parents=True)
