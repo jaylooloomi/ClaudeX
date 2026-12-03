@@ -1,0 +1,41 @@
+{
+  "kind": "live-agent-driven",
+  "kind_note": "Real Code-tab Claude Code with real ClaudeX hooks, but every prompt was sent by an agent (session start brief or SendMessage), not typed by the owner. Does not count as owner acceptance (07 baseline 7).",
+  "date": "2026-12-02",
+  "timezone_note": "Times are UTC (Z). Local time is UTC+8; the A1 runs were 2026-12-02 01:17 and 01:49 local.",
+  "claude_desktop": "6.28899.6.0",
+  "claude_code_code_tab": "2.1.330 (bundled with Claude Desktop; every hook log end record with cc set reports 2.1.330)",
+  "models": {
+    "a1_agent_sessions": "claude-opus-5-5 (inherited from the starting agent; read from the model field of the assistant records)",
+    "headless_smoke_tests": "claude-haiku-5-5"
+  },
+  "hooks_json": {
+    "path": "~/.claudex/claude-code/hooks.json",
+    "sha256": "c7d0ff8caf3bf9d2db7ee172e1cfb40c6dcb527acdef8543f4f08e63f6e315f7",
+    "mode": "capture",
+    "distiller": {"mode": "scheduled"},
+    "verified_version": "2.1.309",
+    "allowlist": [{"root": "D:/claudex-m1/demo", "scope": "project:m1-demo"}],
+    "note": "verified_version 2.1.309 differs from the running 2.1.330, so hook end records after the first Stop carry version-mismatch; the owner's decision on 2.1.330 (owner-steps 6.6) is still open."
+  },
+  "scheduled_settings_sha256": "fbb42007788e355b037acf6d22d027204b7d05dbd45b213099d0e277a890847d",
+  "runtime_snapshots": [
+    {"commit": "888acaa", "installed": "2026-11-30T11:42:34Z", "used_by": "none of the runs below"},
+    {"commit": "b8bb492", "installed": "2026-12-01T15:49:13Z", "used_by": "smoke test 1 (15:49Z)"},
+    {"commit": "0d27485", "installed": "2026-12-01T16:39:47Z", "used_by": "smoke test 2 (16:39Z), A1 run 1 (17:17Z Stop)"},
+    {"commit": "52f76a3", "installed": "2026-12-01T17:47:03Z", "used_by": "A1 run 2 (17:49Z, 17:51Z Stops), the manual scheduled run (17:52Z), both SessionEnd jobs (2026-12-02T01:23Z)"}
+  ],
+  "runtime_snapshot_note": "Install times are the modification times of ~/.claudex/product/<commit>; the current snapshot is recorded in ~/.claudex/runtime/claudex-runtime.json (commit 52f76a3443163b077d63bf178680b62ba7a5901a, tree 2a0d7c4cc88f9149764881b2e5bc9b009a82a76e).",
+  "claudex_branch": "m1a-storage-foundation",
+  "claudex_commit_at_report": "52f76a3",
+  "pool_head": {"start": "3040d186192f3c07ca7c6b5cc6ad31df6dd9660b", "end": "3040d186192f3c07ca7c6b5cc6ad31df6dd9660b"},
+  "demo_head": "9dbd852b583207d5192b4b81bed71c9bb23c4c78 (master; read from .git/refs, the working tree was not inspected)",
+  "sessions": [
+    {"role": "smoke test 1 (headless claude -p)", "hook_session": "6820da8e101aba61", "claude_code_session": "14030630-1a0d-45f1-8ce3-676e0a2827c5", "transcript_bytes": 313315, "transcript_sha256": "075a06b717e3e1934c45c6329b60884ba803e8d5a59f778ec004563808397f2c", "entrypoint": "sdk-cli", "turnOrigin": "sdk"},
+    {"role": "smoke test 2 (headless claude -p)", "hook_session": "e4a015fee1ecfba7", "claude_code_session": "4b3ff3fc-32fe-45a3-a48c-79ba72260fdc", "transcript_bytes": 356666, "transcript_sha256": "d0d977ca0828d14b8280982a50a094f9ef081297c66a825a8544aaa41513b5c1", "entrypoint": "sdk-cli", "turnOrigin": "sdk"},
+    {"role": "A1 run 1 (P1, Code tab, started by the agent)", "hook_session": "f9eafdf45ff52061", "claude_code_session": "a5f717ef-8d26-4313-a9fc-66f974247802", "transcript_bytes": 724509, "transcript_sha256": "23ee1021976ccc35337be5e6373376edd233828f2ee126cf59902291fe633c50", "entrypoint": "claude-desktop", "turnOrigin": "host_synthetic"},
+    {"role": "A1 run 2 (P1, Code tab, started by the agent; second prompt by SendMessage)", "desktop_session": "local_27028bcf-565b-4e72-b314-3da546426790", "hook_session": "44ba79cc3197c30b", "claude_code_session": "0561a22d-5658-4903-9c46-7854bee5be05", "transcript_bytes": 972795, "transcript_sha256": "f40c4e9a705c050ffbac544c7f0149827b128082bd790e78ec6c575c9071ab8d", "entrypoint": "claude-desktop", "turnOrigin": "host_synthetic, then peer (origin.kind=peer, hostInjected)"},
+    {"role": "manual run of the scheduled task claudex-distill", "desktop_session": "local_51ebdfea-9681-40e8-a051-b883eba1f663"}
+  ],
+  "session_mapping_note": "hook_session is ClaudeX's hash of the Claude Code session; it is matched to the transcript by the cursor offsets in ~/.claudex/hooks/<key>/cursors/<hook_session>.json, which equal the transcript sizes. Transcript sizes and hashes are as of 2026-12-03; no transcript text is stored here."
+}

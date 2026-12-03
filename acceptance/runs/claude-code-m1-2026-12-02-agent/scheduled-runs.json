@@ -1,0 +1,28 @@
+{
+  "kind": "live-agent-driven",
+  "task": "claudex-distill",
+  "source": "Claude app scheduled-task run list, read 2026-12-03 (67 runs in total)",
+  "runs": [
+    {
+      "session": "local_51ebdfea-9681-40e8-a051-b883eba1f663",
+      "manual": true,
+      "started_by": "the main agent (Run now), not the owner",
+      "status": "succeeded",
+      "started_at": "2026-12-01T17:52:16.410Z",
+      "last_activity_at": "2026-12-01T17:52:35.962Z",
+      "jobs_returned": 1,
+      "jobs_submitted": 1,
+      "decision": "none",
+      "candidate_ids": [],
+      "receipt_at": "2026-12-01T17:52:28.947Z"
+    }
+  ],
+  "hourly_runs_after": {
+    "from": "2026-12-01T18:14:10Z",
+    "to": "2026-12-03T06:13:35Z",
+    "count": 37,
+    "status": "all succeeded",
+    "note": "The queue was empty after the manual run; every one of these runs that left a summary reports no jobs."
+  },
+  "not_probe_13": "This manual run was started by an agent, so it does not stand for the owner's probe 13 (owner-steps 3.2): no one watched which tools asked for approval."
+}
