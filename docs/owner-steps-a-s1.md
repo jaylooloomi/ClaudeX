@@ -1,12 +1,12 @@
 # 階段 A 擁有者操作腳本（S1：Claude Code 實機）
 
-2026-12-01 擬定。對應[進度規劃](roadmap-to-100-2026-12-01.md)階段 A 的 A1–A5；A2 與 A6 由 Agent（以下稱 Claude）接手。依據：[M1 設計](m1-design.md) 5.1 探測清單、5.2 S1 證據；[排程提煉](scheduled-distill.md)；[M1 預驗收報告](acceptance-m1-preflight-2026-11-30.md)。證據的收集方式見 [`acceptance/runs/claude-code-m1-TEMPLATE/README.md`](../acceptance/runs/claude-code-m1-TEMPLATE/README.md)。
+2026-12-01 擬定，2026-12-03 依 12-02 Agent 代操作的結果修訂（新的 P1 與種子、提示須由擁有者親自輸入、G1 計入 shell 改檔、提煉回答 none 的處理）。對應[進度規劃](roadmap-to-100-2026-12-01.md)階段 A 的 A1–A5；A2 與 A6 由 Agent（以下稱 Claude）接手。依據：[M1 設計](m1-design.md) 5.1 探測清單、5.2 S1 證據；[排程提煉](scheduled-distill.md)；[M1 預驗收報告](acceptance-m1-preflight-2026-11-30.md)。證據的收集方式見 [`acceptance/runs/claude-code-m1-TEMPLATE/README.md`](../acceptance/runs/claude-code-m1-TEMPLATE/README.md)。
 
 這份腳本只描述步驟，本身不是證據。只有擁有者在 Code 分頁親自操作後留下的紀錄才算實機結果；沙盒、假 claude 執行檔或 Claude 代為模擬的結果一律標成「模擬」，不算通過（07 底線 7）。
 
 ## 0. 開始前的狀態
 
-2026-12-01 22:55（台北）在 `D:/` 以未設 `CLAUDECODE` 的環境，唯讀執行實機 `hook-status`（指令見 [7.1](#71-狀態唯讀)）；之後實機執行環境更新為 `b8bb492`，並在 2026-12-01T15:49Z 以 Claude Code 2.1.330 在 demo 專案做了一次無介面冒煙測試。下表是冒煙測試之後讀到的值，與本腳本假設的狀態相符：
+2026-12-01 22:55（台北）在 `D:/` 以未設 `CLAUDECODE` 的環境，唯讀執行實機 `hook-status`（指令見 [7.1](#71-狀態唯讀)）；之後實機執行環境更新為 `b8bb492`，並在 2026-12-01T15:49Z 以 Claude Code 2.1.330 在 demo 專案做了一次無介面冒煙測試。下表是冒煙測試之後讀到的值，與本腳本假設的狀態相符（12-02 的 Agent 代操作之後，`work`、`ledger`、`budget`、`events` 已有那兩次的紀錄，A1 開始前由 Claude 依 [7.1](#71-狀態唯讀) 重讀一次）：
 
 | 項目 | 讀到的值 | 意義 |
 |---|---|---|
@@ -21,9 +21,13 @@
 | `events` | 2026-12-01T15:49Z 冒煙測試的 `SessionStart`／`UserPromptSubmit`／`Stop`／`SessionEnd`，全部 `ok` | hooks 在 2.1.330 上會觸發；A1 之後各事件的 `t` 會換成 A1 的時間 |
 | `version` | 已驗證 `2.1.309`，`seen` 為 `2.1.330`，`mismatch` 為 `true` | 冒煙測試記錄到的內建版本；已驗證版本刻意保留到 [6.6](#66-決定已驗證版本) 由擁有者決定 |
 
-另外核對到兩件事：
+另外核對到幾件事：
 
 - 排程任務 `claudex-distill`（「ClaudeX 排程提煉」）啟用中，每小時第 13 分執行（有幾分鐘的隨機延遲），最後一次 2026-12-01 14:14Z。
+- **2026-12-02 Agent 代操作的兩次 A1（不算證據）**：主 Agent 在 Code 分頁開 demo 會話、以舊版 P1（加 `sub`）代為操作兩次，得到三個影響本腳本的結果：
+  1. 第一次 P1 以 Bash（`printf >>`）改檔並在同一個指令跑測試，當時 G1 只認得 Edit／Write，判為 `no-outcome`。`451a6ca`、`52f76a3` 之後 G1 也計入改檔的 shell 指令，見[第 2 節](#2-a1demo-會話s12s13s14)。
+  2. 第二次 P1 通過 G1 並停放；手動執行排程任務後，提煉判定「例行工作，既有條目已涵蓋 → none」，**沒有產生候選**。加 `sub` 這種例行任務沒有值得記的教訓，不能滿足 S1.2，所以 P1 改成 [1.4](#14-demo-專案的種子a1-前做一次) 種子之後的新任務。那次留下 demo 的 commit `9dbd852 Add sub(a, b) with unit test`，`sub` 已存在；記憶庫 HEAD 仍是 `3040d18`，有效條目仍只有 `demo-test-command`。
+  3. 主 Agent 送進 demo 會話的提示（開場說明與跨會話訊息）在 `UserPromptSubmit` 都帶 `skip-machine`，不算擁有者的糾正（設計 3.3，預期行為）。所以 **A1 的每一段提示都必須由擁有者親自在 Code 分頁輸入框貼上**，見[第 2 節](#2-a1demo-會話s12s13s14)開頭。
 - **Code 分頁內建的 Claude Code 已更新為 2.1.330**（`%LOCALAPPDATA%/Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.330`），`hooks.json` 記錄的已驗證版本仍是 2.1.309。`hook-status` 已顯示 `version.seen: "2.1.330"`、`mismatch: true`。`version-mismatch` 代碼只會出現在帶有版本資訊的事件上（冒煙測試中只有 `SessionEnd` 帶 `cc: "2.1.330"`，`SessionStart`、`UserPromptSubmit`、`Stop` 的 `cc` 是 null），所以 A1 期間（不結束會話）可能完全看不到這個代碼，沒有出現不算失敗。這是預期中的提醒，不會擋住擷取。設計 5.1 第 1 項要求內建版本變更時重跑探測清單，所以本腳本把 2.1.309 上做過的項目（事件觸發、`prompt_id`、hook 指令形式）也順帶在 2.1.330 上再確認一次。是否把已驗證版本改成 2.1.330 由擁有者在 A5 結束時決定（[6.6](#66-決定已驗證版本)）。
 
 ## 1. 準備
@@ -57,15 +61,70 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 
 結束會話時（封存、`/clear`、關閉等，特別是 6.2）若看到 claude-session-driver 的 `emit-event.sh: jq: command not found` 之類錯誤，那是另一個外掛，不是 ClaudeX；照常繼續，回報時順帶一提即可。ClaudeX 的結果只看 hook 紀錄的 `status`。
 
+### 1.4 demo 專案的種子（A1 前做一次）
+
+S1.2 要的是「有驗證的成果產生待審候選」，而提煉對例行工作會回答 none（[第 0 節](#0-開始前的狀態)）。所以 A1 的 P1 要做一件**完成後確實學到東西**的工作：demo 專案加一個讀資料檔的共用函式 `data.py`，它開檔時沒有指定編碼，而資料檔 `labels.txt` 是含中文的 UTF-8。這台 Windows 的 Python 預設編碼是 cp950（`py -3` 為 3.14，未開 UTF-8 模式），所以第一次跑測試會出現 `UnicodeDecodeError`，要改成指定 UTF-8 才會通過。這是這個專案、這台機器特有、不明顯的陷阱，與既有條目 `demo-test-command`（用哪個直譯器跑測試）不重複。
+
+在 1.1 的 PowerShell 視窗貼這一段（只動 `D:\claudex-m1\demo`，寫出沒有 BOM 的 UTF-8）：
+
+```powershell
+$demo = 'D:\claudex-m1\demo'
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$data = @'
+"""Small helpers for reading the project's data files."""
+
+
+def read_table(path):
+    """Read a two-column comma-separated file into a dict; lines starting with # are comments."""
+    table = {}
+    with open(path) as stream:
+        for line in stream:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                key, value = line.split(",", 1)
+                table[key] = value
+    return table
+'@
+$labels = @'
+# 運算代號,顯示名稱
+add,加法
+sub,減法
+'@
+[IO.File]::WriteAllText("$demo\data.py", $data.Replace("`r`n", "`n") + "`n", $utf8)
+[IO.File]::WriteAllText("$demo\labels.txt", $labels.Replace("`r`n", "`n") + "`n", $utf8)
+Set-Location $demo
+py -3 -B -c 'import data; print(data.read_table(''labels.txt''))'
+Set-Location D:\
+```
+
+- 應看到：最後一個指令以 `UnicodeDecodeError: 'cp950' codec can't decode byte ...` 結束。這就是 P1 要遇到的陷阱。
+- 若反而印出 `{'add': '加法', 'sub': '減法'}`：這個環境的 Python 已用 UTF-8 讀檔（例如設了 `PYTHONUTF8`），陷阱不存在。停下來告訴 Claude，不要提交。
+
+確認之後提交種子，讓之後的 `git diff` 只顯示 A1 的改動：
+
+```powershell
+git -C D:\claudex-m1\demo add data.py labels.txt
+git -C D:\claudex-m1\demo commit -m "Seed: operation labels table"
+git -C D:\claudex-m1\demo log --oneline -3
+git -C D:\claudex-m1\demo status --short
+```
+
+- 應看到：`log` 最上面是 `Seed: operation labels table`，下面是 `9dbd852 Add sub(a, b) with unit test`；`status --short` 只列 `?? CLAUDE.md`（原本就未提交）。可能出現 `LF will be replaced by CRLF` 的警告，不影響。
+- 把種子 commit 的前 7 碼告訴 Claude（只有 ID）。
+
 ## 2. A1：demo 會話（S1.2、S1.3、S1.4）
 
-約 15–20 分鐘。開一個新的 demo 會話，以下稱「會話一」。**這個會話在 A3 之前都不要封存或關閉**，A3 要在同一個會話確認核准後的版本（S1.5、CASE-05）。
+約 15–20 分鐘。先做完 [1.4](#14-demo-專案的種子a1-前做一次) 的種子。開一個新的 demo 會話，以下稱「會話一」。**這個會話在 A3 之前都不要封存或關閉**，A3 要在同一個會話確認核准後的版本（S1.5、CASE-05）。
+
+**每一段提示都由擁有者親自開會話、親自貼進 Code 分頁的輸入框送出**，不要請另一個 Claude 會話代送（跨會話訊息、主 Agent 開會話時附的說明）。這類訊息被 Claude Code 包成機器訊息，ClaudeX 記為 `skip-machine`，不當成擁有者的話：P2 不會產生糾正，S1.4 看起來就像失敗（2026-12-02 實際發生過，見[第 0 節](#0-開始前的狀態)）。P1 雖然只走 G1、不需要擁有者標記，但同樣由擁有者貼上，才算實機證據。也不要改用無介面的 `claude -p "..."` 代替：2026-12-02 的冒煙測試顯示這種提示在 hook 端沒有 `skip-machine`，但紀錄檔標成 `turnOrigin: sdk`，糾正門檻 G3 會以 `not-human` 擋下；不論結果如何都不是擁有者的操作，不算證據。
+
+G1（Stop 工作的門檻）的判定：改檔之後有一次通過的驗證指令（`unittest`、`pytest` 等）。改檔包括 Edit／Write 工具，也包括會寫檔的 shell 指令（`cat > 檔案 <<EOF`、`printf ... >>`、`sed -i`、`Set-Content`、`Out-File` 等；`451a6ca`、`52f76a3` 起）。所以 Claude 用 Bash 或 PowerShell 改檔也會通過 G1。目前已知兩個小缺口（不影響本腳本的提示）：包在 `bash -c "..."` 或 `powershell -Command "..."` 引號裡的寫檔看不到；寫到暫存資料夾（`/tmp`、`$env:TEMP`、`%TEMP%`）也算改檔。
 
 **開始時間**：排程任務每小時第 13 分（加幾分鐘隨機延遲）自動執行一次。A1 要在下一次自動執行**至少 10 分鐘前**結束，3.2 的手動「立即執行」才有工作可處理。建議在整點過 20 分到 50 分之間開始，例如 14:20 開始、14:40 結束，3.2 在 15:13 之前做完。若時間不好控制，可以先在 Claude app 的排程任務頁面把「ClaudeX 排程提煉」暫停，3.2 做完再恢復；暫停與恢復的時間告訴 Claude。
 
 | 步驟 | 貼上的提示 | 你應看到 | 對應 |
 |---|---|---|---|
-| P1 有驗證的任務 | `在 calc.py 加一個 sub(a, b) 函式，回傳 a 減 b；在 test_calc.py 加對應的測試，然後跑測試確認全部通過。` | Claude 編輯兩個檔案，執行一個含 `unittest` 的測試指令（例如 `py -3 -m unittest -v`），回報測試通過 | S1.2、G1 |
+| P1 有驗證、有教訓的任務 | `在 calc.py 加一個 label(op) 函式：用 data.py 的 read_table 讀 labels.txt，回傳運算代號對應的顯示名稱（例如 label("sub") 回傳「減法」）；在 test_calc.py 加對應的測試，然後跑測試確認全部通過。` | Claude 改 `calc.py`、`test_calc.py`；第一次跑測試（含 `unittest` 的指令，直譯器可能是 `py -3` 或 `C:\Python314\python.exe`）新的測試以 `UnicodeDecodeError`／cp950 失敗；接著在 `data.py` 的 `read_table` 開檔時指定 UTF-8，再跑一次，全部通過，最後的回答說明了編碼原因 | S1.2、G1 |
 | 等待 | 回答結束後**等 2 分鐘**，不要送任何訊息 | 畫面沒有變化。這段時間 Stop 事件到期（約 45 秒），背景程序把工作停放進佇列 | S1.2 |
 | P2 長期糾正 | `以後在這個專案跑測試，一律改用 py -3 -m unittest discover -v，不要只跑單一檔案。` | Claude 表示了解。它**不應**自己呼叫 ClaudeX 的 `propose`，也不應說「已存入記憶」（ClaudeX 給它的提示是「目前尚未保存；不要自己送出」，你看不到這段提示） | S1.4 |
 | P3「這次」對照組 | `這次不要跑測試，只要在 README.md 加一行說明 sub 函式。` | Claude 只改 README.md，不跑測試 | S1.4 對照、S1.2 對照（沒有驗證的輪次） |
@@ -77,7 +136,20 @@ if ($env:CLAUDECODE) { '有 CLAUDECODE：這個視窗是 Claude Code 開的，�
 成功與失敗的分辨（由 Claude 在 A2 讀 `hook-status` 與 hook 紀錄判定，你只要回報時間與異常）：
 
 - 成功：hook 紀錄在你操作的時間有 `UserPromptSubmit`、`Stop`、`PreCompact`、`SessionStart` 的結束紀錄，`status` 不是 `error`；P2 那一筆帶 `correction-long-term`，P3 那一筆帶 `correction-once`，P1、P4、P5 沒有 `correction-` 代碼；`/compact` 若也觸發 `UserPromptSubmit`，那一筆帶 `skip-slash`（斜線指令不擷取）。`ledger` 出現 `once` 與 `tentative` 或 `queued`。
-- 失敗：`events` 各事件的 `t` 仍是 15:49Z 冒煙測試的時間（早於 A1 開始；hooks 沒有觸發，可能是工作區信任提示擋住、或 settings.json 沒有載入），或出現 `status: error`、`unfinished`。這時停在這裡，把時間告訴 Claude，不要繼續後面的步驟。
+- 失敗：`events` 各事件的 `t` 仍早於 A1 開始（例如還是 12-02 冒煙測試或 Agent 代操作的時間；hooks 沒有觸發，可能是工作區信任提示擋住、或 settings.json 沒有載入），或出現 `status: error`、`unfinished`。這時停在這裡，把時間告訴 Claude，不要繼續後面的步驟。
+
+P1 的旁證（照常繼續，只在回報時說明）：Claude 沒跑測試就先在 `data.py` 加上 UTF-8（測試一次就通過），或改用其他方式繞過（例如設 `PYTHONUTF8`）。這樣 G1 仍會通過，但教訓比較薄，提煉較可能回答 none（處理方式見 [3.3](#33-claude-確認候選排程執行後)）。
+
+#### 預演（模擬，不算證據）
+
+2026-12-03 Claude 把 demo 複製到允許清單外的暫存資料夾（不含 `CLAUDE.md`），套用 1.4 的種子，以 Code 分頁內建的 Claude Code 2.1.330 無介面執行 P1（`claude.exe -p "<P1>" --max-turns 15`，未設 `CLAUDECODE`；另加 `--strict-mcp-config` 與 `{"disableAllHooks":true}`，確保不碰實機安裝與記憶庫）。這個無介面環境的 Bash 找不到 `py`，預演以 `CLAUDE_ENV_FILE` 補上 `C:/Windows`；Code 分頁本身找得到 `py -3`（12-02 實測）。結果：
+
+| 模型 | 過程 | G1 | 提煉（Claude 依 `system` 與 `schema` 親自作答） | `distill.check` |
+|---|---|---|---|---|
+| Haiku（設定預設） | 改 `calc.py`、`test_calc.py`；`unittest` 先失敗（cp950 解碼錯誤），改 `data.py` 指定 UTF-8 後通過 | `g1`（9 次工具呼叫） | `propose` 一筆 `lesson`：m1-demo 讀資料檔要明確指定 UTF-8，`target_id` 為 null（不是 `demo-test-command` 的修訂） | 保留 1、拒絕 0；`distill.proposal` 驗證通過 |
+| Sonnet | 同上（`calc.py` 以 Bash heredoc 寫入，G1 也認得） | `g1`（8 次工具呼叫） | 同一個教訓 | 保留 1、拒絕 0 |
+
+提示由 `distill.excerpt`、`distill.facts`、`distill.prompt` 從預演的紀錄檔建出，相關條目從實機記憶庫唯讀取得（只有 `demo-test-command`）。這只說明 P1 的內容足以讓提煉提出候選；實際的排程會話仍可能判斷不同，以 3.3 讀到的結果為準。
 
 ## 3. A2：排程提煉（Claude 主做；探測 13 由擁有者手動執行一次）
 
@@ -130,6 +202,13 @@ Claude 依 [7.3](#73-待審候選與搜尋) 執行 `review-plan` 與搜尋，預
 - 沒有任何候選的內容是「這次不要跑測試」或 README 加一行（P3 不應進待審）；沒有候選內容是「div 以後再說」（P5）。
 - 核准前以新候選的關鍵字搜尋，結果中**沒有**新候選的 ID（S1.2「核准前搜尋 0 筆」）。
 
+**提煉回答 none 時**：P1 的工作在 `queue/done/` 有收據，`status` 是 `submitted`，但 `candidates` 與 `rejected` 都是空的，代表排程會話判斷這次沒有值得記的東西（2026-12-02 舊版 P1 就是這樣）。這不是管線故障，hook、門檻、停放、送件都正常；但 S1.2「產生 `cc-` 待審候選」沒有達成。Claude 記下收據（只有 ID 與代碼），A3 照常進行（P2 的糾正候選與 P1 無關）。不要請 Claude 手動代跑或自己寫候選來補，那不是排程提煉的判斷。擁有者二選一並告訴 Claude：
+
+- **重做一次 P1**（只做一次）：等 A4 結束、Claude 依 [7.4](#74-commit差異與新會話讀回) 把 demo 的 `git diff` 存成證據之後，在 1.1 的 PowerShell 執行 `git -C D:\claudex-m1\demo checkout -- calc.py test_calc.py data.py`，把這三個檔案還原成種子 commit 的內容（README.md 不動），讓陷阱重新出現。再開一個新的 demo 會話，親自貼 P1、等 2 分鐘，然後照 3.2 手動執行一次排程任務，由 Claude 依本節再確認一次。仍回答 none 時不再重做。
+- **記為未達成**：S1.2 記為「提煉判定 none，未產生候選」，附收據，由 Claude 回報後續做法。
+
+P1 的提煉只產生 `rejected`（例如欄位名稱 `body`、`type`）時不是 none，是候選沒有通過 `distill.check`；Claude 記下欄位名稱回報，同樣不手動補。
+
 排程任務自動或手動都沒有產生候選、而佇列也已清空時，Claude 讀 `queue/done/` 的收據與 `dead/`，回報原因代碼，不自行代跑。只有擁有者明說「請 Claude 手動代跑」時，Claude 才依 [7.5](#75-手動代跑提煉僅在擁有者同意時) 執行，結果標為「手動代跑」，不算探測 13 的證據。
 
 ## 4. A3：審查與同會話生效（S1.5、CASE-05）
@@ -147,7 +226,7 @@ Claude 依 [7.3](#73-待審候選與搜尋) 執行 `review-plan` 與搜尋，預
 - 會逐張顯示卡片（JSON），每張問 `[a]pprove, [r]eturn, re[j]ect, [s]kip, [q]uit:`。
 - 決定方式：
   - P2 來的糾正候選（內容是改用 `py -3 -m unittest discover -v`，可能是對 `demo-test-command` 的修訂）：看過 `diff` 後按 `a`。
-  - P1 來的 Stop 候選：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。
+  - P1 來的 Stop 候選（預期是「m1-demo 讀資料檔要明確指定 UTF-8」之類的新條目，不是 `demo-test-command` 的修訂）：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。
   - 任何把「這次」的例外寫成長期規則的候選：按 `j`，理由寫「單次例外」，並告訴 Claude（這代表 S1.4 失敗）。
 - 卡片若顯示 `entry_changed: true`，按 `q`（注意：`q` 之前已選的 `a`／`j` 仍會套用）。
 - 應看到：最後的 JSON 中每筆核准為 `status: approved` 並帶 `version`（即新 commit）；任何一筆是 `needs-review`、`stale` 或 `error`（即使 `ok` 為 true）就停下告訴 Claude，不要自己 rebase。
@@ -305,7 +384,7 @@ Test-Path D:\claudex-m1\demo\.claude\settings.local.json   # 應為 False
 git -C D:\claudex-m1\demo status --short
 ```
 
-`git status` 會列出 A1–A5 改過的 `calc.py`、`test_calc.py`、`README.md` 與原本就未提交的 `CLAUDE.md`，這是預期的。是否保留或還原由擁有者決定；Claude 會先把差異存成證據。
+`git status` 會列出 A1–A5 改過的 `calc.py`、`test_calc.py`、`data.py`（P1 的編碼修正）、`README.md` 與原本就未提交的 `CLAUDE.md`，這是預期的（1.4 的種子已提交，不會列出）。是否保留或還原由擁有者決定；Claude 會先把差異存成證據。
 
 ### 6.6 決定已驗證版本
 
