@@ -275,6 +275,26 @@ def ledger(state, fingerprint, value, now):
         _write(path, dict(row if isinstance(row, dict) else {}, state=value, updated=now))
 
 
+def _rejected(state, fingerprint, code, now):
+    """A correction that failed its gate. G3's not-human means someone other than the owner sent it (another
+    agent, a print run whose CLAUDE_CODE_ENTRYPOINT was inherited or set by its caller), so the hook's tentative
+    row is undone: removed, or back to the state it replaced. Only the owner's own results start the hook's
+    24-hour hold (design 3.4 and 3.6); every other gate code records gate-rejected."""
+    if code != "not-human":
+        ledger(state, fingerprint, "gate-rejected", now)
+        return
+    path = Path(state) / "ledger" / f"{_key(fingerprint)}.json"
+    with _locked(state):
+        row = _read(path, {})
+        previous = row.get("previous") if isinstance(row, dict) else None
+        if not isinstance(previous, str):
+            _retry(lambda: path.unlink(missing_ok=True))
+            return
+        # The replaced result was at least a day old, or the hook would not have queued again: no queued_at.
+        kept = {k: v for k, v in row.items() if k not in ("previous", "queued_at", "state", "updated")}
+        _write(path, dict(kept, state=previous, updated=now))
+
+
 def _outbox(config):
     return repository.private_dir(Path(config["repo"]), create=False) / "hooks" / "outbox"
 
@@ -588,7 +608,7 @@ def _distill(config, key, job, now, call):
             # Design 3.12: compaction rewrote the transcript, so this PreCompact capture is blocked, not done.
             _note(state, "blocked_captures", picked["code"], now)
         if fingerprint:
-            ledger(state, fingerprint, "gate-rejected", now)
+            _rejected(state, fingerprint, picked["code"], now)
         _advance(state, key, job, picked)
         return "done"
     if fingerprint:
@@ -780,7 +800,10 @@ def _drop(config, path, record, code, now):
         _note(state, "failures", None, now)
     fingerprint = record["events"][-1].get("fingerprint") if record["kind"] == "correction" else None
     if fingerprint:
-        ledger(state, fingerprint, "failed" if failed else "gate-rejected", now)
+        if failed:
+            ledger(state, fingerprint, "failed", now)
+        else:
+            _rejected(state, fingerprint, code, now)
     receipt = _receipt(state, record["job"], {"status": "dropped", "code": code, "candidates": [], "rejected": []}, now)
     path.unlink(missing_ok=True)
     return receipt

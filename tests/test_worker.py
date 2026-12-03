@@ -386,8 +386,9 @@ class ProcessTest(SessionBase):
         self.add(test_distill.ask("<task-notification>x</task-notification>", "p3", human=False))
         self.event("correction", 300.0, self.transcript.stat().st_size, prompt_id="p3", fingerprint="b" * 64)
         self.run_jobs(500.0, Distiller())
-        ledger = json.loads((self.state / "ledger" / ("b" * 64 + ".json")).read_text("utf-8"))
-        self.assertEqual(ledger["state"], "gate-rejected")
+        # A machine-sent clause leaves no ledger row, so it never holds back the owner's own (design 3.6).
+        self.assertFalse((self.state / "ledger" / ("b" * 64 + ".json")).exists())
+        self.assertEqual(json.loads((self.state / "status.json").read_text("utf-8"))["gates"]["not-human"], 1)
 
     def test_print_run_corrections_need_the_hooks_json_opt_in(self):
         # A claude -p prompt as Claude Code 2.1.330 records it: entrypoint sdk-cli, turnOrigin sdk, no origin.
@@ -397,14 +398,38 @@ class ProcessTest(SessionBase):
         self.event("correction", 0.0, size, prompt_id="p1", fingerprint="c" * 64)
         fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
         self.run_jobs(200.0, fake)
-        ledger = json.loads((self.state / "ledger" / ("c" * 64 + ".json")).read_text("utf-8"))
-        self.assertEqual((ledger["state"], fake.prompts), ("gate-rejected", []))
+        self.assertEqual(((self.state / "ledger" / ("c" * 64 + ".json")).exists(), fake.prompts), (False, []))
         self.write_config(headless_human=True)
         self.event("correction", 300.0, size, prompt_id="p1", fingerprint="d" * 64)
         self.run_jobs(500.0, fake)
         ledger = json.loads((self.state / "ledger" / ("d" * 64 + ".json")).read_text("utf-8"))
         self.assertTrue(ledger["state"].startswith("candidate:cc-"), ledger)
         self.assertIn("[owner] 以後 commit 訊息一律用英文", fake.prompts[0])
+
+    def test_a_machine_prompt_undoes_the_hooks_tentative_row(self):
+        """CLAUDE_CODE_ENTRYPOINT is inherited and caller-set: an agent's `env -u CLAUDECODE claude -p` keeps
+        claude-desktop, so the hook queues its correction. G3 rejects the sdk record, and the hook's tentative
+        row must not start the 24-hour hold on the owner's identical correction."""
+        printed = test_distill.record("user", "以後 commit 訊息一律用英文", "p1", promptSource="sdk", turnOrigin="sdk",
+                                      entrypoint="claude-desktop", userType="external")
+        size = self.add(printed)
+        ledger = self.state / "ledger"
+        ledger.mkdir(parents=True, exist_ok=True)
+        # The rows exactly as hook._corrections writes them: a first queue, and a requeue after "none".
+        (ledger / ("e" * 64 + ".json")).write_text(json.dumps(
+            {"v": 1, "kind": "long", "scope": "project:m1-demo", "state": "tentative", "queued_at": 0.0, "at": 0.0}))
+        (ledger / ("f" * 64 + ".json")).write_text(json.dumps(
+            {"v": 1, "kind": "long", "scope": "project:m1-demo", "state": "tentative", "queued_at": 0.0, "at": -9e5,
+             "previous": "none", "updated": -9e5}))
+        self.event("correction", 0.0, size, prompt_id="p1", fingerprint="e" * 64)
+        self.event("correction", 0.0, size, prompt_id="p1", fingerprint="f" * 64)
+        fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
+        self.assertEqual(self.run_jobs(200.0, fake), (set(), None))
+        self.assertEqual(fake.prompts, [])
+        self.assertFalse((ledger / ("e" * 64 + ".json")).exists())
+        row = json.loads((ledger / ("f" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual(row, {"v": 1, "kind": "long", "scope": "project:m1-demo", "state": "none", "at": -9e5,
+                               "updated": 200.0})
 
     def test_budgets_backlog_and_distill_retries(self):
         size = self.add(*self.verified("p1"))

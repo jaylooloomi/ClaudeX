@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 import claudex
 from claudex import hook, pool
+from claudex import worker as real_worker  # held before setUp swaps claudex.worker for a stand-in
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -628,6 +629,39 @@ class HookTest(unittest.TestCase):
         self.assertIn("已重新排入", context)
         self.assertNotIn("skip-headless", codes)
         self.assertEqual(len(self.jobs()), 3)
+
+    def test_an_inherited_entrypoint_queues_but_a_machine_prompt_leaves_no_hold(self):
+        """CLAUDE_CODE_ENTRYPOINT is inherited and caller-set: an agent's `env -u CLAUDECODE claude -p` keeps the
+        Code tab's claude-desktop, so skip-headless cannot catch it. The worker's G3 (turnOrigin sdk) is the gate,
+        and its not-human answer undoes the hook's row, so the owner's own identical correction is queued again."""
+        env = dict(self.env, CLAUDE_CODE_ENTRYPOINT="claude-desktop")
+
+        def answer():
+            payload = self.payload("UserPromptSubmit", prompt="以後不要用 tabs", prompt_id=PROMPT_ID)
+            code, out = self.call("UserPromptSubmit", payload, env=env)
+            return self.context(json.loads(out)) if out else "", self.records()[-1]["codes"]
+
+        context, codes = answer()
+        self.assertIn(hook.NOTICE_LONG, context)
+        self.assertNotIn("skip-headless", codes)
+        (fp, row), = self.ledger().items()
+        self.assertEqual(row["state"], "tentative")
+        real_worker._rejected(str(self.state()), fp, "not-human", time.time())
+        self.assertEqual(self.ledger(), {})
+        context, _ = answer()
+        self.assertIn(hook.NOTICE_LONG, context)
+        self.assertNotIn("24 小時內", context)
+        # A requeue after an old result goes back to that result, not to a fresh gate-rejected hold.
+        path = self.state() / "ledger" / (fp + ".json")
+        path.write_text(json.dumps(dict(json.loads(path.read_text("ascii")), state="none", queued_at=0)), "ascii")
+        context, _ = answer()
+        self.assertIn("已重新排入", context)
+        real_worker._rejected(str(self.state()), fp, "not-human", time.time())
+        self.assertEqual(self.ledger()[fp]["state"], "none")
+        self.assertNotIn("queued_at", self.ledger()[fp])
+        context, _ = answer()
+        self.assertIn("已重新排入", context)
+        self.assertEqual(len(self.jobs()), 4)
 
     def test_due_work_starts_the_worker(self):
         self.prompt("請把輸出檔名改成小寫")
