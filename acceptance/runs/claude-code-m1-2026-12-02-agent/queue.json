@@ -1,0 +1,46 @@
+{
+  "kind": "live-agent-driven",
+  "parked": [
+    {
+      "job": "q-fddd8f1027db0ea41ba67c1c",
+      "kind": "stop",
+      "gate": "g1",
+      "scope": "project:m1-demo",
+      "hook_session": "44ba79cc3197c30b",
+      "events": [{"event": "stop", "at": "2026-12-01T17:49:34Z", "hook_file": "01796147374434154800-stop-758444.json"}],
+      "queued_at": null,
+      "queued_at_note": "The queue record is deleted when its job is submitted, so queued_at was not kept; by the schedule rule (45 s after the last Stop) the job was due at about 17:50:19Z."
+    }
+  ],
+  "receipts": [
+    {
+      "job": "q-fddd8f1027db0ea41ba67c1c",
+      "status": "submitted",
+      "code": null,
+      "candidates": [],
+      "rejected": [],
+      "at": "2026-12-01T17:52:28.947Z",
+      "at_epoch": 1796147548.9472916,
+      "source": "~/.claudex/hooks/87f683ffc2d838e9/queue/done/q-fddd8f1027db0ea41ba67c1c.json"
+    }
+  ],
+  "receipt_note": "submitted with no candidates: the distiller answered decision none (the run operator's report of the scheduled session; the answer text is not stored). No queue record is left and dead/ does not exist.",
+  "budget": {
+    "source": "~/.claudex/hooks/87f683ffc2d838e9/budget/2026-12-02.json (the file is named by local date)",
+    "calls": 1,
+    "candidates": {"project:m1-demo": 0},
+    "note": "In scheduled mode one call is counted when a job is parked; 1 of 40 daily calls and 0 of 8 daily candidates were used."
+  },
+  "cursors": {
+    "6820da8e101aba61": {"stop": 308079, "handoff": 313315, "distilled": 0, "submitted": 0},
+    "e4a015fee1ecfba7": {"stop": 351464, "handoff": 356666, "distilled": 0, "submitted": 0},
+    "f9eafdf45ff52061": {"stop": 719942, "handoff": 724509, "distilled": 0, "submitted": 0},
+    "44ba79cc3197c30b": {"stop": 967997, "handoff": 972795, "distilled": 1, "submitted": 0, "distilled_turn": "40630bfe-416d-4c63-85fb-cc9a9e1cab74"}
+  },
+  "ledger": "no ledger folder: no prompt in these sessions was classified as a correction",
+  "prompt_state": {
+    "seen_head": "3040d186192f3c07ca7c6b5cc6ad31df6dd9660b (all four sessions)",
+    "notified": "none (field absent)"
+  },
+  "worker": {"pid": 47080, "started": "2026-12-02T01:23:29Z", "status_updated": "2026-12-02T01:23:29Z"}
+}
