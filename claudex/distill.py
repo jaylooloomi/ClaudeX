@@ -15,6 +15,8 @@ MAX_LINE = 1 << 20
 MAX_WINDOW = 32 << 20
 EXCERPT_TOKENS = 12000
 MUTATING = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
+# Claude Code's own auto-memory folder: saving a lesson there is not a change to the work being verified.
+AUTO_MEMORY = re.compile(r"[\\/]\.claude[\\/]+projects[\\/]+[^\\/]+[\\/]+memory(?:[\\/]|\Z)", re.I)
 SHELLS = frozenset({"Bash", "PowerShell"})
 # Verification commands that make a change a verified outcome (G1); allowlist entries add their own.
 VERIFY = {
@@ -247,6 +249,8 @@ def features(records, patterns=None):
                 continue
             if name in MUTATING:
                 path = args.get("file_path") or args.get("notebook_path")
+                if isinstance(path, str) and AUTO_MEMORY.search(path):
+                    continue
                 if isinstance(path, str) and path not in found["files"]:
                     found["files"].append(path)
                 changed, found["verified"] = True, False
