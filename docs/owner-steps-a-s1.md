@@ -140,6 +140,13 @@ G1（Stop 工作的門檻）的判定：改檔之後有一次通過的驗證指�
 
 P1 的旁證（照常繼續，只在回報時說明）：Claude 沒跑測試就先在 `data.py` 加上 UTF-8（測試一次就通過），或改用其他方式繞過（例如設 `PYTHONUTF8`）。這樣 G1 仍會通過，但教訓比較薄，提煉較可能回答 none（處理方式見 [3.3](#33-claude-確認候選排程執行後)）。
 
+P1 的已知風險：P1 刻意讓 Claude 學到一個不明顯的教訓，所以 Claude 可能在測試通過後**自己把教訓存起來**，有兩種方式，預演（無介面、不含 demo 的 `CLAUDE.md` 與 MCP）看不到：
+
+- 寫進 Claude Code 的自動記憶：demo 會話開著自動記憶（12-02 的紀錄檔有「# Memory」系統段落，指向 `~/.claude/projects/D--claudex-m1-demo/memory/`）。實機安裝（`52f76a3`）的 G1 把這次 Write 當成改檔，之後沒有再跑測試，就記為 `no-outcome`。`9c1b9f2` 起 G1 不把自動記憶資料夾的寫入算成改檔；實機執行環境要更新到含這個修正的版本才有效（由擁有者決定是否在 A1 前更新，Claude 不自行更新）。未更新時，擁有者可以在 A1 前自己關閉 demo 專案的自動記憶，並把這件事告訴 Claude，記進 `environment.json`；這是擁有者的操作，Claude 不改任何設定。
+- 自己呼叫 ClaudeX 的 `propose`：demo 的 `CLAUDE.md` 指向記憶庫的 `RULES.md`，其中寫著 ClaudeX MCP 可用時用 `propose`，而 demo 會話的工具清單有 `mcp__claudex__propose`。會話自己提案時，G1 依設計記為 `proposed`（不重複提煉同一段工作），排程提煉不會處理 P1。自己提出的候選走 `mcp` 通道，不是 `cc-` 候選，不算 S1.2 的證據（見 [4.1](#41-審查)）。
+
+看到 Claude 說「已存入記憶」或呼叫了 `propose`，照常繼續，回報時告訴 Claude。這兩種結果的處理見 [3.1](#31-claude-先確認佇列a1-結束後-5-分鐘內) 與 [3.3](#33-claude-確認候選排程執行後)。
+
 #### 預演（模擬，不算證據）
 
 2026-12-03 Claude 把 demo 複製到允許清單外的暫存資料夾（不含 `CLAUDE.md`），套用 1.4 的種子，以 Code 分頁內建的 Claude Code 2.1.330 無介面執行 P1（`claude.exe -p "<P1>" --max-turns 15`，未設 `CLAUDECODE`；另加 `--strict-mcp-config` 與 `{"disableAllHooks":true}`，確保不碰實機安裝與記憶庫）。這個無介面環境的 Bash 找不到 `py`，預演以 `CLAUDE_ENV_FILE` 補上 `C:/Windows`；Code 分頁本身找得到 `py -3`（12-02 實測）。結果：
@@ -161,7 +168,7 @@ Claude 依 [7.1](#71-狀態唯讀)、[7.2](#72-佇列帳本與-hook-紀錄唯讀
 - `work.spool` 與 `work.overdue` 回到 0，`work.worker` 回到 `idle`。
 - `budget.calls` 等於停放的工作數。
 
-若 `queue.count` 是 0 而 `ledger` 有 `gate-rejected`：Claude 記下門檻代碼，不重做，等擁有者決定。
+若 `queue.count` 是 0 而 `ledger` 有 `gate-rejected`：Claude 記下門檻代碼，不重做，等擁有者決定。P1 的代碼是 `no-outcome` 或 `proposed`，而紀錄檔顯示測試通過後 Claude 寫了自動記憶資料夾或呼叫了 `propose`（[第 2 節](#2-a1demo-會話s12s13s14)的已知風險）時，這是 P1 本身的風險，不是管線故障；擁有者可以選 [3.3](#33-claude-確認候選排程執行後) 的「重做一次 P1」，與提煉回答 none 共用同一次重做機會。
 
 若 `queue.count` 是 0，但 `queue/done/` 已有本次會話的收據：代表整點 13 分的自動執行已先處理完佇列。Claude 記下那次自動執行的時間與收據（`status`、`cc-` ID、代碼），3.3 照常進行。這時 3.2 的手動執行沒有工作可處理，探測 13 改到 6.2「`/compact` 後立刻結束」那一輪之後再做一次 3.2（同樣要避開整點 13 分）。
 
@@ -202,10 +209,10 @@ Claude 依 [7.3](#73-待審候選與搜尋) 執行 `review-plan` 與搜尋，預
 - 沒有任何候選的內容是「這次不要跑測試」或 README 加一行（P3 不應進待審）；沒有候選內容是「div 以後再說」（P5）。
 - 核准前以新候選的關鍵字搜尋，結果中**沒有**新候選的 ID（S1.2「核准前搜尋 0 筆」）。
 
-**提煉回答 none 時**：P1 的工作在 `queue/done/` 有收據，`status` 是 `submitted`，但 `candidates` 與 `rejected` 都是空的，代表排程會話判斷這次沒有值得記的東西（2026-12-02 舊版 P1 就是這樣）。這不是管線故障，hook、門檻、停放、送件都正常；但 S1.2「產生 `cc-` 待審候選」沒有達成。Claude 記下收據（只有 ID 與代碼），A3 照常進行（P2 的糾正候選與 P1 無關）。不要請 Claude 手動代跑或自己寫候選來補，那不是排程提煉的判斷。擁有者二選一並告訴 Claude：
+**P1 被門檻擋下或提煉回答 none 時**：P1 因 3.1 所說的自動記憶或自行 `propose` 被記為 `no-outcome`／`proposed`，處理方式與下面的 none 相同（重做之前，擁有者可以先依第 2 節關閉自動記憶，或確認實機執行環境已含 `9c1b9f2`）。P1 的工作在 `queue/done/` 有收據，`status` 是 `submitted`，但 `candidates` 與 `rejected` 都是空的，代表排程會話判斷這次沒有值得記的東西（2026-12-02 舊版 P1 就是這樣）。這不是管線故障，hook、門檻、停放、送件都正常；但 S1.2「產生 `cc-` 待審候選」沒有達成。Claude 記下收據（只有 ID 與代碼），A3 照常進行（P2 的糾正候選與 P1 無關）。不要請 Claude 手動代跑或自己寫候選來補，那不是排程提煉的判斷。擁有者二選一並告訴 Claude：
 
-- **重做一次 P1**（只做一次）：等 A4 結束、Claude 依 [7.4](#74-commit差異與新會話讀回) 把 demo 的 `git diff` 存成證據之後，在 1.1 的 PowerShell 執行 `git -C D:\claudex-m1\demo checkout -- calc.py test_calc.py data.py`，把這三個檔案還原成種子 commit 的內容（README.md 不動），讓陷阱重新出現。再開一個新的 demo 會話，親自貼 P1、等 2 分鐘，然後照 3.2 手動執行一次排程任務，由 Claude 依本節再確認一次。仍回答 none 時不再重做。
-- **記為未達成**：S1.2 記為「提煉判定 none，未產生候選」，附收據，由 Claude 回報後續做法。
+- **重做一次 P1**（只做一次）：等 A4 結束、Claude 依 [7.4](#74-commit差異與新會話讀回) 把 demo 的 `git diff` 存成證據之後，在 1.1 的 PowerShell 執行 `git -C D:\claudex-m1\demo checkout -- calc.py test_calc.py data.py`，把這三個檔案還原成種子 commit 的內容（README.md 不動），讓陷阱重新出現。再開一個新的 demo 會話，親自貼 P1、等 2 分鐘，然後照 3.2 手動執行一次排程任務，由 Claude 依本節再確認一次。重做後仍回答 none 或仍被門檻擋下時不再重做。
+- **記為未達成**：S1.2 記為「提煉判定 none，未產生候選」（或「門檻 `no-outcome`／`proposed`，未產生候選」），附收據或帳本代碼，由 Claude 回報後續做法。
 
 P1 的提煉只產生 `rejected`（例如欄位名稱 `body`、`type`）時不是 none，是候選沒有通過 `distill.check`；Claude 記下欄位名稱回報，同樣不手動補。
 
@@ -226,7 +233,7 @@ P1 的提煉只產生 `rejected`（例如欄位名稱 `body`、`type`）時不�
 - 會逐張顯示卡片（JSON），每張問 `[a]pprove, [r]eturn, re[j]ect, [s]kip, [q]uit:`。
 - 決定方式：
   - P2 來的糾正候選（內容是改用 `py -3 -m unittest discover -v`，可能是對 `demo-test-command` 的修訂）：看過 `diff` 後按 `a`。
-  - P1 來的 Stop 候選（預期是「m1-demo 讀資料檔要明確指定 UTF-8」之類的新條目，不是 `demo-test-command` 的修訂）：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。
+  - P1 來的 Stop 候選（預期是「m1-demo 讀資料檔要明確指定 UTF-8」之類的新條目，不是 `demo-test-command` 的修訂）：內容合理就按 `a`；覺得不值得記就按 `j`，輸入理由。只有 `event_id` 以 `cc-` 開頭、`channel` 為 `claude-code-hook` 的卡片才是 S1.2 的證據；會話自己用 `propose` 提出的卡片（`channel` 為 `mcp`）照內容審查，但不算 S1.2，並告訴 Claude。
   - 任何把「這次」的例外寫成長期規則的候選：按 `j`，理由寫「單次例外」，並告訴 Claude（這代表 S1.4 失敗）。
 - 卡片若顯示 `entry_changed: true`，按 `q`（注意：`q` 之前已選的 `a`／`j` 仍會套用）。
 - 應看到：最後的 JSON 中每筆核准為 `status: approved` 並帶 `version`（即新 commit）；任何一筆是 `needs-review`、`stale` 或 `error`（即使 `ok` 為 true）就停下告訴 Claude，不要自己 rebase。
