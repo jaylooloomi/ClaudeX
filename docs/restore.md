@@ -134,6 +134,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 | `distiller` | 否 | 排程模式為 `{"mode": "scheduled"}`；`claude -p` 模式為 `exe`、`sha256`、`version`、`config_dir`、`workdir`、`tmp`（可加 `"mode": "claude-p"`）。 |
 | `verified_version` | 否 | 探測清單核對過的 Code 分頁 claude 版本。 |
 | `budgets` | 否 | 覆蓋 `daily_candidates`（預設 8）、`daily_calls`（40）、`pending_pause`（10）。 |
+| `headless_human` | 否 | 預設不設（`false`）：`claude -p`、`--print` 與 Agent SDK 等非互動執行的訊息不算擁有者，不產生糾正。設為 `true` 時才算（M1 設計 3.6）。 |
 
 `hook-status` 找不到 `hooks.json` 時會回報「尚未安裝」，訊息寫出查找的位置 `<CLAUDEX_HOME>/claude-code/hooks.json`（未設定 `CLAUDEX_HOME` 時，Windows 為 `%USERPROFILE%/.claudex`），並提示執行 `adapter-plan`／`adapter-apply` 或以 `--config` 指定路徑；為了不在錯誤裡回顯本機路徑，訊息只寫這個樣式，不寫展開後的實際路徑。所有其他欄位都來自這個檔案，所以不會有部分報告。
 

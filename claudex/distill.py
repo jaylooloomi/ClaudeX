@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 from . import layout, mcp, pool
-from .session import within as inside  # design 3.2 allowlist test, shared with hooks and MCP
+from .session import print_run, within as inside  # design 3.2 and 3.6 tests, shared with hooks and MCP
 
 
 MAX_LINE = 1 << 20
@@ -29,16 +29,40 @@ VERIFY = {
 # Shell syntax is judged without heredoc bodies and quoted text, so commit messages and searches do not count.
 HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?\n\s*\3[ \t]*(?=\n|$)", re.S)
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+HELD = re.compile(r"\0(\d+)\0")  # a quoted string set aside while the shell syntax around it is judged
+# Redirections and file commands; NUL bytes stand for quoted strings. <cmd> names a file command whose
+# arguments decide whether it only touches temporary files.
 SHELL_WRITES = re.compile(
-    r"(?<![-=<>&2])>>?(?![>&=])\s*(?!/dev/(?:null|std(?:out|err))\b|\$null\b|nul\b)[\w./\\~$%{\"'-]"
-    r"|(?:^|[;&|({\n])\s*(?:sudo\s+)?(?:mv|cp|rm|touch|tee|truncate|install|ni|ri|sc|ac|del|erase|ren|copy|move"
+    r"(?<![-=<>&2])>>?(?![>&=])\s*(?P<to>(?!/dev/(?:null|std(?:out|err))\b|\$null\b|nul\b)[\w./\\~$%{\"'\0-])"
+    r"|(?:^|[;&|({\n])\s*(?:sudo\s+)?(?P<cmd>mv|cp|rm|touch|tee|truncate|install|ni|ri|sc|ac|del|erase|ren|copy|move"
     r"|cpi|mi|rni)\s"
     r"|(?:^|[;&|({\n])\s*patch\s(?![^\n;&|]*--dry-run)"
     r"|\b(?:sed|perl)\s+(?:[^\n;&|]*\s)?(?:-[a-hj-zA-Z]*i|--in-place)"
     r"|\bgit\s+(?:apply\s(?![^\n;&|]*--(?:check|stat))|am\b|restore\b|mv\b|rm\b|checkout\b[^\n;&|]*\s--(?:\s|$)"
     r"|stash\s+(?:pop|apply)\b)"
-    r"|\b(?:Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item)\b"
-    r"|\bTee-Object\b(?![^\n;&|]*-Variable)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Replace)", re.I)
+    r"|\b(?P<cmdlet>Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item"
+    r"|Rename-Item)\b"
+    r"|\b(?P<tee>Tee-Object)\b(?![^\n;&|]*-Variable)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Replace)",
+    re.I)
+# A command string handed to another shell (bash -c, sh -c, powershell -Command, cmd /c) is judged as a command.
+WRAPPER = re.compile(r"(?:^|[\s;&|({])(?:sudo\s+)?(?:[\w.:~$%/\\-]*[/\\])?(?:(?:ba|z|da|k)?sh(?:\.exe)?\s+(?:-[a-z]+\s+)*"
+                     r"-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?\s+(?:[^;&|\n\0]*?\s)?-c(?:ommand)?"
+                     r"|cmd(?:\.exe)?\s+(?:/[a-z]\s+)*/[ck])\s+\Z", re.I)
+CMD_RUN = re.compile(r"\bcmd(?:\.exe)?\s+(?:/[a-z]\s+)*/[ck]\s+(?=[^\s\0])", re.I)
+# Temporary folders: writes there are scratch work, not a change to verify.
+TEMP = re.compile(r"(?:/tmp|\$\{?TMPDIR\}?|\$env:te?mp|%te?mp%)(?:[/\\]|\Z)", re.I)
+COPIES = frozenset({"cp", "copy", "cpi", "install", "copy-item"})
+VALUES = frozenset({"-value", "-inputobject", "-encoding", "-itemtype", "-stream", "-newname", "-filter", "-include",
+                    "-exclude", "-delimiter", "-width", "-erroraction", "-ea", "-warningaction", "-wa",
+                    "-informationaction", "-errorvariable", "-ev", "-warningvariable", "-informationvariable",
+                    "-outvariable", "-ov", "-outbuffer", "-pipelinevariable", "-pv"})
+# A copy's destination when it is named: Copy-Item -Destination (or a prefix such as -Dest), cp/install -t DIR,
+# -rt DIR or --target-directory=DIR (not -T, which takes no value). Otherwise it is the last positional word.
+DESTINATION = re.compile(r"(?:-de(?:s(?:t(?:i(?:n(?:a(?:t(?:i(?:on?)?)?)?)?)?)?)?)?|--target-directory|(?-i:-[a-z]*t))"
+                         r"(?:[:=](?P<value>.+))?\Z", re.I)
+# Stream redirections in a file command's arguments (2>/dev/null, 2>&1, 2>$null, *>$null): not paths. The ones
+# that write a file are judged on their own as redirections.
+STREAMS = re.compile(r"(?<![^\s\0])(?:\d|\*|&)?>>?(?:&\d+|\s*[^\s|;&<>()]+)?|(?<![^\s\0])\d?<\s*[^\s|;&<>()]+")
 # Code run by an interpreter in the same command, judged on the full text.
 CODE_WRITES = re.compile(
     r"(?<!stdout)(?<!stderr)\.write(?:_text|_bytes)?\(|\bopen\((?:[^()]|\([^()]*\))*?['\"][wax]"
@@ -50,15 +74,57 @@ CACHES = re.compile(r"^\s*(?:rm|Remove-Item|ri)\b[^\n]*(?:\.pytest_cache|__pycac
 SEGMENTS = re.compile(r"&&|\|\||;|\n")
 
 
-def writes(command, checks):
-    """Whether a shell command changes files; the part that runs a check (and logs its output) does not count."""
-    bare = QUOTED.sub("''", HEREDOC.sub(r"\1", command))
-    for part in SEGMENTS.split(bare):
-        if any(regex.search(part) for _, regex in checks) or CACHES.search(part):
+def _unquote(text):
+    if text[:1] == "'":
+        return text[1:-1]
+    return re.sub(r"\\([\\\"$`])", r"\1", text[1:-1]) if text[:1] == '"' else text
+
+
+def _temp_only(found, part, quotes):
+    """Whether one redirection or file command writes only under a temporary folder."""
+    resolve = lambda token: HELD.sub(lambda m: _unquote(quotes[int(m.group(1))]), token)
+    if found.group("to") is not None:
+        target = re.match(r"[^\s;&|<>()]+", part[found.start("to"):])
+        return bool(target and TEMP.match(resolve(target.group(0))))
+    name = (found.group("cmd") or found.group("cmdlet") or found.group("tee") or "").lower()
+    if not name:
+        return False  # sed -i, patch, git and .NET writes: their targets are not judged
+    words, paths = re.split(r"[|<>]", STREAMS.sub(" ", part[found.end():]), maxsplit=1)[0].split(), []
+    named, taken = None, False
+    for n, word in enumerate(words):
+        hit = DESTINATION.match(word) if name in COPIES else None
+        if hit:
+            named, taken = hit.group("value"), hit.group("value") is None
+        elif taken:
+            named, taken = word, False
+        elif not (word.startswith("-") or (n and words[n - 1].lower() in VALUES)):
+            paths.append(resolve(word))
+    if name in COPIES:
+        paths = [resolve(named)] if named else paths[-1:]
+    return bool(paths) and all(TEMP.match(path) for path in paths)
+
+
+def writes(command, checks, depth=0):
+    """Whether a shell command changes files; the part that runs a check (and logs its output) does not count.
+
+    Quoted text is set aside, except a command string handed to another shell, which is judged on its own.
+    Redirections and file commands that write only under /tmp, $TMPDIR, $env:TEMP or %TEMP% do not count.
+    """
+    quotes = []
+    held = QUOTED.sub(lambda m: quotes.append(m.group(0)) or f"\0{len(quotes) - 1}\0", HEREDOC.sub(r"\1", command))
+    if depth < 3:
+        for found in HELD.finditer(held):
+            if WRAPPER.search(HELD.sub("''", held[:found.start()])) and \
+                    writes(_unquote(quotes[int(found.group(1))]), checks, depth + 1):
+                return True
+    held = CMD_RUN.sub("; ", held)
+    for part in SEGMENTS.split(held):
+        shown = HELD.sub("''", part)
+        if any(regex.search(shown) for _, regex in checks) or CACHES.search(shown):
             continue
-        if SHELL_WRITES.search(part):
+        if any(not _temp_only(found, part, quotes) for found in SHELL_WRITES.finditer(part)):
             return True
-    return bool(INTERPRETER.search(bare) and CODE_WRITES.search(command))
+    return bool(INTERPRETER.search(HELD.sub("''", held)) and CODE_WRITES.search(command))
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"
@@ -164,9 +230,16 @@ def read_window(path, start=0, end=None):
     return window
 
 
-def human(record):
-    """G3 test from the transcript: origin.kind or turnOrigin says a person typed the prompt."""
+def human(record, headless=False):
+    """G3 test from the transcript: origin.kind or turnOrigin says a person typed the prompt.
+
+    A print or SDK run's prompt is whatever its caller passed, often another agent, so it is not the owner's
+    unless hooks.json opts in (headless_human); then its own prompt counts, never its notifications.
+    """
     origin = record.get("origin")
+    if print_run(record.get("entrypoint")):
+        return headless and (origin is None or isinstance(origin, dict) and origin.get("kind") == "human") \
+            and record.get("turnOrigin") in (None, "sdk", "human")
     return (isinstance(origin, dict) and origin.get("kind") == "human") or record.get("turnOrigin") == "human"
 
 
@@ -210,7 +283,7 @@ def correction_prompt(records, prompt_id):
     return next((r for r in records if _prompt(r) and r["promptId"] == prompt_id), None)
 
 
-def features(records, patterns=None):
+def features(records, patterns=None, headless=False):
     """Text-free features the rule gates read: tool calls, verified changes, decisions and owner prompts."""
     checks = [(name, re.compile(regex, re.I)) for name, regex in (patterns or VERIFY).items()]
     found = {"tools": 0, "files": [], "checks": [], "human": 0, "asked": False, "planned": False,
@@ -222,7 +295,7 @@ def features(records, patterns=None):
         texts = _texts(record)
         if record["type"] == "user" and texts:
             found["interrupted"] |= any(t.startswith(INTERRUPTED) for t in texts)
-            if human(record):
+            if human(record, headless):
                 found["human"] += 1
                 found["decisions"] += sum(len(DECISION.findall(t)) for t in texts)
         elif record["type"] == "assistant":
@@ -270,12 +343,12 @@ def features(records, patterns=None):
     return found
 
 
-def gate(kind, found=None, prompt=None):
+def gate(kind, found=None, prompt=None, headless=False):
     """Design 3.6 rule gates as (passed, code): G1 for Stop, G2 for handoff, G3 for a correction prompt."""
     if kind == "correction":
         if prompt is None:
             return False, "not-ready"
-        return (True, "g3") if human(prompt) else (False, "not-human")
+        return (True, "g3") if human(prompt, headless) else (False, "not-human")
     if found["interrupted"]:
         return False, "interrupted"
     if found["tools"] < 2:
@@ -315,7 +388,7 @@ def _output(block):
     return content if isinstance(content, str) else ""
 
 
-def excerpt(records, limit=None):
+def excerpt(records, limit=None, headless=False):
     """Untrusted, redacted excerpt held in memory: owner prompts, each turn's final assistant text,
     tool names with a path or command and failed output (200 characters each), newest ~12k tokens kept."""
     rows = []
@@ -329,7 +402,7 @@ def excerpt(records, limit=None):
                     elif block.get("type") == "tool_use":
                         rows.append("[tool] " + _brief(block))
                 continue
-            if human(record):
+            if human(record, headless):
                 rows += ["[owner] " + text for text in (REMINDER.sub("", t).strip() for t in _texts(record)) if text]
             rows += ["[failed] " + _output(b)[:200] for b in _blocks(record)
                      if b.get("type") == "tool_result" and b.get("is_error") is True]

@@ -151,6 +151,56 @@ class GateTest(unittest.TestCase):
         late = [ask("Add", "p1"), *self.check(), *tool("Bash", {"command": "echo x > calc.py"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(late)), (False, "no-outcome"))
 
+    def test_g1_judges_wrapped_shells_and_leaves_temp_files_out(self):
+        def changed(command, name="Bash"):
+            return distill.features([ask("Add", "p1"), *tool(name, {"command": command}, "p1"), *self.check()])["verified"]
+
+        # A write wrapped in another shell's command string is judged on that string.
+        for command in ('bash -c "printf \'x\' >> calc.py"', "sh -c 'sed -i s/a/b/ calc.py'",
+                        'bash -lc "echo \\"x\\" > calc.py && cat calc.py"', "/usr/bin/bash -c 'rm calc.py'",
+                        'powershell -NoProfile -Command "Set-Content calc.py \'x\'"',
+                        "pwsh -c 'Add-Content -Path calc.py -Value x'", 'cmd /c "echo x > calc.py"',
+                        "cmd.exe /c copy a.py calc.py", 'bash -c "bash -c \\"touch calc.py\\""'):
+            self.assertTrue(changed(command), command)
+        self.assertTrue(changed('powershell.exe -ExecutionPolicy Bypass -Command "Remove-Item calc.py"', "PowerShell"))
+        # A wrapped read, a wrapped check that only logs, or a wrapper inside quoted text stays no change.
+        for command in ('bash -c "cat calc.py"', "bash -c 'python -m pytest > out.log'",
+                        "grep -n 'bash -c \"echo x > y\"' notes.md", 'git commit -m "use cmd /c copy a b"'):
+            self.assertFalse(changed(command), command)
+        # Temporary files are not a change to the work.
+        for command in ("echo x > /tmp/scratch.txt", "printf x >> /tmp/a/b.log", 'echo x > "$TMPDIR/x"',
+                        "echo x > $TMPDIR/x", "echo x > ${TMPDIR}/x", "echo x > %TEMP%\\x.txt",
+                        "cat calc.py | tee /tmp/copy.py", "rm -rf /tmp/build", "touch /tmp/a /tmp/b",
+                        "cp calc.py /tmp/", "Set-Content -Path $env:TEMP\\x.txt -Value 'x'",
+                        "New-Item -ItemType Directory -Path $env:TEMP\\work", "Remove-Item $env:TMP\\x -Recurse",
+                        "bash -c 'echo x > /tmp/y'", "python -m unittest > /tmp/out.txt 2>&1"):
+            self.assertFalse(changed(command), command)
+        # A temp file next to a project file, or a move out of the project, still changes the work.
+        for command in ("echo x > /tmp/a && echo y > calc.py", "rm /tmp/a calc.py", "mv calc.py /tmp/",
+                        "cp /tmp/calc.py calc.py", "echo x > /tmpfile", "echo x > tmp/calc.py",
+                        "Set-Content calc.py $env:TEMP"):
+            self.assertTrue(changed(command), command)
+        # Stream redirections and PowerShell switch values are not paths: a quiet scratch cleanup is no change,
+        # while the same switches on a project file, or a redirection into one, still count.
+        for command in ("rm -rf /tmp/build 2>/dev/null", "rm -rf /tmp/build 2>&1", "cp calc.py /tmp/x 2>/dev/null",
+                        "Remove-Item $env:TEMP\\x -ErrorAction SilentlyContinue",
+                        "Remove-Item $env:TEMP\\x -Recurse -Force 2>$null", "rm -rf /tmp/x 2> /tmp/err.log",
+                        "Remove-Item $env:TEMP\\x -ErrorVariable oops -WarningAction Ignore -OutVariable out"):
+            self.assertFalse(changed(command), command)
+        for command in ("Remove-Item calc.py -ErrorAction SilentlyContinue", "rm /tmp/a 2>/dev/null > calc.py",
+                        "rm /tmp/a calc.py 2>/dev/null", "cp /tmp/x calc.py 2>&1"):
+            self.assertTrue(changed(command), command)
+        # A copy is judged by its destination, named (-Destination, -t, --target-directory) or last.
+        for command in (r"Copy-Item -Destination calc.py -Path $env:TEMP\x",
+                        r"Copy-Item -Destination .\calc.py $env:TEMP\n.py", r"cpi -Dest:calc.py $env:TEMP\x",
+                        "cp -t . /tmp/x", "cp --target-directory=src /tmp/x", "cp -rt src /tmp/x",
+                        "cp -T /tmp/a calc.py"):
+            self.assertTrue(changed(command), command)
+        for command in (r"Copy-Item calc.py -Destination $env:TEMP\x",
+                        r"Copy-Item -Destination $env:TEMP\x -Path calc.py", "cp --target-directory=/tmp calc.py",
+                        "cp --target-directory /tmp calc.py", "cp -t /tmp calc.py", "install -t /tmp calc.py"):
+            self.assertFalse(changed(command), command)
+
     def test_g1_needs_a_verified_change(self):
         verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]
         found = distill.features(verified)
@@ -204,6 +254,39 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(distill.correction_prompt(records, "p9"))
         self.assertEqual(distill.gate("correction", prompt=None), (False, "not-ready"))
         self.assertTrue(distill.human({"turnOrigin": "human"}))
+
+    def test_print_and_sdk_runs_are_not_the_owner_unless_opted_in(self):
+        # Prompt record fields as Claude Code 2.1.330 wrote them on 2026-12-01/02 in D:/claudex-m1/demo.
+        code_tab = {"promptSource": "sdk", "turnOrigin": "human", "origin": {"kind": "human"}, "userType": "external",
+                    "entrypoint": "claude-desktop", "clientPlatform": "desktop_app", "permissionMode": "bypassPermissions"}
+        cli = {"turnOrigin": "human", "origin": {"kind": "human"}, "userType": "external", "entrypoint": "cli"}
+        printed = {"promptSource": "sdk", "turnOrigin": "sdk", "userType": "external", "entrypoint": "sdk-cli",
+                   "permissionMode": "bypassPermissions"}
+        agent_brief = {"promptSource": "sdk", "turnOrigin": "host_synthetic", "userType": "external",
+                       "entrypoint": "claude-desktop", "clientPlatform": "desktop_app"}
+        peer = {"promptSource": "system", "turnOrigin": "peer", "entrypoint": "claude-desktop",
+                "origin": {"kind": "peer", "hostInjected": True}}
+        notified = {"promptSource": "system", "turnOrigin": "task_notification", "entrypoint": "sdk-cli",
+                    "origin": {"kind": "task-notification"}}
+        self.assertTrue(distill.human(code_tab) and distill.human(cli))
+        for shape in (printed, agent_brief, peer, notified, dict(printed, entrypoint="sdk-ts"),
+                      dict(code_tab, entrypoint="sdk-cli"), dict(cli, entrypoint="sdk-py")):
+            self.assertFalse(distill.human(shape), shape)
+        # An explicit hooks.json opt-in counts a print or SDK run's own prompt, never its notifications.
+        for shape in (printed, dict(code_tab, entrypoint="sdk-cli"), code_tab, cli):
+            self.assertTrue(distill.human(shape, headless=True), shape)
+        for shape in (notified, agent_brief, peer):
+            self.assertFalse(distill.human(shape, headless=True), shape)
+        # The same rule holds for G3, the G2 owner count and the excerpt's owner lines.
+        words = "以後 commit 訊息一律用英文"
+        records = [record("user", words, "p1", **printed), *self.edit(), *self.check(), say("ok")]
+        self.assertEqual(distill.gate("correction", prompt=records[0]), (False, "not-human"))
+        self.assertEqual(distill.gate("correction", prompt=records[0], headless=True), (True, "g3"))
+        self.assertEqual(distill.features(records)["human"], 0)
+        self.assertEqual(distill.features(records, headless=True)["human"], 1)
+        self.assertEqual(distill.gate("handoff", distill.features(records)), (False, "no-handoff-value"))
+        self.assertNotIn("[owner]", distill.excerpt(records))
+        self.assertIn("[owner] " + words, distill.excerpt(records, headless=True))
 
     def test_turns_and_stop_window_end(self):
         records = [ask("one", "p1"), *self.edit(), say("one done"), ask("two", "p2"), *self.check(pid="p2"),

@@ -89,7 +89,7 @@ Claude 依 [7.1](#71-狀態唯讀)、[7.2](#72-佇列帳本與-hook-紀錄唯讀
 - `work.spool` 與 `work.overdue` 回到 0，`work.worker` 回到 `idle`。
 - `budget.calls` 等於停放的工作數。
 
-若 `queue.count` 是 0 而 `ledger` 有 `gate-rejected`：Claude 記下門檻代碼，不重做，等擁有者決定。
+若 `queue.count` 是 0 而 `ledger` 有 `gate-rejected`：Claude 記下門檻代碼，不重做，等擁有者決定。G3 判定不是真人（`not-human`）時不會留下 `gate-rejected`，而是撤銷該帳本列；P2 的列不見時，看 `status.json` 的 `gates` 有沒有 `not-human`。
 
 若 `queue.count` 是 0，但 `queue/done/` 已有本次會話的收據：代表整點 13 分的自動執行已先處理完佇列。Claude 記下那次自動執行的時間與收據（`status`、`cc-` ID、代碼），3.3 照常進行。這時 3.2 的手動執行沒有工作可處理，探測 13 改到 6.2「`/compact` 後立刻結束」那一輪之後再做一次 3.2（同樣要避開整點 13 分）。
 

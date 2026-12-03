@@ -21,6 +21,12 @@ def _real(path):
         return None
 
 
+def print_run(entrypoint):
+    """Design 3.6: a non-interactive print or SDK run (claude -p, --print, the Agent SDKs), whose Claude Code
+    entrypoint is sdk-cli, sdk-ts or sdk-py. The Code tab (claude-desktop) and the interactive CLI (cli) are not."""
+    return isinstance(entrypoint, str) and entrypoint.startswith("sdk-")
+
+
 def within(path, root):
     """Design 3.2: equal real paths, or a common path equal to the root. A string prefix never counts."""
     path, root = _real(path), _real(root)
