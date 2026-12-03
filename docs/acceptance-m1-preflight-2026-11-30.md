@@ -1,6 +1,6 @@
 # M1 預驗收報告（2026-11-30）
 
-依 07 的底線 7，本報告只記錄「預驗收」：沙盒模擬與無人值守的實機檢查。S1.x 的正式通過仍需擁有者在 Code 分頁親自操作的證據（見第 3 節與第 5 節）。2026-12-01 的更新（S2.6 Windows 量測、實機切換為排程提煉、排程任務的執行紀錄）見[第 5 節](#5-2026-12-01-更新)。
+依 07 的底線 7，本報告只記錄「預驗收」：沙盒模擬與無人值守的實機檢查。S1.x 的正式通過仍需擁有者在 Code 分頁親自操作的證據（見第 3 節與第 5 節）。2026-12-01 的更新（S2.6 Windows 量測、實機切換為排程提煉、排程任務的執行紀錄）見[第 5 節](#5-2026-12-01-更新)；2026-12-02 由 Agent 代操作的 A1（不算擁有者驗收）見[第 6 節](#6-2026-12-02-更新agent-代操作的-a1)。
 
 - 程式版本：`m1a-storage-foundation` @ `093c2d0`（全套 280 個測試通過，746 秒）。
 - 實機環境：Windows 10、Code 分頁內建 Claude Code 2.1.309（`Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.309/9078b9c1d466/claude.exe`）、提煉程序釘選 `~/.local/bin/claude.exe` 2.1.322。
@@ -98,3 +98,41 @@
 2. 探測 13（設計 5.1）：手動執行一次排程任務，確認只有兩個指令不需核准、其他工具被拒或停在核准；並確認是否接受排程會話失去工具隔離（[排程提煉](scheduled-distill.md#隱私)）。
 3. 第 3 節第 3 項中無法無人值守的探測：6、7 的自動壓縮、8、10、15。
 4. BENCH-1：在安靜的 Windows 以目前版本重跑檢索量測，補寬鬆查詢的結果。
+
+## 6. 2026-12-02 更新：Agent 代操作的 A1
+
+**種類為 `live-agent-driven`，不算擁有者驗收（07 底線 7）。** 主 Agent 在 Claude Desktop 6.28899.6.0 的 Code 分頁（內建 Claude Code 2.1.330）開了 `D:/claudex-m1/demo` 的會話並送出 P1，hooks 與排程任務都是真的，但提示不是擁有者打的。逐項證據在 [`acceptance/runs/claude-code-m1-2026-12-02-agent/`](../acceptance/runs/claude-code-m1-2026-12-02-agent/README.md)，只存 ID、時間、代碼、計數與雜湊。時間為 UTC。
+
+### 6.1 經過
+
+| 時間（UTC） | 事件 | runtime | 結果 |
+|---|---|---|---|
+| 12-01 15:49Z、16:39Z | 兩次無頭 `claude -p` 煙霧測試 | `b8bb492`、`0d27485` | 四個事件都觸發；Stop 與交接都是 `few-tools` |
+| 12-01 17:17Z | A1 第一次：P1，Claude 用 Bash 改 `calc.py` 並在同一指令跑測試 | `0d27485` | G1 判為 `no-outcome`：當時只把 Edit／Write 算成修改 |
+| 12-01 17:47Z | 修正 `451a6ca`（Bash／PowerShell 寫檔也算修改）、`52f76a3`（略過引號與 heredoc 內的文字；Shell 寫檔只標記修改，不推翻之前的驗證）裝進實機 | — | — |
+| 12-01 17:49Z | A1 第二次：P1（Desktop 會話 `local_27028bcf-565b-4e72-b314-3da546426790`） | `52f76a3` | G1 `g1`，停放為 `q-fddd8f1027db0ea41ba67c1c` |
+| 12-01 17:52Z | 主 Agent 手動執行 `claudex-distill`（`local_51ebdfea-9681-40e8-a051-b883eba1f663`） | `52f76a3` | 1 個工作送出；提煉判定是現有條目已涵蓋的例行工作，回答 `none`，收據 `submitted`、候選 0 |
+| 12-02 01:23Z | 兩個 A1 會話的 SessionEnd | `52f76a3` | 交接工作 `no-handoff-value`、`few-tools` |
+
+- 門檻總數：`few-tools` 5、`no-outcome` 2、`no-handoff-value` 1，加上 1 個 `g1`；預算呼叫 1／40、候選 0／8；失敗 0；記憶庫 HEAD 仍為 `3040d186192f`。
+- hook 耗時 12–113 ms；`verified_version` 仍是 2.1.309，所以紀錄帶 `version-mismatch`（如預期回報）。A1 第二次的會話呼叫過 `mcp__claudex__search`，MCP 有載入。
+- 之後 37 次整點排程執行（到 12-03 06:13Z）都成功，佇列是空的。
+
+### 6.2 Agent 代跑驗證了什麼
+
+1. 2.1.330 的 Code 分頁會觸發 ClaudeX 的 SessionStart、UserPromptSubmit、Stop、SessionEnd hooks，允許清單內的會話會被擷取。
+2. Stop → G1 → 停放 → 排程任務的 `distill-next`／`distill-submit` → 收據，這段在實機走通。
+3. Code 分頁的 Claude 常用 Bash 改檔，G1 原本會漏掉；已修正並在實機確認（同一段紀錄在 `0d27485` 下是 `no-outcome`、在 `52f76a3` 下是 `g1`，逐項歸屬為唯讀重算，屬模擬）。審查留下兩個低優先項目：包在 `bash -c ...`、`powershell -Command ...` 裡的寫檔會漏掉；寫到暫存檔（`/tmp`、`:TEMP`、`%TEMP%`）會被算成修改。
+
+### 6.3 發現
+
+- **P1 不會產生候選。** 提煉判定 P1 是現有條目（`demo-test-command`）已涵蓋的例行工作。照目前操作腳本的 P1，S1.2 寫的「產生 `cc-` 候選」可能做不到；需要 P1 帶出現有條目沒有的可重用知識，或把 S1.2 的判定改成「進佇列並由提煉處理」。這需要擁有者決定。
+- **機器訊息的分類。** Agent 開會話時附的提示與 SendMessage 在 A1 第二次被標為 `skip-machine`，所以 Agent 送的 P2 不會被當成糾正擷取，這是預期行為。但 hook 端只看文字開頭的機器包裝標籤：兩次無頭 `claude -p`（`turnOrigin=sdk`）和 A1 第一次的開場提示（`turnOrigin=host_synthetic`）都沒有代碼，被當成可能是擁有者的訊息。依程式推斷（未實測），這類訊息若是糾正，背景程序的 G3 仍會以 `not-human` 拒絕，不會變成候選；但被拒的帳本列 24 小時內不重新排入，擁有者在這段時間親自輸入同一句糾正時不會進待審。
+
+### 6.4 仍待擁有者
+
+1. A1–A4 全部要由擁有者親自操作才算驗收：P1–P5（S1.2、S1.4）、手動 `/compact`（S1.3）、審查與同會話生效（S1.5）、新會話讀回（S1.6）。
+2. 決定 S1.2 的 P1 與判定方式（見 6.3）。
+3. 探測 13：這次的手動執行是 Agent 按的，沒有人確認哪些工具停在核准；仍需擁有者手動執行一次並決定是否接受失去工具隔離。
+4. 探測 6、7、8（SessionEnd 原因值沒有紀錄）、15；已驗證版本是否改為 2.1.330（腳本 6.6）。
+
