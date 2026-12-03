@@ -180,6 +180,16 @@ class GateTest(unittest.TestCase):
                         "cp /tmp/calc.py calc.py", "echo x > /tmpfile", "echo x > tmp/calc.py",
                         "Set-Content calc.py $env:TEMP"):
             self.assertTrue(changed(command), command)
+        # Stream redirections and PowerShell switch values are not paths: a quiet scratch cleanup is no change,
+        # while the same switches on a project file, or a redirection into one, still count.
+        for command in ("rm -rf /tmp/build 2>/dev/null", "rm -rf /tmp/build 2>&1", "cp calc.py /tmp/x 2>/dev/null",
+                        "Remove-Item $env:TEMP\\x -ErrorAction SilentlyContinue",
+                        "Remove-Item $env:TEMP\\x -Recurse -Force 2>$null", "rm -rf /tmp/x 2> /tmp/err.log",
+                        "Remove-Item $env:TEMP\\x -ErrorVariable oops -WarningAction Ignore -OutVariable out"):
+            self.assertFalse(changed(command), command)
+        for command in ("Remove-Item calc.py -ErrorAction SilentlyContinue", "rm /tmp/a 2>/dev/null > calc.py",
+                        "rm /tmp/a calc.py 2>/dev/null", "cp /tmp/x calc.py 2>&1"):
+            self.assertTrue(changed(command), command)
 
     def test_g1_needs_a_verified_change(self):
         verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]

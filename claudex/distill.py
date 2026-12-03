@@ -53,7 +53,12 @@ CMD_RUN = re.compile(r"\bcmd(?:\.exe)?\s+(?:/[a-z]\s+)*/[ck]\s+(?=[^\s\0])", re.
 TEMP = re.compile(r"(?:/tmp|\$\{?TMPDIR\}?|\$env:te?mp|%te?mp%)(?:[/\\]|\Z)", re.I)
 COPIES = frozenset({"cp", "copy", "cpi", "install", "copy-item"})
 VALUES = frozenset({"-value", "-inputobject", "-encoding", "-itemtype", "-stream", "-newname", "-filter", "-include",
-                    "-exclude", "-delimiter", "-width"})
+                    "-exclude", "-delimiter", "-width", "-erroraction", "-ea", "-warningaction", "-wa",
+                    "-informationaction", "-errorvariable", "-ev", "-warningvariable", "-informationvariable",
+                    "-outvariable", "-ov", "-outbuffer", "-pipelinevariable", "-pv"})
+# Stream redirections in a file command's arguments (2>/dev/null, 2>&1, 2>$null, *>$null): not paths. The ones
+# that write a file are judged on their own as redirections.
+STREAMS = re.compile(r"(?<![^\s\0])(?:\d|\*|&)?>>?(?:&\d+|\s*[^\s|;&<>()]+)?|(?<![^\s\0])\d?<\s*[^\s|;&<>()]+")
 # Code run by an interpreter in the same command, judged on the full text.
 CODE_WRITES = re.compile(
     r"(?<!stdout)(?<!stderr)\.write(?:_text|_bytes)?\(|\bopen\((?:[^()]|\([^()]*\))*?['\"][wax]"
@@ -80,7 +85,7 @@ def _temp_only(found, part, quotes):
     name = (found.group("cmd") or found.group("cmdlet") or found.group("tee") or "").lower()
     if not name:
         return False  # sed -i, patch, git and .NET writes: their targets are not judged
-    words, paths = re.split(r"[|<>]", part[found.end():], maxsplit=1)[0].split(), []
+    words, paths = re.split(r"[|<>]", STREAMS.sub(" ", part[found.end():]), maxsplit=1)[0].split(), []
     for n, word in enumerate(words):
         if not (word.startswith("-") or (n and words[n - 1].lower() in VALUES)):
             paths.append(resolve(word))
