@@ -11,7 +11,7 @@
 | 14 延遲 | 全程 | 允許清單內的 hook 結束紀錄耗時 12–113 ms（UserPromptSubmit 37–49 ms，Stop 101–108 ms，SessionEnd 98–113 ms） | `hook-log.jsonl` 的 `ms` | 通過（預算 3 秒） |
 | G1 與 Bash 編輯 | 17:17Z | P1 用 Bash 改 `calc.py`，並在同一個指令跑測試。當時的 runtime `0d27485` 只把 Edit／Write 算成修改，所以判為 `no-outcome` | `gates.json` | 發現缺陷，已由 `451a6ca`、`52f76a3` 修正 |
 | G1 修正後 | 17:49Z | 在 `52f76a3` 下，P1 通過 G1（`g1`），約 45 秒後停放成 `q-fddd8f1027db0ea41ba67c1c` | `gates.json`、`queue.json` | 通過 |
-| 版本不符 | 全程 | `hooks.json` 的 `verified_version` 是 2.1.309，實際版本是 2.1.330，所以第一個 Stop 之後的結束紀錄都帶 `version-mismatch`（底線 4 的「不假裝成功」如預期運作） | `hook-log.jsonl`、`environment.json` | 如預期；要不要改成 2.1.330，等擁有者決定（腳本 6.6） |
+| 版本不符 | 全程 | `hooks.json` 的 `verified_version` 是 2.1.309，實際版本是 2.1.330，所以已知 `cc`（2.1.330）的結束紀錄都帶 `version-mismatch`；`cc` 為 null 的紀錄（各會話的 SessionStart 與第一個 UserPromptSubmit，以及兩次煙霧測試的 Stop）不帶（底線 4 的「不假裝成功」如預期運作） | `hook-log.jsonl`、`environment.json` | 如預期；要不要改成 2.1.330，等擁有者決定（腳本 6.6） |
 | 10 MCP（部分） | 17:49Z 之後 | A1 第二次的會話呼叫了 1 次 `mcp__claudex__search`，表示 Code 分頁會話載入了 ClaudeX MCP；載入時機與判斷順序沒有另外記錄 | 紀錄檔中工具名稱的計數（不含文字） | 部分 |
 
 ## 2. 排程提煉的手動執行

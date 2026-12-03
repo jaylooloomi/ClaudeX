@@ -16,7 +16,7 @@
     "distiller": {"mode": "scheduled"},
     "verified_version": "2.1.309",
     "allowlist": [{"root": "D:/claudex-m1/demo", "scope": "project:m1-demo"}],
-    "note": "verified_version 2.1.309 differs from the running 2.1.330, so hook end records after the first Stop carry version-mismatch; the owner's decision on 2.1.330 (owner-steps 6.6) is still open."
+    "note": "verified_version 2.1.309 differs from the running 2.1.330, so hook end records whose cc is known (2.1.330) carry version-mismatch; records with cc=null (SessionStart and the first UserPromptSubmit of each session, and the Stops of both smoke tests) do not; the owner's decision on 2.1.330 (owner-steps 6.6) is still open."
   },
   "scheduled_settings_sha256": "fbb42007788e355b037acf6d22d027204b7d05dbd45b213099d0e277a890847d",
   "runtime_snapshots": [
