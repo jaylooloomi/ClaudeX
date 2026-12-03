@@ -13,7 +13,7 @@
     {"at": "2026-12-01T16:39:58Z", "hook_session": "e4a015fee1ecfba7", "kind": "stop", "runtime": "0d27485", "code": "few-tools", "tools": 0},
     {"at": "2026-12-01T16:40:00Z", "hook_session": "e4a015fee1ecfba7", "kind": "handoff", "runtime": "0d27485", "code": "few-tools", "tools": 0},
     {"at": "2026-12-01T17:17:37Z", "hook_session": "f9eafdf45ff52061", "kind": "stop", "runtime": "0d27485", "code": "no-outcome", "tools": 7, "checks_passed": 1, "edit_write_files": 0, "note": "A1 run 1: P1 changed calc.py through Bash and tested in the same command; before 451a6ca G1 only counted Edit/Write as a change"},
-    {"at": "2026-12-01T17:49:34Z", "hook_session": "44ba79cc3197c30b", "kind": "stop", "runtime": "52f76a3", "code": "g1", "tools": 11, "checks_passed": 1, "edit_write_files": 0, "verified": true, "note": "A1 run 2: P1 passed G1 and was parked as q-fddd8f1027db0ea41ba67c1c"},
+    {"at": "2026-12-01T17:49:34Z", "hook_session": "44ba79cc3197c30b", "kind": "stop", "runtime": "52f76a3", "code": "g1", "tools": 9, "checks_passed": 1, "edit_write_files": 0, "verified": true, "note": "A1 run 2: P1 passed G1 and was parked as q-fddd8f1027db0ea41ba67c1c"},
     {"at": "2026-12-01T17:51:59Z", "hook_session": "44ba79cc3197c30b", "kind": "stop", "runtime": "52f76a3", "code": "no-outcome", "tools": 2, "note": "the turn of the SendMessage prompt"},
     {"at": "2026-12-02T01:23:28Z", "hook_session": "f9eafdf45ff52061", "kind": "handoff", "runtime": "52f76a3", "code": "no-handoff-value", "tools": 7, "human": 0, "note": "SessionEnd of A1 run 1; no human prompt, no decision, no question"},
     {"at": "2026-12-02T01:23:28Z", "hook_session": "44ba79cc3197c30b", "kind": "handoff", "runtime": "52f76a3", "code": "few-tools", "tools": 1, "note": "SessionEnd of A1 run 2; the P1 turn was already distilled, so only the SendMessage turn remained"}
@@ -21,6 +21,7 @@
   "attribution": {
     "method": "simulation: read-only re-computation by Claude on 2026-12-03 with distill.read_window/features/gate of the runtime commit each job ran under (0d27485 or 52f76a3, extracted with git archive into a scratch folder), over the transcript byte ranges that the saved cursors give. Only codes and counts were printed.",
     "matches_observed_counters": true,
+    "session_44ba79cc_windows": "simulation: the two stop windows of 44ba79cc split transcript 0561a22d at the end of the P1 turn (the Stop event size, before the SendMessage turn); they hold 9 and 2 tool calls, which add up to the 11 tool calls of the whole range [0, 967997) that the saved stop cursor gives.",
     "same_windows_under_0d27485": "A1 run 2's P1 window gives no-outcome under 0d27485 and g1 under 52f76a3; A1 run 1's P1 window also gives g1 under 52f76a3. This is the effect of 451a6ca + 52f76a3.",
     "at_field": "time of the hook end record of the event that started the job; the worker ran the stop jobs about 45 s later"
   }
