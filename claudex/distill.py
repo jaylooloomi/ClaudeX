@@ -29,16 +29,31 @@ VERIFY = {
 # Shell syntax is judged without heredoc bodies and quoted text, so commit messages and searches do not count.
 HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?\n\s*\3[ \t]*(?=\n|$)", re.S)
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+HELD = re.compile(r"\0(\d+)\0")  # a quoted string set aside while the shell syntax around it is judged
+# Redirections and file commands; NUL bytes stand for quoted strings. <cmd> names a file command whose
+# arguments decide whether it only touches temporary files.
 SHELL_WRITES = re.compile(
-    r"(?<![-=<>&2])>>?(?![>&=])\s*(?!/dev/(?:null|std(?:out|err))\b|\$null\b|nul\b)[\w./\\~$%{\"'-]"
-    r"|(?:^|[;&|({\n])\s*(?:sudo\s+)?(?:mv|cp|rm|touch|tee|truncate|install|ni|ri|sc|ac|del|erase|ren|copy|move"
+    r"(?<![-=<>&2])>>?(?![>&=])\s*(?P<to>(?!/dev/(?:null|std(?:out|err))\b|\$null\b|nul\b)[\w./\\~$%{\"'\0-])"
+    r"|(?:^|[;&|({\n])\s*(?:sudo\s+)?(?P<cmd>mv|cp|rm|touch|tee|truncate|install|ni|ri|sc|ac|del|erase|ren|copy|move"
     r"|cpi|mi|rni)\s"
     r"|(?:^|[;&|({\n])\s*patch\s(?![^\n;&|]*--dry-run)"
     r"|\b(?:sed|perl)\s+(?:[^\n;&|]*\s)?(?:-[a-hj-zA-Z]*i|--in-place)"
     r"|\bgit\s+(?:apply\s(?![^\n;&|]*--(?:check|stat))|am\b|restore\b|mv\b|rm\b|checkout\b[^\n;&|]*\s--(?:\s|$)"
     r"|stash\s+(?:pop|apply)\b)"
-    r"|\b(?:Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item)\b"
-    r"|\bTee-Object\b(?![^\n;&|]*-Variable)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Replace)", re.I)
+    r"|\b(?P<cmdlet>Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item"
+    r"|Rename-Item)\b"
+    r"|\b(?P<tee>Tee-Object)\b(?![^\n;&|]*-Variable)|\[(?:System\.)?IO\.File\]::(?:Write|Append|Copy|Move|Delete|Replace)",
+    re.I)
+# A command string handed to another shell (bash -c, sh -c, powershell -Command, cmd /c) is judged as a command.
+WRAPPER = re.compile(r"(?:^|[\s;&|({])(?:sudo\s+)?(?:[\w.:~$%/\\-]*[/\\])?(?:(?:ba|z|da|k)?sh(?:\.exe)?\s+(?:-[a-z]+\s+)*"
+                     r"-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?\s+(?:[^;&|\n\0]*?\s)?-c(?:ommand)?"
+                     r"|cmd(?:\.exe)?\s+(?:/[a-z]\s+)*/[ck])\s+\Z", re.I)
+CMD_RUN = re.compile(r"\bcmd(?:\.exe)?\s+(?:/[a-z]\s+)*/[ck]\s+(?=[^\s\0])", re.I)
+# Temporary folders: writes there are scratch work, not a change to verify.
+TEMP = re.compile(r"(?:/tmp|\$\{?TMPDIR\}?|\$env:te?mp|%te?mp%)(?:[/\\]|\Z)", re.I)
+COPIES = frozenset({"cp", "copy", "cpi", "install", "copy-item"})
+VALUES = frozenset({"-value", "-inputobject", "-encoding", "-itemtype", "-stream", "-newname", "-filter", "-include",
+                    "-exclude", "-delimiter", "-width"})
 # Code run by an interpreter in the same command, judged on the full text.
 CODE_WRITES = re.compile(
     r"(?<!stdout)(?<!stderr)\.write(?:_text|_bytes)?\(|\bopen\((?:[^()]|\([^()]*\))*?['\"][wax]"
@@ -50,15 +65,50 @@ CACHES = re.compile(r"^\s*(?:rm|Remove-Item|ri)\b[^\n]*(?:\.pytest_cache|__pycac
 SEGMENTS = re.compile(r"&&|\|\||;|\n")
 
 
-def writes(command, checks):
-    """Whether a shell command changes files; the part that runs a check (and logs its output) does not count."""
-    bare = QUOTED.sub("''", HEREDOC.sub(r"\1", command))
-    for part in SEGMENTS.split(bare):
-        if any(regex.search(part) for _, regex in checks) or CACHES.search(part):
+def _unquote(text):
+    if text[:1] == "'":
+        return text[1:-1]
+    return re.sub(r"\\([\\\"$`])", r"\1", text[1:-1]) if text[:1] == '"' else text
+
+
+def _temp_only(found, part, quotes):
+    """Whether one redirection or file command writes only under a temporary folder."""
+    resolve = lambda token: HELD.sub(lambda m: _unquote(quotes[int(m.group(1))]), token)
+    if found.group("to") is not None:
+        target = re.match(r"[^\s;&|<>()]+", part[found.start("to"):])
+        return bool(target and TEMP.match(resolve(target.group(0))))
+    name = (found.group("cmd") or found.group("cmdlet") or found.group("tee") or "").lower()
+    if not name:
+        return False  # sed -i, patch, git and .NET writes: their targets are not judged
+    words, paths = re.split(r"[|<>]", part[found.end():], maxsplit=1)[0].split(), []
+    for n, word in enumerate(words):
+        if not (word.startswith("-") or (n and words[n - 1].lower() in VALUES)):
+            paths.append(resolve(word))
+    paths = paths[-1:] if name in COPIES else paths
+    return bool(paths) and all(TEMP.match(path) for path in paths)
+
+
+def writes(command, checks, depth=0):
+    """Whether a shell command changes files; the part that runs a check (and logs its output) does not count.
+
+    Quoted text is set aside, except a command string handed to another shell, which is judged on its own.
+    Redirections and file commands that write only under /tmp, $TMPDIR, $env:TEMP or %TEMP% do not count.
+    """
+    quotes = []
+    held = QUOTED.sub(lambda m: quotes.append(m.group(0)) or f"\0{len(quotes) - 1}\0", HEREDOC.sub(r"\1", command))
+    if depth < 3:
+        for found in HELD.finditer(held):
+            if WRAPPER.search(HELD.sub("''", held[:found.start()])) and \
+                    writes(_unquote(quotes[int(found.group(1))]), checks, depth + 1):
+                return True
+    held = CMD_RUN.sub("; ", held)
+    for part in SEGMENTS.split(held):
+        shown = HELD.sub("''", part)
+        if any(regex.search(shown) for _, regex in checks) or CACHES.search(shown):
             continue
-        if SHELL_WRITES.search(part):
+        if any(not _temp_only(found, part, quotes) for found in SHELL_WRITES.finditer(part)):
             return True
-    return bool(INTERPRETER.search(bare) and CODE_WRITES.search(command))
+    return bool(INTERPRETER.search(HELD.sub("''", held)) and CODE_WRITES.search(command))
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"

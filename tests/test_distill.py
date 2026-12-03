@@ -151,6 +151,36 @@ class GateTest(unittest.TestCase):
         late = [ask("Add", "p1"), *self.check(), *tool("Bash", {"command": "echo x > calc.py"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(late)), (False, "no-outcome"))
 
+    def test_g1_judges_wrapped_shells_and_leaves_temp_files_out(self):
+        def changed(command, name="Bash"):
+            return distill.features([ask("Add", "p1"), *tool(name, {"command": command}, "p1"), *self.check()])["verified"]
+
+        # A write wrapped in another shell's command string is judged on that string.
+        for command in ('bash -c "printf \'x\' >> calc.py"', "sh -c 'sed -i s/a/b/ calc.py'",
+                        'bash -lc "echo \\"x\\" > calc.py && cat calc.py"', "/usr/bin/bash -c 'rm calc.py'",
+                        'powershell -NoProfile -Command "Set-Content calc.py \'x\'"',
+                        "pwsh -c 'Add-Content -Path calc.py -Value x'", 'cmd /c "echo x > calc.py"',
+                        "cmd.exe /c copy a.py calc.py", 'bash -c "bash -c \\"touch calc.py\\""'):
+            self.assertTrue(changed(command), command)
+        self.assertTrue(changed('powershell.exe -ExecutionPolicy Bypass -Command "Remove-Item calc.py"', "PowerShell"))
+        # A wrapped read, a wrapped check that only logs, or a wrapper inside quoted text stays no change.
+        for command in ('bash -c "cat calc.py"', "bash -c 'python -m pytest > out.log'",
+                        "grep -n 'bash -c \"echo x > y\"' notes.md", 'git commit -m "use cmd /c copy a b"'):
+            self.assertFalse(changed(command), command)
+        # Temporary files are not a change to the work.
+        for command in ("echo x > /tmp/scratch.txt", "printf x >> /tmp/a/b.log", 'echo x > "$TMPDIR/x"',
+                        "echo x > $TMPDIR/x", "echo x > ${TMPDIR}/x", "echo x > %TEMP%\\x.txt",
+                        "cat calc.py | tee /tmp/copy.py", "rm -rf /tmp/build", "touch /tmp/a /tmp/b",
+                        "cp calc.py /tmp/", "Set-Content -Path $env:TEMP\\x.txt -Value 'x'",
+                        "New-Item -ItemType Directory -Path $env:TEMP\\work", "Remove-Item $env:TMP\\x -Recurse",
+                        "bash -c 'echo x > /tmp/y'", "python -m unittest > /tmp/out.txt 2>&1"):
+            self.assertFalse(changed(command), command)
+        # A temp file next to a project file, or a move out of the project, still changes the work.
+        for command in ("echo x > /tmp/a && echo y > calc.py", "rm /tmp/a calc.py", "mv calc.py /tmp/",
+                        "cp /tmp/calc.py calc.py", "echo x > /tmpfile", "echo x > tmp/calc.py",
+                        "Set-Content calc.py $env:TEMP"):
+            self.assertTrue(changed(command), command)
+
     def test_g1_needs_a_verified_change(self):
         verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]
         found = distill.features(verified)
