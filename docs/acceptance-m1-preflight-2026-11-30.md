@@ -122,7 +122,7 @@
 
 1. 2.1.330 的 Code 分頁會觸發 ClaudeX 的 SessionStart、UserPromptSubmit、Stop、SessionEnd hooks，允許清單內的會話會被擷取。
 2. Stop → G1 → 停放 → 排程任務的 `distill-next`／`distill-submit` → 收據，這段在實機走通。
-3. Code 分頁的 Claude 常用 Bash 改檔，G1 原本會漏掉；已修正並在實機確認（同一段紀錄在 `0d27485` 下是 `no-outcome`、在 `52f76a3` 下是 `g1`，逐項歸屬為唯讀重算，屬模擬）。審查留下兩個低優先項目：包在 `bash -c ...`、`powershell -Command ...` 裡的寫檔會漏掉；寫到暫存檔（`/tmp`、`:TEMP`、`%TEMP%`）會被算成修改。
+3. Code 分頁的 Claude 常用 Bash 改檔，G1 原本會漏掉；已修正並在實機確認（同一段紀錄在 `0d27485` 下是 `no-outcome`、在 `52f76a3` 下是 `g1`，逐項歸屬為唯讀重算，屬模擬）。審查留下兩個低優先項目：包在 `bash -c ...`、`powershell -Command ...` 裡的寫檔會漏掉；寫到暫存檔（`/tmp`、`$env:TEMP`、`%TEMP%`）會被算成修改。
 
 ### 6.3 發現
 
