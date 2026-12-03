@@ -197,7 +197,8 @@ M1 分三段，依序施工：
   - `allowlist`：`[{root: "D:/claudex-m1/demo", scope: "project:m1-demo"}]`，每個項目的可讀範圍為 global 加該專案範圍；
   - 預算、各專案的驗證指令樣式；
   - `distiller`：`{"mode": "scheduled"}`（排程提煉，3.7），或 `claude -p` 的執行檔路徑、版本、sha256、設定資料夾、工作目錄、模型、推理強度、單次費用上限、逾時；
-  - 紀錄目錄。
+  - 紀錄目錄；
+  - `headless_human`：預設不設；設為 `true` 時，非互動的列印或 SDK 執行（`claude -p` 等，3.6 的真人判定）也算擁有者訊息。
 - 允許清單判斷（hooks、背景程序、MCP 共用同一個函式）：`normcase(realpath(路徑))` 等於根目錄，或 `os.path.commonpath([路徑, 根目錄]) == 根目錄`。單純的字串前綴比對不算（例如 `D:/claudex-m1/demo2` 不在清單內）。
 - 沒有文字的狀態放在 `<root>/hooks/<記憶庫鍵>/`（`hooks.json` 的 `state_dir` 可另指）：
   - `spool/<會話鍵>/`：每個事件一個新檔，只以「必須不存在」模式建立；hooks 從不改寫既有檔案；
@@ -219,7 +220,7 @@ M1 分三段，依序施工：
 
 | 事件 | 執行方式 | 行為 |
 |---|---|---|
-| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
+| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
 | Stop | 非同步，逾時 30 秒，看門狗 10 秒 | 在該會話的 spool 寫入一個新的事件檔（prompt ID、紀錄檔目前大小）。到期時間為 45 秒後，隨新動作延後，最晚為第一個未評估輪次後 10 分鐘；`background_tasks` 不為空時暫不到期。背景程序未執行時啟動它。ralph-loop 或 night shift 造成的續答只會多一個事件檔，由背景程序合併。沒有輸出 |
 | PreCompact（手動與自動） | 同步，不設 matcher，逾時 10 秒，看門狗 5 秒 | 寫入交接事件檔（觸發方式、是否有自訂指示、紀錄檔目前大小、紀錄檔前段的 sha256，見 3.12）與一個「立即到期」標記檔，啟動背景程序。不讀自訂指示的文字。輸出永遠為空，不影響壓縮摘要 |
 | SessionEnd | 同步，逾時 5 秒（寫在 settings.json 以提高共用預算），看門狗 3 秒 | 寫入交接事件檔（結束原因、紀錄檔位置），啟動背景程序，會話結束後仍能完成。沒有輸出 |
@@ -234,7 +235,7 @@ M1 分三段，依序施工：
 - 單次標記需有修正動詞：這次、這一次、本次、this time、just this once。
 - 否定排除：以後再說、以後再看、以後再處理、這次的、這次是、這次有、this time it、this time we。
 - 只有標記的子句套用到下一個子句；「這樣」「照上面」「like this」設指代旗標，由提煉時解析或標為範圍不明。
-- 真人判定在背景程序進行（G3）：只有紀錄檔中 `origin.kind` 或 `turnOrigin` 為 human 的訊息才算擁有者糾正。2.1.309 不傳 `source` 欄位，`promptSource` 為 sdk 不代表非擁有者。
+- 真人判定在背景程序進行（G3）：只有紀錄檔中 `origin.kind` 或 `turnOrigin` 為 human 的訊息才算擁有者糾正。2.1.309 不傳 `source` 欄位，`promptSource` 為 sdk 不代表非擁有者（Code 分頁的真人訊息也是 sdk）。非互動的列印或 SDK 執行不算擁有者，規則見 3.6 的真人判定。
 
 帳本狀態：`tentative`（hook 寫入）→ `queued`（通過 G3）→ `candidate:<event_id>`、`none`（提煉判定不值得記）、`gate-rejected`、`failed`。背景程序在 G3、提煉與送件後各更新一次。
 
@@ -278,6 +279,8 @@ M1 分三段，依序施工：
 - G1 已驗證成果：有成功的 Edit、Write、MultiEdit、NotebookEdit，或會改檔的 Bash／PowerShell 指令（導向檔案、`sed -i`、`tee`、`mv`／`cp`／`rm`、`Set-Content` 等；導向 `/dev/null`、`$null`、`NUL` 不算；判斷前先去掉 heredoc 內文與引號內文字，所以 commit 訊息與搜尋字串不算；同一段裡含驗證樣式的部分與清除測試快取不算；交給另一個 shell 的指令字串（`bash -c`、`sh -c`、`powershell`／`pwsh -Command`、`cmd /c`）另外當成指令判斷，所以包在裡面的改檔也算；只寫進暫存資料夾（`/tmp`、`$TMPDIR`、`$env:TEMP`、`%TEMP%`）的導向與檔案指令不算，複製類指令只看目的地，`mv` 等其他指令要所有路徑都在暫存資料夾才不算，`sed -i`、`git` 等不判斷目標；shell 改檔只標記有變更，不會撤銷已成立的驗證），且之後（或同一個指令中）有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。2026-12-02 階段 A 實測發現 Code 分頁會話常以 shell 改檔，只認 Edit／Write 會把已驗證的任務擋成 `no-outcome`，因此補上這一條。
 - G2 交接價值：至少一則真人訊息，加上以下任一項：已回答的 AskUserQuestion、已核准的 ExitPlanMode、兩個以上的決策標記、尚未提煉的 G1。任務狀態的推進本身不算。
 - G3 糾正：糾正工作的訊息經真人判定。
+- 真人判定（G2 的真人訊息數、G3、節錄的擁有者訊息共用）：紀錄中 `origin.kind` 或 `turnOrigin` 為 human。例外是非互動的列印或 SDK 執行（`claude -p`、`--print`、Agent SDK），紀錄的 `entrypoint` 以 `sdk-` 開頭（sdk-cli、sdk-ts、sdk-py）：它的訊息是啟動者傳入的，常是另一個 Agent，所以一律不算擁有者，連帶不算糾正。Code 分頁（`claude-desktop`）與互動式 CLI（`cli`）不受影響。UserPromptSubmit 以 hook 程序的 `CLAUDE_CODE_ENTRYPOINT` 判斷（沒有時用紀錄檔尾端最新一筆有 `entrypoint` 的紀錄），符合時記 `skip-headless`，不寫帳本、不排工作、不加提示，因此 Agent 送的同一句不會讓擁有者之後親自輸入時被 24 小時重送限制擋下。擁有者確實會用 `claude -p` 下長期指示時，可在 `hooks.json` 設 `"headless_human": true`：hook 照常分類，背景程序把該執行本身的訊息（`turnOrigin` 為 sdk、human 或沒有，且沒有非 human 的 `origin`）算成真人，背景通知等其他來源仍不算；`hook-status` 的 `config` 會列出這個設定。
+  - 依據（2026-12-01、12-02 實機紀錄，Claude Code 2.1.330）：兩次 `claude -p` 煙霧測試的訊息為 `entrypoint: sdk-cli`、`promptSource: sdk`、`turnOrigin: sdk`、沒有 `origin`；擁有者在 Code 分頁輸入的訊息為 `entrypoint: claude-desktop`、`promptSource: sdk`、`turnOrigin: human`、`origin.kind: human`；主 Agent 開的 Code 分頁會話的開場說明為 `turnOrigin: host_synthetic`，SendMessage 為 `turnOrigin: peer`、`origin.kind: peer`。舊版的 `claude -p` 紀錄沒有 `turnOrigin`，原本的判定已不算真人；hook 端過去沒有擋，所以會寫帳本並顯示提示。hook 程序內 `CLAUDE_CODE_ENTRYPOINT` 的值是依 Claude Code 把同一個值寫進紀錄 `entrypoint` 推定（Code 分頁的 Bash 工具環境實測為 `claude-desktop`），尚未在 `claude -p` 的 hook 程序內實測。
 - 不通過：輪次被中斷、工具呼叫少於 2 次，或視窗內已有成功的 `mcp__claudex__propose`。
 
 **預算**

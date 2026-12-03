@@ -389,6 +389,23 @@ class ProcessTest(SessionBase):
         ledger = json.loads((self.state / "ledger" / ("b" * 64 + ".json")).read_text("utf-8"))
         self.assertEqual(ledger["state"], "gate-rejected")
 
+    def test_print_run_corrections_need_the_hooks_json_opt_in(self):
+        # A claude -p prompt as Claude Code 2.1.330 records it: entrypoint sdk-cli, turnOrigin sdk, no origin.
+        printed = test_distill.record("user", "以後 commit 訊息一律用英文", "p1", promptSource="sdk", turnOrigin="sdk",
+                                      entrypoint="sdk-cli", userType="external")
+        size = self.add(printed)
+        self.event("correction", 0.0, size, prompt_id="p1", fingerprint="c" * 64)
+        fake = Distiller(output(test_distill.candidate(type="preference", slug="commit-language")))
+        self.run_jobs(200.0, fake)
+        ledger = json.loads((self.state / "ledger" / ("c" * 64 + ".json")).read_text("utf-8"))
+        self.assertEqual((ledger["state"], fake.prompts), ("gate-rejected", []))
+        self.write_config(headless_human=True)
+        self.event("correction", 300.0, size, prompt_id="p1", fingerprint="d" * 64)
+        self.run_jobs(500.0, fake)
+        ledger = json.loads((self.state / "ledger" / ("d" * 64 + ".json")).read_text("utf-8"))
+        self.assertTrue(ledger["state"].startswith("candidate:cc-"), ledger)
+        self.assertIn("[owner] 以後 commit 訊息一律用英文", fake.prompts[0])
+
     def test_budgets_backlog_and_distill_retries(self):
         size = self.add(*self.verified("p1"))
         self.event("stop", 0.0, size, prompt_id="p1")
@@ -602,7 +619,8 @@ class HookStatusTest(SessionBase):
         repository.git(self.repo, "commit", "-qm", "Hand-made change")
         report = worker.hook_status(self.config_path, now=1000.0)
         self.assertEqual(report["config"], {"path": str(self.config_path), "mode": "capture",
-                                            "verified_version": "2.1.309", "mcp_scope": "user"})
+                                            "verified_version": "2.1.309", "mcp_scope": "user",
+                                            "headless_human": False})
         self.assertEqual(report["allowlist"], self.config["allowlist"])
         self.assertEqual(report["runtime"], {"path": str(self.root / "runtime"), "receipt": False})
         self.assertEqual((report["pool"]["path"], report["pool"]["available"]), (str(self.repo), True))

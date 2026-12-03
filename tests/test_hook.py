@@ -20,7 +20,7 @@ from claudex import hook, pool
 
 PRODUCT = Path(__file__).resolve().parents[1]
 ENV = {k: v for k, v in os.environ.items()
-       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER"}}
+       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER", "CLAUDE_CODE_ENTRYPOINT"}}
 SESSION = "6f1c2a9e-3b7d-4c55-9a10-2f4e8d6b7c31"
 PROMPT_ID = "0b9e4d2c-1a7f-4e3b-8c6d-5f2a9b8e7d10"
 
@@ -592,6 +592,42 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.ledger(), {})
         prompts = self.state() / "prompt-state" / (hook._key(SESSION) + ".json")
         self.assertEqual(json.loads(prompts.read_text(encoding="ascii"))["prompt"], PROMPT_ID)
+
+    def test_print_and_sdk_runs_are_not_owner_corrections_unless_opted_in(self):
+        """A headless `claude -p` (2026-12-01 smoke tests) ran with CLAUDE_CODE_ENTRYPOINT=sdk-cli and wrote
+        sdk-cli records; an agent could send owner corrections that way."""
+        def answer(entrypoint=None, tail=None):
+            if tail:
+                with self.transcript.open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps({"type": "attachment", "entrypoint": tail, "version": "2.1.330",
+                                             "userType": "external", "sessionId": SESSION}) + "\n")
+            env = dict(self.env, **({"CLAUDE_CODE_ENTRYPOINT": entrypoint} if entrypoint else {}))
+            payload = self.payload("UserPromptSubmit", prompt="以後不要用 tabs", prompt_id=PROMPT_ID)
+            code, out = self.call("UserPromptSubmit", payload, env=env)
+            return self.context(json.loads(out)) if out else "", self.records()[-1]["codes"]
+
+        for entrypoint in ("sdk-cli", "sdk-ts", "sdk-py"):
+            self.assertEqual(answer(entrypoint), ("", ["skip-headless"]), entrypoint)
+        self.assertEqual((self.ledger(), self.jobs()), ({}, []))
+        # Without the variable, the newest transcript record that names an entrypoint decides.
+        self.assertEqual(answer(tail="sdk-cli"), ("", ["skip-headless"]))
+        self.assertEqual(self.ledger(), {})
+        # The process's own variable wins over the transcript: an interactive resume of a print session.
+        context, codes = answer("cli")
+        self.assertIn(hook.NOTICE_LONG, context)
+        self.assertNotIn("skip-headless", codes)
+        for path in self.state().glob("ledger/*.json"):
+            path.write_text(json.dumps(dict(json.loads(path.read_text("ascii")), state="none", queued_at=0)), "ascii")
+        context, codes = answer(tail="claude-desktop")
+        self.assertIn("已重新排入", context)
+        # An explicit opt-in in hooks.json counts print and SDK runs as the owner's prompts again.
+        self.write_config(headless_human=True)
+        for path in self.state().glob("ledger/*.json"):
+            path.write_text(json.dumps(dict(json.loads(path.read_text("ascii")), state="none", queued_at=0)), "ascii")
+        context, codes = answer("sdk-cli")
+        self.assertIn("已重新排入", context)
+        self.assertNotIn("skip-headless", codes)
+        self.assertEqual(len(self.jobs()), 3)
 
     def test_due_work_starts_the_worker(self):
         self.prompt("請把輸出檔名改成小寫")

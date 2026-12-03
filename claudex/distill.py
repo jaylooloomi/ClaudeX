@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 from . import layout, mcp, pool
-from .session import within as inside  # design 3.2 allowlist test, shared with hooks and MCP
+from .session import print_run, within as inside  # design 3.2 and 3.6 tests, shared with hooks and MCP
 
 
 MAX_LINE = 1 << 20
@@ -214,9 +214,16 @@ def read_window(path, start=0, end=None):
     return window
 
 
-def human(record):
-    """G3 test from the transcript: origin.kind or turnOrigin says a person typed the prompt."""
+def human(record, headless=False):
+    """G3 test from the transcript: origin.kind or turnOrigin says a person typed the prompt.
+
+    A print or SDK run's prompt is whatever its caller passed, often another agent, so it is not the owner's
+    unless hooks.json opts in (headless_human); then its own prompt counts, never its notifications.
+    """
     origin = record.get("origin")
+    if print_run(record.get("entrypoint")):
+        return headless and (origin is None or isinstance(origin, dict) and origin.get("kind") == "human") \
+            and record.get("turnOrigin") in (None, "sdk", "human")
     return (isinstance(origin, dict) and origin.get("kind") == "human") or record.get("turnOrigin") == "human"
 
 
@@ -260,7 +267,7 @@ def correction_prompt(records, prompt_id):
     return next((r for r in records if _prompt(r) and r["promptId"] == prompt_id), None)
 
 
-def features(records, patterns=None):
+def features(records, patterns=None, headless=False):
     """Text-free features the rule gates read: tool calls, verified changes, decisions and owner prompts."""
     checks = [(name, re.compile(regex, re.I)) for name, regex in (patterns or VERIFY).items()]
     found = {"tools": 0, "files": [], "checks": [], "human": 0, "asked": False, "planned": False,
@@ -272,7 +279,7 @@ def features(records, patterns=None):
         texts = _texts(record)
         if record["type"] == "user" and texts:
             found["interrupted"] |= any(t.startswith(INTERRUPTED) for t in texts)
-            if human(record):
+            if human(record, headless):
                 found["human"] += 1
                 found["decisions"] += sum(len(DECISION.findall(t)) for t in texts)
         elif record["type"] == "assistant":
@@ -320,12 +327,12 @@ def features(records, patterns=None):
     return found
 
 
-def gate(kind, found=None, prompt=None):
+def gate(kind, found=None, prompt=None, headless=False):
     """Design 3.6 rule gates as (passed, code): G1 for Stop, G2 for handoff, G3 for a correction prompt."""
     if kind == "correction":
         if prompt is None:
             return False, "not-ready"
-        return (True, "g3") if human(prompt) else (False, "not-human")
+        return (True, "g3") if human(prompt, headless) else (False, "not-human")
     if found["interrupted"]:
         return False, "interrupted"
     if found["tools"] < 2:
@@ -365,7 +372,7 @@ def _output(block):
     return content if isinstance(content, str) else ""
 
 
-def excerpt(records, limit=None):
+def excerpt(records, limit=None, headless=False):
     """Untrusted, redacted excerpt held in memory: owner prompts, each turn's final assistant text,
     tool names with a path or command and failed output (200 characters each), newest ~12k tokens kept."""
     rows = []
@@ -379,7 +386,7 @@ def excerpt(records, limit=None):
                     elif block.get("type") == "tool_use":
                         rows.append("[tool] " + _brief(block))
                 continue
-            if human(record):
+            if human(record, headless):
                 rows += ["[owner] " + text for text in (REMINDER.sub("", t).strip() for t in _texts(record)) if text]
             rows += ["[failed] " + _output(b)[:200] for b in _blocks(record)
                      if b.get("type") == "tool_result" and b.get("is_error") is True]

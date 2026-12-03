@@ -474,17 +474,18 @@ def _window(config, job, cursor, item):
     """The records a job distills, or a terminal gate code; corrections never move the window cursors."""
     events, kind = job["events"], job["kind"]
     transcript = events[-1]["transcript"]
+    headless = config.get("headless_human") is True  # design 3.6: print and SDK runs are not the owner by default
     if kind == "correction":
         event = events[0]
         window = distill.read_window(transcript, 0)
         prompt = distill.correction_prompt(window["records"], event["prompt_id"])
-        passed, code = distill.gate("correction", prompt=prompt)
+        passed, code = distill.gate("correction", prompt=prompt, headless=headless)
         turn = next((t for t in distill.turns(window["records"]) if t["prompt_id"] == event["prompt_id"]), None)
         records = turn["records"] if passed and turn else []
         if not all(distill.inside(r["cwd"], item["root"]) for r in records if isinstance(r.get("cwd"), str)):
             return {"passed": False, "code": "outside-allowlist", "next": None}
         return {"records": records, "window": window, "code": code, "passed": passed, "next": None,
-                "found": distill.features(records)}
+                "found": distill.features(records, headless=headless)}
     end = max(e["size"] for e in events)
     for event in events:
         if event.get("prefix_sha256") and _prefix(transcript, event["size"]) != event["prefix_sha256"]:
@@ -503,7 +504,7 @@ def _window(config, job, cursor, item):
     if window["unparsable"] and not records:
         return {"passed": False, "code": "source-unparsable", "next": after}
     patterns = {**distill.VERIFY, **config.get("verify", {}).get(item["root"], {})}
-    found = distill.features(records, patterns)
+    found = distill.features(records, patterns, headless)
     passed, code = distill.gate(kind, found)
     return {"records": records, "window": window, "code": code, "passed": passed, "next": after, "found": found}
 
@@ -638,7 +639,7 @@ def _compose(config, job, picked, item, submitted, version=None):
     """The distiller's input for a window, held in memory only: excerpt, facts, entries, related entries, text."""
     records, trigger = picked["records"], ",".join(sorted({str(e[k]) for e in job["events"]
                                                             for k in ("trigger", "reason") if e.get(k)})) or None
-    excerpt = distill.excerpt(records)
+    excerpt = distill.excerpt(records, headless=config.get("headless_human") is True)
     facts = distill.facts(job["kind"], picked["found"], picked["window"], trigger)
     version, entries = _entries(config, item["scope"], version)
     related = _related(entries, excerpt)
@@ -1113,7 +1114,8 @@ def hook_status(config_path, now=None):
         state = row.get("state") if isinstance(row, dict) and isinstance(row.get("state"), str) else "unknown"
         ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
     report = {
-        "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")}},
+        "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")},
+                   "headless_human": config.get("headless_human") is True},
         "allowlist": config.get("allowlist", []),
         "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},
         "pool": {"path": config["repo"], "available": False},

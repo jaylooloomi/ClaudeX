@@ -85,6 +85,8 @@ Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作�
 
 Claude Code 由 `claude-code` adapter 登記（見[環境還原](restore.md#claude-code-setup)），啟動參數另加 `--config <hooks.json>`：每次工具呼叫重新讀取該設定並判斷目前專案，允許清單內可見 global 加該專案範圍，清單外、設定無法讀取或指向其他記憶庫時回覆「此專案未啟用 ClaudeX」且不回資料。擷取模式下的說明文字要求 Agent 不要自己送件，只有擁有者要求時才 `propose`；探測模式或提煉受阻時改用一般說明。
 
+自動沉澱只把擁有者親自輸入的訊息當成擁有者訊息（糾正、交接的真人訊息數、節錄中的擁有者訊息）。Code 分頁與互動式 `claude` 照常計入；非互動的列印或 SDK 執行（`claude -p`、`--print`、Agent SDK，Claude Code 的 entrypoint 為 `sdk-cli`、`sdk-ts`、`sdk-py`）的訊息常由其他 Agent 或腳本傳入，預設不算，hook 紀錄為 `skip-headless`，不顯示糾正提示也不排工作。如果你自己會用 `claude -p` 下長期指示，可在 `hooks.json` 加 `"headless_human": true`（見[環境還原](restore.md#hooks-json-fields)）；開啟後任何能在允許清單專案內執行 `claude -p` 的程式都能以你的名義送出糾正候選，候選仍須你審查才會生效。設計見 [M1 設計](m1-design.md) 3.6 的真人判定。
+
 不同宿主使用不同的配置外層。適配器可預覽受管區塊及差異後套用。CLI 是擁有人的管理介面。MCP 只會註冊 `search`、`get` 以及可寫模式的 `propose`；每次連線的資料庫、讀寫及 scope 由擁有人設定。對具檔案或 Shell 工具的宿主，需由宿主沙箱或 OS 帳戶落實檔案系統權限；MCP 的範圍設定只約束此協定的請求。完整設定步驟見[環境還原](restore.md)。
 
 MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`。成功的工具輸出為文字 JSON，包含 `schema_version: 1` 與 `data`；檢索結果提供目前的 Git commit。協定版本可協商；可用工具及實際宿主驗證結果應分別檢查。[MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

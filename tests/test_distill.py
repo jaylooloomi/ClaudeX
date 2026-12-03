@@ -235,6 +235,39 @@ class GateTest(unittest.TestCase):
         self.assertEqual(distill.gate("correction", prompt=None), (False, "not-ready"))
         self.assertTrue(distill.human({"turnOrigin": "human"}))
 
+    def test_print_and_sdk_runs_are_not_the_owner_unless_opted_in(self):
+        # Prompt record fields as Claude Code 2.1.330 wrote them on 2026-12-01/02 in D:/claudex-m1/demo.
+        code_tab = {"promptSource": "sdk", "turnOrigin": "human", "origin": {"kind": "human"}, "userType": "external",
+                    "entrypoint": "claude-desktop", "clientPlatform": "desktop_app", "permissionMode": "bypassPermissions"}
+        cli = {"turnOrigin": "human", "origin": {"kind": "human"}, "userType": "external", "entrypoint": "cli"}
+        printed = {"promptSource": "sdk", "turnOrigin": "sdk", "userType": "external", "entrypoint": "sdk-cli",
+                   "permissionMode": "bypassPermissions"}
+        agent_brief = {"promptSource": "sdk", "turnOrigin": "host_synthetic", "userType": "external",
+                       "entrypoint": "claude-desktop", "clientPlatform": "desktop_app"}
+        peer = {"promptSource": "system", "turnOrigin": "peer", "entrypoint": "claude-desktop",
+                "origin": {"kind": "peer", "hostInjected": True}}
+        notified = {"promptSource": "system", "turnOrigin": "task_notification", "entrypoint": "sdk-cli",
+                    "origin": {"kind": "task-notification"}}
+        self.assertTrue(distill.human(code_tab) and distill.human(cli))
+        for shape in (printed, agent_brief, peer, notified, dict(printed, entrypoint="sdk-ts"),
+                      dict(code_tab, entrypoint="sdk-cli"), dict(cli, entrypoint="sdk-py")):
+            self.assertFalse(distill.human(shape), shape)
+        # An explicit hooks.json opt-in counts a print or SDK run's own prompt, never its notifications.
+        for shape in (printed, dict(code_tab, entrypoint="sdk-cli"), code_tab, cli):
+            self.assertTrue(distill.human(shape, headless=True), shape)
+        for shape in (notified, agent_brief, peer):
+            self.assertFalse(distill.human(shape, headless=True), shape)
+        # The same rule holds for G3, the G2 owner count and the excerpt's owner lines.
+        words = "以後 commit 訊息一律用英文"
+        records = [record("user", words, "p1", **printed), *self.edit(), *self.check(), say("ok")]
+        self.assertEqual(distill.gate("correction", prompt=records[0]), (False, "not-human"))
+        self.assertEqual(distill.gate("correction", prompt=records[0], headless=True), (True, "g3"))
+        self.assertEqual(distill.features(records)["human"], 0)
+        self.assertEqual(distill.features(records, headless=True)["human"], 1)
+        self.assertEqual(distill.gate("handoff", distill.features(records)), (False, "no-handoff-value"))
+        self.assertNotIn("[owner]", distill.excerpt(records))
+        self.assertIn("[owner] " + words, distill.excerpt(records, headless=True))
+
     def test_turns_and_stop_window_end(self):
         records = [ask("one", "p1"), *self.edit(), say("one done"), ask("two", "p2"), *self.check(pid="p2"),
                    say("two done"), ask("three", "p3"), *tool("Read", {"file_path": "x"}, "p3")]

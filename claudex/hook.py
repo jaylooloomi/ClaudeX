@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from .session import allowed as _member, spares_dir, within as _within
+from .session import allowed as _member, print_run, spares_dir, within as _within
 
 LIMIT = 1024 * 1024
 GUARDS = ("CLAUDEX_WORKER", "CLAUDEX_DISTILLER")
@@ -106,7 +106,7 @@ class _Run:
         self.event, self.config_path, self.environ = event, config_path, environ
         self.started = time.monotonic()
         self.deadline = self.started + WATCHDOG[event]
-        self.config = self.log_dir = self.state = self.root = self.error = self.version = None
+        self.config = self.log_dir = self.state = self.root = self.error = self.version = self.entrypoint = None
         self.record = {"event": event, "run": os.urandom(4).hex()}
         self.codes, self.events, self.extra, self.closed = [], [], {}, False
 
@@ -117,8 +117,9 @@ class _Run:
         ids = {"session": data.get("session_id"), "prompt": data.get("prompt_id")}
         self.record.update(mode=config["mode"], **{k: _key(v) if isinstance(v, str) else None for k, v in ids.items()})
         if config["mode"] == "capture":
-            # Probe mode reads no transcript; capture keeps only the Claude Code version from it.
-            self.version = self.record["cc"] = _version(data.get("transcript_path"))
+            # Probe mode reads no transcript; capture keeps only the Claude Code version and entrypoint from it.
+            self.version, self.entrypoint = _version(data.get("transcript_path"))
+            self.record["cc"] = self.version
             if config.get("verified_version") and self.version and self.version != config["verified_version"]:
                 self.codes.append("version-mismatch")
         self.log(phase="start")
@@ -233,22 +234,29 @@ def _session(run, data):
 
 
 def _version(transcript):
-    """Claude Code version from the last complete transcript record; nothing else is kept."""
+    """(Claude Code version, entrypoint), each from the newest complete transcript record that names it;
+    nothing else is kept."""
+    found = {"version": None, "entrypoint": None}
+    shapes = {"version": r"[0-9][0-9A-Za-z.+-]{0,39}", "entrypoint": r"[a-z][a-z0-9-]{0,39}"}
     try:
         with open(transcript, "rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - 65536))
             lines = stream.read().split(b"\n")
     except (OSError, TypeError, ValueError):
-        return None
+        return None, None
     for line in reversed(lines if size <= 65536 else lines[1:]):
         try:
-            value = json.loads(line).get("version")
-        except (ValueError, AttributeError):
+            record = json.loads(line)
+        except ValueError:
             continue
-        if isinstance(value, str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,39}", value):
-            return value
-    return None
+        for key in [k for k, v in found.items() if v is None] if isinstance(record, dict) else ():
+            value = record.get(key)
+            if isinstance(value, str) and re.fullmatch(shapes[key], value):
+                found[key] = value
+        if all(found.values()):
+            break
+    return found["version"], found["entrypoint"]
 
 
 def _pointer(run, entry, data):
@@ -454,6 +462,15 @@ def _machine(prompt):
     if text.startswith("/"):
         return "skip-slash"
     return "skip-machine" if _WRAPPED.match(text) else None
+
+
+def _headless(run):
+    """Design 3.6: a print or SDK run (claude -p, --print, the Agent SDKs) takes its prompt from whoever started
+    it, often another agent, so it is not an owner correction unless hooks.json sets headless_human. The process's
+    own CLAUDE_CODE_ENTRYPOINT decides; without it, the newest transcript record that names an entrypoint."""
+    if run.config.get("headless_human") is True:
+        return None
+    return "skip-headless" if print_run(run.environ.get("CLAUDE_CODE_ENTRYPOINT") or run.entrypoint) else None
 
 
 def _corrections(run, entry, session, data, prompt):
@@ -713,7 +730,7 @@ def _prompt(run, entry, data):
     if session is None:
         return None
     prompt = data.get("prompt") if isinstance(data.get("prompt"), str) else ""
-    skip, notes = _machine(prompt), []
+    skip, notes = _machine(prompt) or _headless(run), []
     if skip:
         run.codes.append(skip)
     else:
