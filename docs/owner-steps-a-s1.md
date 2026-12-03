@@ -118,7 +118,7 @@ git -C D:\claudex-m1\demo status --short
 
 **每一段提示都由擁有者親自開會話、親自貼進 Code 分頁的輸入框送出**，不要請另一個 Claude 會話代送（跨會話訊息、主 Agent 開會話時附的說明）。這類訊息被 Claude Code 包成機器訊息，ClaudeX 記為 `skip-machine`，不當成擁有者的話：P2 不會產生糾正，S1.4 看起來就像失敗（2026-12-02 實際發生過，見[第 0 節](#0-開始前的狀態)）。P1 雖然只走 G1、不需要擁有者標記，但同樣由擁有者貼上，才算實機證據。也不要改用無介面的 `claude -p "..."` 代替：2026-12-02 的冒煙測試顯示這種提示在 hook 端沒有 `skip-machine`，但紀錄檔標成 `turnOrigin: sdk`，糾正門檻 G3 會以 `not-human` 擋下；不論結果如何都不是擁有者的操作，不算證據。
 
-G1（Stop 工作的門檻）的判定：改檔之後有一次通過的驗證指令（`unittest`、`pytest` 等）。改檔包括 Edit／Write 工具，也包括會寫檔的 shell 指令（`cat > 檔案 <<EOF`、`printf ... >>`、`sed -i`、`Set-Content`、`Out-File` 等；`451a6ca`、`52f76a3` 起）。所以 Claude 用 Bash 或 PowerShell 改檔也會通過 G1。目前已知兩個小缺口（不影響本腳本的提示）：包在 `bash -c "..."` 或 `powershell -Command "..."` 引號裡的寫檔看不到；寫到暫存資料夾（`/tmp`、`$env:TEMP`、`%TEMP%`）也算改檔。
+G1（Stop 工作的門檻）的判定：改檔之後有一次通過的驗證指令（`unittest`、`pytest` 等）。改檔包括 Edit／Write 工具，也包括會寫檔的 shell 指令（`cat > 檔案 <<EOF`、`printf ... >>`、`sed -i`、`Set-Content`、`Out-File` 等；`451a6ca`、`52f76a3` 起）。所以 Claude 用 Bash 或 PowerShell 改檔也會通過 G1。`5ed7631` 起，包在 `bash -c "..."`、`powershell -Command "..."` 裡的寫檔也算，只寫到暫存資料夾（`/tmp`、`$TMPDIR`、`$env:TEMP`、`%TEMP%`）的不算。
 
 **開始時間**：排程任務每小時第 13 分（加幾分鐘隨機延遲）自動執行一次。A1 要在下一次自動執行**至少 10 分鐘前**結束，3.2 的手動「立即執行」才有工作可處理。建議在整點過 20 分到 50 分之間開始，例如 14:20 開始、14:40 結束，3.2 在 15:13 之前做完。若時間不好控制，可以先在 Claude app 的排程任務頁面把「ClaudeX 排程提煉」暫停，3.2 做完再恢復；暫停與恢復的時間告訴 Claude。
 
@@ -142,7 +142,7 @@ P1 的旁證（照常繼續，只在回報時說明）：Claude 沒跑測試就�
 
 P1 的已知風險：P1 刻意讓 Claude 學到一個不明顯的教訓，所以 Claude 可能在測試通過後**自己把教訓存起來**，有兩種方式，預演（無介面、不含 demo 的 `CLAUDE.md` 與 MCP）看不到：
 
-- 寫進 Claude Code 的自動記憶：demo 會話開著自動記憶（12-02 的紀錄檔有「# Memory」系統段落，指向 `~/.claude/projects/D--claudex-m1-demo/memory/`）。實機安裝（`52f76a3`）的 G1 把這次 Write 當成改檔，之後沒有再跑測試，就記為 `no-outcome`。`9c1b9f2` 起 G1 不把自動記憶資料夾的寫入算成改檔；實機執行環境要更新到含這個修正的版本才有效（由擁有者決定是否在 A1 前更新，Claude 不自行更新）。未更新時，擁有者可以在 A1 前自己關閉 demo 專案的自動記憶，並把這件事告訴 Claude，記進 `environment.json`；這是擁有者的操作，Claude 不改任何設定。
+- 寫進 Claude Code 的自動記憶：demo 會話開著自動記憶（12-02 的紀錄檔有「# Memory」系統段落，指向 `~/.claude/projects/D--claudex-m1-demo/memory/`）。實機安裝（`52f76a3`）的 G1 把這次 Write 當成改檔，之後沒有再跑測試，就記為 `no-outcome`。`9c1b9f2` 起 G1 不把自動記憶資料夾的寫入算成改檔；實機執行環境已在 2026-12-03 依擁有者同意更新到 `b0168a7`，含這個修正，所以不必關閉自動記憶。
 - 自己呼叫 ClaudeX 的 `propose`：demo 的 `CLAUDE.md` 指向記憶庫的 `RULES.md`，其中寫著 ClaudeX MCP 可用時用 `propose`，而 demo 會話的工具清單有 `mcp__claudex__propose`。會話自己提案時，G1 依設計記為 `proposed`（不重複提煉同一段工作），排程提煉不會處理 P1。自己提出的候選走 `mcp` 通道，不是 `cc-` 候選，不算 S1.2 的證據（見 [4.1](#41-審查)）。
 
 看到 Claude 說「已存入記憶」或呼叫了 `propose`，照常繼續，回報時告訴 Claude。這兩種結果的處理見 [3.1](#31-claude-先確認佇列a1-結束後-5-分鐘內) 與 [3.3](#33-claude-確認候選排程執行後)。
