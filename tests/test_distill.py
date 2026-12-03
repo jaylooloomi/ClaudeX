@@ -107,6 +107,22 @@ class GateTest(unittest.TestCase):
     def check(self, command="python -m unittest discover -s tests", pid="p1", ok=True):
         return tool("Bash", {"command": command}, pid, ok, "OK" if ok else "Exit code 1")
 
+    def test_g1_ignores_writes_to_claude_codes_own_memory_folder(self):
+        # A demo session that saves its lesson to auto-memory after the passing test keeps its verified outcome.
+        memory = "C:\\Users\\User\\.claude\\projects\\D--claudex-m1-demo\\memory\\"
+        for path in (memory + "encoding.md", memory + "MEMORY.md", "/home/u/.claude/projects/x/memory/a.md"):
+            saved = [ask("Add label", "p1"), *self.edit(), *self.check(),
+                     *tool("Write", {"file_path": path, "content": "# lesson"}, "p1"), say("Done")]
+            found = distill.features(saved)
+            self.assertEqual(distill.gate("stop", found), (True, "g1"), path)
+            self.assertNotIn(path, found["files"])
+        # A memory write alone is no change to verify, and a project file named memory still counts.
+        alone = [ask("Note", "p1"), *tool("Write", {"file_path": memory + "a.md", "content": "x"}, "p1"), *self.check()]
+        self.assertEqual(distill.gate("stop", distill.features(alone)), (False, "no-outcome"))
+        project = [ask("Add", "p1"), *self.edit(), *self.check(),
+                   *tool("Write", {"file_path": ROOT + "/memory/notes.md", "content": "x"}, "p1")]
+        self.assertFalse(distill.features(project)["verified"])
+
     def test_g1_counts_a_change_made_through_the_shell(self):
         # A Code-tab session that edits with the shell and then tests in one command (seen in stage A on 2026-12-02).
         both = [ask("Add sub", "p1"), *tool("Bash", {"command": "cat calc.py"}, "p1"),
