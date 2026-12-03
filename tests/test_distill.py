@@ -190,6 +190,16 @@ class GateTest(unittest.TestCase):
         for command in ("Remove-Item calc.py -ErrorAction SilentlyContinue", "rm /tmp/a 2>/dev/null > calc.py",
                         "rm /tmp/a calc.py 2>/dev/null", "cp /tmp/x calc.py 2>&1"):
             self.assertTrue(changed(command), command)
+        # A copy is judged by its destination, named (-Destination, -t, --target-directory) or last.
+        for command in (r"Copy-Item -Destination calc.py -Path $env:TEMP\x",
+                        r"Copy-Item -Destination .\calc.py $env:TEMP\n.py", r"cpi -Dest:calc.py $env:TEMP\x",
+                        "cp -t . /tmp/x", "cp --target-directory=src /tmp/x", "cp -rt src /tmp/x",
+                        "cp -T /tmp/a calc.py"):
+            self.assertTrue(changed(command), command)
+        for command in (r"Copy-Item calc.py -Destination $env:TEMP\x",
+                        r"Copy-Item -Destination $env:TEMP\x -Path calc.py", "cp --target-directory=/tmp calc.py",
+                        "cp --target-directory /tmp calc.py", "cp -t /tmp calc.py", "install -t /tmp calc.py"):
+            self.assertFalse(changed(command), command)
 
     def test_g1_needs_a_verified_change(self):
         verified = [ask("Fix the export", "p1"), *self.edit(), *self.check(), say("Fixed and tested.")]

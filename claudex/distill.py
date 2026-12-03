@@ -56,6 +56,10 @@ VALUES = frozenset({"-value", "-inputobject", "-encoding", "-itemtype", "-stream
                     "-exclude", "-delimiter", "-width", "-erroraction", "-ea", "-warningaction", "-wa",
                     "-informationaction", "-errorvariable", "-ev", "-warningvariable", "-informationvariable",
                     "-outvariable", "-ov", "-outbuffer", "-pipelinevariable", "-pv"})
+# A copy's destination when it is named: Copy-Item -Destination (or a prefix such as -Dest), cp/install -t DIR,
+# -rt DIR or --target-directory=DIR (not -T, which takes no value). Otherwise it is the last positional word.
+DESTINATION = re.compile(r"(?:-de(?:s(?:t(?:i(?:n(?:a(?:t(?:i(?:on?)?)?)?)?)?)?)?)?|--target-directory|(?-i:-[a-z]*t))"
+                         r"(?:[:=](?P<value>.+))?\Z", re.I)
 # Stream redirections in a file command's arguments (2>/dev/null, 2>&1, 2>$null, *>$null): not paths. The ones
 # that write a file are judged on their own as redirections.
 STREAMS = re.compile(r"(?<![^\s\0])(?:\d|\*|&)?>>?(?:&\d+|\s*[^\s|;&<>()]+)?|(?<![^\s\0])\d?<\s*[^\s|;&<>()]+")
@@ -86,10 +90,17 @@ def _temp_only(found, part, quotes):
     if not name:
         return False  # sed -i, patch, git and .NET writes: their targets are not judged
     words, paths = re.split(r"[|<>]", STREAMS.sub(" ", part[found.end():]), maxsplit=1)[0].split(), []
+    named, taken = None, False
     for n, word in enumerate(words):
-        if not (word.startswith("-") or (n and words[n - 1].lower() in VALUES)):
+        hit = DESTINATION.match(word) if name in COPIES else None
+        if hit:
+            named, taken = hit.group("value"), hit.group("value") is None
+        elif taken:
+            named, taken = word, False
+        elif not (word.startswith("-") or (n and words[n - 1].lower() in VALUES)):
             paths.append(resolve(word))
-    paths = paths[-1:] if name in COPIES else paths
+    if name in COPIES:
+        paths = [resolve(named)] if named else paths[-1:]
     return bool(paths) and all(TEMP.match(path) for path in paths)
 
 
