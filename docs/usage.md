@@ -1,6 +1,6 @@
 # 安裝與操作
 
-ClaudeX 使用 Python 3.11 以上、標準 Git CLI 與作業系統內建檔案鎖。從可信的產品 checkout 切到已核對的版本，在目錄執行 `python -m claudex --help` 即可；`claudex <動作> --help` 會列出該動作的用途、JSON 欄位與文件章節。下文的 `python` 指向該環境的 Python 3。若要跨目錄啟動 MCP，可在專用虛擬環境中安裝這份 checkout，使用套件入口 `claudex`。本機安裝需具備 setuptools ≥61 及 wheel。
+ClaudeX 使用 Python 3.11 以上、標準 Git CLI 與作業系統內建檔案鎖。從可信的產品 checkout 切到已核對的版本，在目錄執行 `python -m claudex --help` 即可；`claudex <動作> --help` 會列出該動作的用途、JSON 欄位與文件章節。下文的 `python` 指向該環境的 Python 3。要接上 Claude Code，請照[安裝指南](install.md)以 `runtime-plan`／`runtime-apply` 建立執行環境，不需要 pip 或 setuptools。若另外想要套件入口 `claudex`，可在專用虛擬環境中安裝這份 checkout；這條路需要虛擬環境裡有 setuptools ≥61，而 Python 3.12 以上新建的虛擬環境預設沒有，請先以 `python -m pip install setuptools` 安裝（需要網路），或以 `python -m venv --system-site-packages` 建立虛擬環境沿用系統的 setuptools。
 
 ```sh
 python -m pip install --no-index --no-build-isolation --no-deps .

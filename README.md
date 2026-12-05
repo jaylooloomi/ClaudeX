@@ -6,6 +6,60 @@
 
 這是產品的長期方向，不代表目前版本已實現全自動背景陪伴；應以使用者實際節省的注意力、操作次數及驗收證據衡量價值。
 
+## 快速開始
+
+- **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的指令由你在一般 PowerShell 執行。
+- **已經安裝好**：看下方的[試用教學](#trial)。
+
+<a id="trial"></a>
+
+## 試用教學（Claude Code）
+
+已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被擷取，其他專案完全不受影響。
+
+**1. 確認狀態**（從開始功能表開一般 PowerShell，不要用 Claude 裡的終端機）
+
+```powershell
+& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
+```
+
+要看到：`mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`mode` 還是 `probe` 時什麼都不會保存，見安裝指南的[第 6 步](docs/install.md#capture)。
+
+**2. 開會話**：在 Claude app 的 Code 分頁開新會話，資料夾選 `<project>`。
+
+**3. 親自打字做事**。ClaudeX 在三種情況下會記下待審候選：
+
+| 情況 | 例子 | 不會記的情況 |
+| --- | --- | --- |
+| 做出驗證過的結果：改了檔案，接著跑測試或檢查通過 | 「加一個 parse_date 函式並寫測試，跑測試確認全部通過」 | 只讀檔、只聊天、改了檔案卻沒跑檢查 |
+| 長期指示 | 「以後在這個專案跑測試一律用 `py -3 -m unittest discover -v`」 | 一次性的「這次先不要跑測試」 |
+| 交接：輸入 `/compact` 或結束會話時，有值得接手的進度 | 做到一半的功能、做過的設計決定與取捨 | 沒有實質進度的短會話 |
+
+只有你親自輸入的訊息算數。另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。
+
+**4. 等提煉**：排程任務「ClaudeX 排程提煉」每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。
+
+**5. 審查**（一般 PowerShell）
+
+```powershell
+& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> review
+```
+
+逐筆顯示候選，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
+
+**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才核准的條目，會在你下一次輸入時提醒 Claude。
+
+**7. 查問題**：沒有出現候選時，再跑一次第 1 步：
+
+| 欄位 | 看到什麼 | 意思 |
+| --- | --- | --- |
+| `work.gates` | `few-tools`、`no-outcome` 的次數 | 那段工作太短，或沒有「改檔＋檢查通過」，所以不提煉 |
+| `work.gates` | `no-handoff-value` | 交接時沒有值得接手的進度 |
+| `work.queue.count` | 大於 0 | 有工作在等排程任務提煉 |
+| `events.UserPromptSubmit.codes` | `skip-machine`、`skip-headless` | 訊息不是你親自輸入的（Agent 代送或 `claude -p`） |
+| `events.*.codes` | `version-mismatch` | Code 分頁的 Claude Code 版本和安裝時核對的不同；仍會擷取，只是提醒 |
+| `pending.claude-code-hook` | 大於 0 | 有候選等你審查（第 5 步） |
+
 ## 可執行版本 0.1.0
 
 ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作，宿主可透過本機 stdio MCP 查少量相關經驗及送候選。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
@@ -25,6 +79,9 @@ Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `p
 最近一次續驗（2026-12-01）：Claude Code 的 M1 預驗收已完成沙盒模擬與 Windows 實機的無人值守檢查，實機已改由 Claude app 的排程任務提煉；S2.6 的完全相符查詢門檻在 Windows 通過，寬鬆查詢這次未量，S2.6 要等擁有者重跑（BENCH-1）後才能整體判定；首次使用者實測 65 個案例沒有找到產品缺陷。S1.2–S1.4 仍待擁有者在 Code 分頁親自操作。[M1 預驗收報告](docs/acceptance-m1-preflight-2026-11-30.md) · [首次使用者實測](docs/first-use-test-2026-12-01.md) · [缺口處理狀態](docs/gaps-status-2026-11-30.md)。較早的續驗：[2026-11-28](docs/recheck-2026-11-28.md)（唯讀掛載、[注意力實驗](acceptance/attention/README.md)）、[2026-11-29 Windows](docs/recheck-2026-11-29-windows.md)。
 
 ## 原始規格
+
+> 以下是 2026-11-25 的規劃原文，保留作為紀錄。實際產品以 Python 標準函式庫實作，已可執行，見上方「快速開始」與「可執行版本」。
+
 獨立的跨 Agent 記憶與工作環境還原工具。換電腦或換 Agent，已確認的工作規則、專案決策、踩雷教訓和核准工具仍能用，不必重講或重新找套件。
 
 **首發目標：Claude（先以 Claude Desktop 驗證）、Codex、Antigravity。** Claude Code 的 hooks 是獨立相容性項，不用 Desktop 的測試代替。所有內容為規劃，未開始開發，未承諾任何宿主功能已實測。

@@ -97,11 +97,15 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 {
   "host": "claude-code",
   "config": "C:/Users/me/.claude/settings.json",
-  "allowlist": [{"root": "D:/claudex-m1/demo", "scope": "project:m1-demo"}],
+  "allowlist": [{"root": "D:/projects/my-app", "scope": "project:my-app"}],
   "claude": "C:/absolute/path/to/claude.exe",
+  "code_version": "2.1.335",
+  "distill_mode": "scheduled",
   "mcp_scope": "local"
 }
 ```
+
+新安裝請照[安裝指南](install.md)的順序做，並保留 `"distill_mode": "scheduled"`：省略它時，第一次安裝會設成需要另外登入的 `claude -p` 提煉程序。
 
 選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
@@ -115,7 +119,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 `read_only` 與 `remove` 只刪除 ClaudeX 的 hooks 群組；`remove` 另移除專案指引區塊與 claudex MCP 項目，`settings.json` 逐位元組恢復，`hooks.json` 與 `inbox_scopes` 保留。與其他 hook 共用群組的 ClaudeX hook、收據不認得的群組或區塊都列為 `local-changes`，不會覆蓋。
 
-探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫。確認探測結果後，由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
+探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫，也不提煉；停在這個模式時看起來一切正常，卻什麼都不會保存。確認探測結果後（最簡單的確認方式見[安裝指南第 6 步](install.md#capture)），由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
 
 <a id="hooks-json-fields"></a>
 ### hooks.json 欄位
