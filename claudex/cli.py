@@ -2,12 +2,14 @@
 import argparse
 import importlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-from . import __version__
+from . import __version__, inbox
+from .pool import SCOPE
 
 
 COMMANDS = {
@@ -15,12 +17,136 @@ COMMANDS = {
     "repository": ("init", "connect", "health", "status", "sync", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
-             "authorize", "feedback", "feedback-list", "feedback-revert"),
+             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review"),
     "search": ("search", "get", "index", "export", "reindex"),
-    "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply"),
+    "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
+                "distiller-check"),
+    "migrate": ("layout-migrate",),
+    "runtime": ("runtime-plan", "runtime-apply"),
+    "worker": ("hook-status", "distill-next", "distill-submit"),
 }
-READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp"}
+# layout-migrate previews under --read-only; applying it with a digest needs write access.
+READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
+             "hook-status"}
 ACTIONS = {action: module for module, actions in COMMANDS.items() for action in actions}
+# Design 4.5: with CLAUDECODE set (a process started by Claude Code), only these actions run.
+UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
+             "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
+             "runtime-plan", "review-plan", "hook-status", "mcp",
+             # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
+             # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
+             # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
+             "distill-next", "distill-submit"}
+# Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
+INTAKE = {"pending", "review-plan", "review"}
+RUNTIME = {"runtime-plan", "runtime-apply"}
+FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "root": RUNTIME,
+         "plan_id": {"runtime-apply"}}
+CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
+# With the hooks configuration, MCP resolves the project on every call (design 3.10).
+CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit"}
+# These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
+REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "hosts", "distiller-login", "distiller-check"}
+# Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
+HELP = {
+    "distill": "Read selected export files page by page so you can distill proposals from them.\n"
+               "JSON: sources (absolute paths of UTF-8 .txt, .md or .json exports), optional source_index, offset, "
+               "limit (characters, default 4000). Each page holds one source; merge the returned next into the "
+               "next call.\nSee docs/usage.md#distill-exports",
+    "init": "Create a new standalone memory repository in an empty folder.\nJSON: none.\n"
+            "See docs/git.md#git-init",
+    "connect": "Clone an existing private memory repository into a new folder.\n"
+               "JSON: remote, branch (default main), private_confirmed: true.\nSee docs/git.md#git-sync",
+    "health": "Check the repository layout, entries and history.\nJSON: optional remote (true compares with the "
+              "remote).\nSee docs/git.md#git-init",
+    "status": "Show the local version, working tree and remote settings.\nJSON: none.\nSee docs/git.md#git-sync",
+    "sync": "Fetch and fast-forward or merge from the remote; push only when asked.\n"
+            "JSON: optional push: true with expected_remote (the configured remote again).\n"
+            "See docs/git.md#git-sync",
+    "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main).\n"
+                      "See docs/git.md#git-sync",
+    "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, expected_head and expected_old from "
+                  "remote-preview, private_confirmed: true.\nSee docs/git.md#git-sync",
+    "revert-preview": "Preview restoring memory content to an older commit.\nJSON: version (full commit SHA).\n"
+                      "See docs/git.md#git-revert",
+    "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
+              "expected_head).\nSee docs/git.md#git-revert",
+    "propose": "Submit a candidate entry for review; approval is a separate step.\n"
+               "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
+               "evidence; optional status, domains, tags, links, code_ref, method, supersedes, source_kind, "
+               "source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
+               "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
+    "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"
+               "See docs/pool.md#candidates",
+    "approve": "Commit a reviewed candidate. Its base must equal HEAD: after a newer commit, rebase or use review.\n"
+               "JSON: event_id, digest (from the latest preview).\nSee docs/pool.md#candidates",
+    "pending": "List pending and returned candidates in the allowed scopes; takes the inbox first.\nJSON: none.\n"
+               "See docs/pool.md#candidates",
+    "return": "Return a candidate for revision.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
+    "reject": "Close a candidate.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
+    "import": "Submit a batch of distilled candidates.\nJSON: proposals (1-1000 objects in the propose format).\n"
+              "See docs/pool.md#candidates",
+    "rebase": "Move a candidate onto the current HEAD after reading the three-way diff.\n"
+              "JSON: event_id, digest (from preview), optional entry (the revised full entry).\n"
+              "See docs/pool.md#candidates",
+    "authorize": "Let an independent verifier receipt promote one approved entry, or revoke that.\n"
+                 "JSON: id, receipt_file (absolute path outside both repositories), optional repeat_threshold "
+                 "(2-100); or id with revoke: true.\nSee docs/pool.md#live-correction",
+    "feedback": "Record a task outcome for an approved entry version.\n"
+                "JSON: event_id, id, version, context, outcome (pass, error, unknown, inapplicable), why, evidence, "
+                "attributable.\nSee docs/pool.md#feedback",
+    "feedback-list": "List feedback records in the allowed scopes.\nJSON: optional id.\n"
+                     "See docs/pool.md#feedback",
+    "feedback-revert": "Remove the effect of one feedback event in a new commit.\nJSON: event_id, why.\n"
+                       "See docs/pool.md#feedback",
+    "review-plan": "List pending candidates grouped for batch review, each with its review_digest.\nJSON: none.\n"
+                   "See docs/pool.md#batch-review",
+    "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
+              "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
+              "See docs/pool.md#batch-review",
+    "search": "Find entries for a task.\nJSON: query, optional task, limit (default 5), since, until, domains.\n"
+              "See docs/usage.md#propose-review-read",
+    "get": "Read one entry, or an older version of it.\nJSON: id, optional task, version (full commit SHA).\n"
+           "See docs/usage.md#propose-review-read",
+    "index": "Print a short Markdown index of the allowed scopes.\nJSON: optional limit, task.\n"
+             "See docs/usage.md#propose-review-read",
+    "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains.\n"
+              "See docs/usage.md#propose-review-read",
+    "reindex": "Rebuild the search index.\nJSON: none.\nSee docs/usage.md#propose-review-read",
+    "hosts": "List detected hosts, versions and capabilities.\nJSON: none.\nSee docs/restore.md#host-setup",
+    "restore-plan": "Preview restoring skills and packages from a commit.\n"
+                    "JSON: revision, destination, artifacts, host, host_version, optional state.\n"
+                    "See docs/restore.md#restore-cli-example",
+    "restore-apply": "Apply a reviewed restore plan.\nJSON: the restore-plan input plus plan_id.\n"
+                     "See docs/restore.md#restore-cli-example",
+    "adapter-plan": "Preview a host's MCP and guide configuration.\n"
+                    "JSON: host, config (absolute path), scopes, optional guide, read_only, state; claude-code also "
+                    "takes allowlist, claude, mcp_scope, root, distill_mode, code_version, claude_json, remove.\n"
+                    "See docs/restore.md#host-setup and docs/restore.md#claude-code-setup",
+    "adapter-apply": "Apply a reviewed adapter plan.\nJSON: the adapter-plan input plus plan_id.\n"
+                     "See docs/restore.md#host-setup",
+    "distiller-login": "Sign in the isolated claude -p distiller.\nJSON: optional claude, root.\n"
+                       "See docs/restore.md#distiller",
+    "distiller-check": "Check the isolated claude -p distiller once with synthetic data.\n"
+                       "JSON: optional claude, root.\nSee docs/restore.md#distiller",
+    "layout-migrate": "Preview, or with --digest apply, moving entries to the current folder layout.\n"
+                      "JSON: optional digest (same as --digest).\nSee docs/git.md#layout-migrate",
+    "runtime-plan": "Preview a runtime snapshot and virtual environment for a reviewed commit.\n"
+                    "Flags or JSON: commit, optional checkout, root.\nSee docs/restore.md#runtime",
+    "runtime-apply": "Apply a reviewed runtime plan.\nFlags or JSON: commit, plan_id, optional checkout, root.\n"
+                     "See docs/restore.md#runtime",
+    "hook-status": "Report the Claude Code capture state without any text.\nJSON: none; --config names hooks.json.\n"
+                   "See docs/usage.md#runtime-status",
+    "distill-next": "Give the scheduled distiller its next queued jobs.\nJSON: optional limit (default 3).\n"
+                    "See docs/scheduled-distill.md#commands",
+    "distill-submit": "Submit the scheduled distiller's JSON for a job.\nJSON: job, output.\n"
+                      "See docs/scheduled-distill.md#commands",
+    "mcp": "Serve the local stdio MCP server (search, get, and propose when writable).\n"
+           "Input: JSON-RPC lines on stdin, not --json or --file.\nSee docs/usage.md#connect-hosts",
+}
+# Options that take a value; a value is never read as the action when looking for help.
+VALUED = {"--repo", "--scope", "--revision", "--json", "--file", "--digest", "--commit", "--checkout", "--root",
+          "--plan-id", "--config"}
 
 
 def dispatch(action, repo, context, args):
@@ -28,8 +154,59 @@ def dispatch(action, repo, context, args):
     return module.dispatch(action, repo, context, args)
 
 
+def intake(repo):
+    """Line 4's inbox procedure; it takes the writer lock per proposal, so callers hold no lock here."""
+    report = inbox.ingest(repo)
+    return {"intake": report, **inbox.list_errors(repo)}
+
+
+def _say(text):
+    sys.stdout.buffer.write((text.rstrip("\n") + "\n").encode("utf-8"))
+    sys.stdout.flush()
+
+
+def _terminal():
+    """stdin is an interactive console; on Windows the NUL device also reports isatty, so ask the console."""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes
+    import msvcrt
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    except (OSError, ValueError):
+        return False
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+
+
+def interactive_review(repo, context, ask=None):
+    """Batch review on a terminal: show each candidate card, then apply the decisions in one review call."""
+    ask = ask or input
+    plan = dispatch("review-plan", repo, context, {})
+    decisions = []
+    cards = [card for group in plan["groups"] for card in group["candidates"]]
+    for card in cards:
+        _say(json.dumps(card, ensure_ascii=False, indent=2))
+        choice = ""
+        while choice not in {*CHOICES, "q"}:
+            try:
+                choice = ask("[a]pprove, [r]eturn, re[j]ect, [s]kip, [q]uit: ").strip().lower()
+            except EOFError:
+                choice = "q"
+        if choice == "q":
+            break
+        decision = {"event_id": card["event_id"], "decision": CHOICES[choice], "digest": card["review_digest"]}
+        if decision["decision"] in {"return", "reject"}:
+            decision["why"] = ask("why: ")
+        decisions.append(decision)
+    if not decisions:
+        return {"version": plan["version"], "results": [], "ok": True}
+    return dispatch("review", repo, context, {"decisions": decisions})
+
+
 def parse_scope(value):
-    if not re.fullmatch(r"global|(?:project|category):[a-z0-9][a-z0-9_-]{0,79}", value):
+    if not SCOPE.fullmatch(value):
         raise argparse.ArgumentTypeError("use global, category:NAME or project:NAME")
     return value
 
@@ -43,27 +220,98 @@ def parse_revision(value):
     return name, sha
 
 
-def read_arguments(opts):
+def _not_utf8(opts):
+    # The hint follows the source: a named file needs re-saving; a pipe usually carries the shell's encoding.
     if opts.file == "-":
-        raw = sys.stdin.buffer.read().decode("utf-8-sig")
-    elif opts.file:
-        raw = Path(opts.file).read_text(encoding="utf-8-sig")
-    else:
-        raw = opts.json if opts.json is not None else "{}"
-    data = json.loads(raw)
+        return ValueError("stdin is not UTF-8 (the pipe's encoding, as in Windows PowerShell, is UTF-16 or a "
+                          "legacy code page); write the JSON to a UTF-8 file and pass it with --file PATH")
+    return ValueError("the --file content is not UTF-8 (UTF-16 or a legacy code page?); save the file as UTF-8")
+
+
+def read_arguments(opts):
+    # FU-17, FU-58: say what is wrong with the input and how to pass it, never echoing the path or the text.
+    try:
+        if opts.file == "-":
+            raw = sys.stdin.buffer.read().decode("utf-8-sig")
+        elif opts.file:
+            raw = Path(opts.file).read_bytes().decode("utf-8-sig")
+        else:
+            raw = opts.json if opts.json is not None else "{}"
+    except FileNotFoundError:
+        raise ValueError("the --file path was not found; check it, or use --file - to read stdin") from None
+    except OSError:
+        # A folder (PermissionError on Windows, IsADirectoryError elsewhere) or a file this user cannot read.
+        raise ValueError("the --file path is a folder or cannot be read; pass a readable JSON file") from None
+    except UnicodeDecodeError:
+        raise _not_utf8(opts) from None
+    if opts.file and "\0" in raw:
+        # FU-59: UTF-16 without a BOM decodes as UTF-8 with a zero byte beside each ASCII character. JSON text never
+        # holds a raw NUL, so give the encoding hint rather than a JSON position.
+        raise _not_utf8(opts)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        where = f"(line {error.lineno}, column {error.colno})"
+        if opts.file == "-":
+            raise ValueError(f"stdin is not valid JSON {where}; check what the pipe writes, "
+                             "or write the JSON to a UTF-8 file and pass it with --file PATH") from None
+        if opts.file:
+            raise ValueError(f"the --file content is not valid JSON {where}; fix the file at that spot") from None
+        raise ValueError(f"the JSON input is not valid JSON {where}; "
+                         "shells such as PowerShell may strip quotes from --json, so write it to a UTF-8 file "
+                         "and pass it with --file") from None
     if not isinstance(data, dict):
         raise ValueError("arguments must be a JSON object")
     return data
 
 
+FLAG_VALUES = {"digest": "DIGEST", "commit": "SHA", "checkout": "PATH", "root": "PATH", "plan_id": "ID"}
+
+
+def _usage(action):
+    """The usage line with only what this action accepts: mcp reads JSON-RPC on stdin, not --json or --file."""
+    parts = [] if action == "mcp" else ["[--json OBJECT | --file PATH]"]
+    parts += [f"[--{name.replace('_', '-')} {FLAG_VALUES[name]}]" for name in FLAGS if action in FLAGS[name]]
+    parts += ["[--config PATH]"] if action in CONFIGURED else []
+    return " ".join(["claudex [options]", action, *parts])
+
+
+def _help_action(argv):
+    """The action next to -h or --help, skipping option values; None leaves the global help to argparse."""
+    action, asked, tokens = None, False, iter(argv)
+    for token in tokens:
+        if token in VALUED:
+            next(tokens, None)
+        elif token in {"-h", "--help"}:
+            asked = True
+        elif action is None and token in HELP:
+            action = token
+    return action if asked else None
+
+
+class _Parser(argparse.ArgumentParser):
+    def _print_message(self, message, file=None):
+        # FU-01 (round two): global help and --version end lines with LF, like `<action> --help` and JSON output;
+        # text-mode stdout would turn them into CRLF on Windows. Errors on stderr keep argparse's own writing.
+        file = sys.stdout if file is None else file
+        buffer = getattr(file, "buffer", None) if file is sys.stdout else None
+        if not message or buffer is None:
+            return super()._print_message(message, file)
+        file.flush()
+        buffer.write(message.encode("utf-8"))
+        buffer.flush()
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="claudex", description="Operate on a user-owned memory repository.",
         epilog="Actions accept a JSON object. Use --file - to read it from stdin. "
+               "Run `claudex <action> --help` for an action's JSON fields. "
                "See docs/usage.md for the review and retrieval workflow.",
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
-    parser.add_argument("--repo", required=True, type=Path, help="memory repo root")
+    parser.add_argument("--repo", type=Path,
+                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-* and hook-status)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -74,21 +322,73 @@ def main(argv=None):
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--json", metavar="OBJECT")
     inputs.add_argument("--file", metavar="PATH", help="UTF-8 JSON object or - for stdin")
+    parser.add_argument("--digest", help="layout-migrate: apply the reviewed preview with this digest")
+    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed ClaudeX commit SHA")
+    parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
+    parser.add_argument("--root", help="runtime-plan/apply: the install root "
+                                       "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
+    parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
+    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit: "
+                                                    "the Claude Code hooks.json")
+    argv = sys.argv[1:] if argv is None else list(argv)
+    action = _help_action(argv)
+    if action is not None:
+        _say(f"usage: {_usage(action)}\n\n{HELP[action]}")
+        return 0
     opts = parser.parse_args(argv)
+    if opts.config is not None and opts.action not in CONFIGURED:
+        parser.error(f"--config applies to {', '.join(sorted(CONFIGURED))} only")
+    if opts.repo is None and opts.action not in REPOLESS:
+        parser.error("the following arguments are required: --repo")
+    if "CLAUDECODE" in os.environ and opts.action not in UNGUARDED:
+        # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
+        # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
+        # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
+        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool or write the candidate to "
+                 "the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
+        print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+              f"run it from your own terminal{other}", file=sys.stderr)
+        return 2
     if opts.read_only and opts.action not in READ_ONLY:
         parser.error("this action requires write access")
+    flags = {name: getattr(opts, name) for name in FLAGS if getattr(opts, name) is not None}
+    for name in flags:
+        if opts.action not in FLAGS[name]:
+            parser.error(f"--{name.replace('_', '-')} applies to {', '.join(sorted(FLAGS[name]))} only")
+    interactive = opts.action == "review" and opts.file is None and opts.json is None
     if opts.action == "mcp" and (opts.file is not None or opts.json is not None):
         parser.error("MCP reads protocol messages on stdin")
     scopes = list(dict.fromkeys(opts.scope or ["global"]))
     context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
                "scopes": scopes, "revisions": dict(opts.revision or [])}
+    if context["actor"] == "owner":
+        context["channel"] = "owner-cli"
     try:
-        repo = opts.repo.expanduser().absolute()
+        repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
         if opts.action == "mcp":
             from .mcp import serve
-            serve(repo, context, opts.read_only)
+            serve(repo, context, opts.read_only, opts.config)
             return 0
-        result = dispatch(opts.action, repo, context, read_arguments(opts))
+        if interactive and not _terminal():
+            raise ValueError("review needs the decisions with --file or --json, or a terminal for interactive review")
+        args = {} if interactive else read_arguments(opts)
+        for name, value in flags.items():
+            if args.setdefault(name, value) != value:
+                raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
+        if opts.action in CONFIGURED - {"mcp"}:
+            if opts.config is not None and not opts.config.is_file():
+                # FU-43: a given --config that is missing is a wrong path, not a missing installation.
+                raise ValueError("the --config path does not exist or is not a file; check it, or omit --config "
+                                 "to use the installed hooks.json")
+            from .runtime import default_root
+            args.setdefault("config", str(opts.config or default_root() / "claude-code" / "hooks.json"))
+        report = intake(repo) if opts.action in INTAKE else None
+        if interactive:
+            result = interactive_review(repo, context)
+        else:
+            result = dispatch(opts.action, repo, context, args)
+        if report is not None:
+            result["inbox"] = report
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:
             output = result["markdown"]

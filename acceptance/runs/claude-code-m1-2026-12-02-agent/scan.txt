@@ -1,0 +1,11 @@
+kind: live-agent-driven
+scan: 2026-12-03, by Claude, before commit
+note: no test strings were planted in this run (design 5.3 privacy test not run), so this is a scan for
+      transcript text, not the 5.3 test-string scan.
+source text: every user prompt, peer body and assistant text block in the four transcripts of environment.json
+             (11 texts), cut into all 24-character runs after collapsing whitespace
+forms: raw (1991 runs), JSON-escaped (2894 runs), NFKC lower-case (1991 runs)
+encodings: UTF-8, UTF-16LE
+scope: every file in this folder except scan.txt and MANIFEST.sha256 (written after the scan):
+       README.md, environment.json, gates.json, hook-log.jsonl, probes.md, queue.json, results.md, scheduled-runs.json
+hits: 0 in each of the 48 file x encoding x form combinations

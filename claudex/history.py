@@ -20,11 +20,23 @@ def message_text(message):
     return f"[{role}] {content.strip()}"
 
 
-def read_export(path):
-    if path.suffix.lower() not in {".txt", ".md", ".json"} or path.is_symlink() or not path.is_file():
-        raise ValueError("select an individual UTF-8 .txt, .md, or .json export")
+def check_source(path, name="source"):
+    """FU-47: say which source fails and why, without echoing the path or reading the content."""
+    if path.suffix.lower() not in {".txt", ".md", ".json"}:
+        raise ValueError(f"{name} is not a supported export; select a UTF-8 .txt, .md or .json file")
+    if path.is_symlink():
+        raise ValueError(f"{name} is a link; select the export file itself")
+    if not path.is_file():
+        if path.is_absolute():
+            raise ValueError(f"{name} was not found or is not a file; check the path")
+        raise ValueError(f"{name} was not found or is not a file; a relative path resolves against the "
+                         "current folder, so give an absolute path")
     if path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("split exports over 8 MiB into selected conversations first")
+
+
+def read_export(path, name="source"):
+    check_source(path, name)
     raw = path.read_bytes()
     source = "export-" + hashlib.sha256(raw).hexdigest()[:24]
     text = raw.decode("utf-8-sig")
@@ -61,8 +73,12 @@ def dispatch(action, repo, context, args):
     index, offset, limit = (args.get("source_index", 0), args.get("offset", 0), args.get("limit", 4000))
     if any(type(x) is not int for x in (index, offset, limit)) or not 0 <= index < len(paths) or offset < 0 or not 1 <= limit <= 12000:
         raise ValueError("invalid source index, offset, or page size")
+    if index == 0 and offset == 0:
+        # FU-47: the first page checks every selected source, so a bad later one shows before reading starts.
+        for n, other in enumerate(paths):
+            check_source(Path(other).expanduser(), f"sources[{n}]")
     path = Path(paths[index]).expanduser()
-    source, text, skipped = read_export(path)
+    source, text, skipped = read_export(path, f"sources[{index}]")
     if offset > len(text):
         raise ValueError("offset exceeds selected export")
     end = min(len(text), offset+limit)

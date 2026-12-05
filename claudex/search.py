@@ -2,39 +2,56 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import threading
 import unicodedata
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import pool, repository
+from . import layout, pool, repository
 
 _FIELDS = {
-    "search": {"query", "task", "limit", "since", "until"},
+    "search": {"query", "task", "limit", "since", "until", "domains"},
     "get": {"id", "task", "version"},
     "index": {"limit", "task"},
-    "export": {"query", "task", "limit", "since", "until"},
+    "export": {"query", "task", "limit", "since", "until", "domains"},
     "reindex": set(),
 }
 _CJK = r"\u3400-\u9fff\uf900-\ufaff"
 _WORD = re.compile(fr"[{_CJK}]+|[^\W_]+", re.UNICODE)
 _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
-_TOPIC = re.compile(r"(?:memory|rules)/[a-z0-9][a-z0-9_-]{0,79}\.md\Z")
+MAX_QUERY_TERMS = 256
+# The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
+# claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
+# A v2 file has no applicability words (BENCH-1), so it is never opened either.
+INDEX_FILE = "search-v3.sqlite3"
+# RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
+_MEMORY = {}
+_MEMORY_LOCK = threading.Lock()
+_MEMORY_POOLS = 4
+# SQLite primary result codes for a damaged file (IDX-1); a busy or locked file is never deleted.
+_DAMAGED = {11, 26}  # SQLITE_CORRUPT, SQLITE_NOTADB
 
 
-def words(text):
+def _terms(text):
+    """Distinct terms in first-occurrence order: Latin words, and one bigram per pair of Han characters."""
     normalized = unicodedata.normalize("NFKC", text).casefold()
     # Split a mixed Latin/Han run even when the Latin letters come first.
     normalized = re.sub(fr"([{_CJK}]+)", r" \1 ", normalized)
-    tokens = set()
+    terms = {}
     for word in _WORD.findall(normalized):
         if _CJK_RUN.fullmatch(word) and len(word) > 1:
-            tokens.update(word[i:i + 2] for i in range(len(word) - 1))
+            terms.update(dict.fromkeys(word[i:i + 2] for i in range(len(word) - 1)))
         else:
-            tokens.add(word)
-    return tokens
+            terms[word] = None
+    return list(terms)
+
+
+def words(text):
+    return set(_terms(text))
 
 
 def _timestamp(value):
@@ -43,19 +60,23 @@ def _timestamp(value):
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("timestamp requires a timezone")
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(timezone.utc).isoformat()
+    except OverflowError as exc:
+        raise ValueError("timestamp is out of range") from exc
 
 
 def _topic_blobs(repo, version):
     paths = {}
-    tree = repository.git_bytes(repo, "ls-tree", "-r", "-z", version, "--", "memory", "rules")
+    tree = repository.git_bytes(repo, "ls-tree", "-r", "-z", version, "--",
+                                *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
     for row in tree.split(b"\0"):
         if not row:
             continue
         header, raw_path = row.split(b"\t", 1)
         mode, obj_type, oid = header.split()
         path = raw_path.decode("utf-8")
-        if _TOPIC.fullmatch(path):
+        if layout.is_topic_path(path):
             if mode not in (b"100644", b"100755") or obj_type != b"blob":
                 raise ValueError("memory topic must be a tracked regular file")
             paths[path] = oid.decode("ascii")
@@ -86,7 +107,8 @@ def _schema(conn):
         CREATE TABLE IF NOT EXISTS entries (
             id TEXT PRIMARY KEY, path TEXT REFERENCES topics ON DELETE CASCADE,
             scope TEXT NOT NULL, status TEXT NOT NULL, stamp TEXT NOT NULL,
-            excluded TEXT NOT NULL, data TEXT NOT NULL
+            excluded TEXT NOT NULL, data TEXT NOT NULL,
+            applies TEXT NOT NULL  -- the applicability's words, space-separated (BENCH-1)
         );
         CREATE INDEX IF NOT EXISTS entry_path ON entries(path);
         CREATE TABLE IF NOT EXISTS terms (
@@ -111,9 +133,10 @@ def _insert_entry(conn, path, entry):
     ref = entry.get("code_ref")
     if ref and entry["scope"] != "project:" + ref["repo"]:
         raise ValueError("code references require the matching project scope")
-    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?)", (
+    # Task fit reads these stored words, so a query never tokenizes each candidate's applicability.
+    conn.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?)", (
         entry["id"], path, entry["scope"], entry["status"], stamp,
-        _exclusions(entry), json.dumps(entry, ensure_ascii=False),
+        _exclusions(entry), json.dumps(entry, ensure_ascii=False), " ".join(words(entry["applies"])),
     ))
     weights = {}
     # A match in tags, title or stated applicability outranks a passing mention.
@@ -159,23 +182,38 @@ def _text_arg(args, key, max_length, default=None):
     return value.strip()
 
 
-def _excluded(excludes, task):
+def _domains_arg(args):
+    """The filter takes what an entry's domains field takes (pool.validate): 1-5 distinct domain names."""
+    if "domains" not in args:
+        return []
+    return pool.domains(args["domains"])
+
+
+def _exclusion_test(task):
+    """A test of an entry's exclusions against one task context, memoized per exclusions text."""
     # Exclusions are literal context labels or phrases, separated by comma/semicolon.
     # Free-form applicability and why are also returned for host judgement.
-    if not task:
-        return False
     context = unicodedata.normalize("NFKC", task).casefold()
-    phrases = re.split(r"[,;，；\n]+", excludes)
-    for phrase in phrases:
-        term = unicodedata.normalize("NFKC", phrase).casefold().strip()
-        if not term:
-            continue
-        if re.search(fr"[{_CJK}]", term):
-            if term in context:
-                return True
-        elif re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", context):
-            return True
-    return False
+    seen = {}
+
+    def excluded(excludes):
+        if excludes not in seen:
+            seen[excludes] = False
+            for phrase in re.split(r"[,;，；\n]+", excludes):
+                term = unicodedata.normalize("NFKC", phrase).casefold().strip()
+                # A phrase that is not even a substring of the context cannot match: skip its pattern.
+                if not term or term not in context:
+                    continue
+                if re.search(fr"[{_CJK}]", term) or re.search(
+                        r"(?<!\w)" + re.escape(term) + r"(?!\w)", context):
+                    seen[excludes] = True
+                    break
+        return seen[excludes]
+    return excluded
+
+
+def _excluded(excludes, task):
+    return bool(task) and _exclusion_test(task)(excludes)
 
 
 def _freshness(entry, context):
@@ -189,6 +227,8 @@ def _freshness(entry, context):
 
 def _summary(entry, path, context, version):
     result = {key: entry[key] for key in ("id", "title", "scope", "type", "source_ref", "source_kind")}
+    if "domains" in entry:
+        result["domains"] = entry["domains"]
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
                    "evidence": entry["evidence"][:160], "applies": entry["applies"][:160],
                    "excludes": entry["excludes"][:160], "path": path, "version": version})
@@ -220,7 +260,7 @@ def _lookup(conn, action, args, context, version):
         limit = args.get("limit", 5)
         if type(limit) is not int or not 1 <= limit <= 10:
             raise ValueError("limit must be 1 to 10")
-        conn.create_function("excluded_here", 1, lambda s: _excluded(s, task))
+        conn.create_function("excluded_here", 1, _exclusion_test(task))
         where = " AND ".join(conditions)
         rows = conn.execute(
             f"SELECT e.path,e.data FROM entries e WHERE {where} AND NOT excluded_here(e.excluded) "
@@ -233,9 +273,9 @@ def _lookup(conn, action, args, context, version):
         return {"version": version, "markdown": "\n".join(lines)}
 
     query = _text_arg(args, "query", 1024)
-    terms = sorted(words(query))
-    if len(terms) > 80:
-        raise ValueError("query allows up to 80 distinct tokens")
+    found = _terms(query)
+    # CJK-1: Han text yields a term per character pair; keep the earliest terms instead of refusing.
+    terms = found[:MAX_QUERY_TERMS]
     limit = args.get("limit", 5)
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("limit must be 1 to 10")
@@ -245,32 +285,65 @@ def _lookup(conn, action, args, context, version):
             params.append(_timestamp(args[key]))
     if "since" in args and "until" in args and _timestamp(args["since"]) > _timestamp(args["until"]):
         raise ValueError("since is after until")
+    domains = _domains_arg(args)
+    if domains:
+        # Primary and related domains match alike; an entry without domains matches no domain filter.
+        marks = ",".join("?" for _ in domains)
+        conditions.append(f"EXISTS (SELECT 1 FROM json_each(e.data,'$.domains') WHERE value IN ({marks}))")
+        params.extend(domains)
     ranked = []
     if terms and scopes:
-        terms_sql = ",".join("?" for _ in terms)
-        conditions.append(f"t.word IN ({terms_sql})")
-        where = " AND ".join(conditions)
-        # Fetch payloads only after scope, status, time and task exclusions.
-        conn.create_function("excluded_here", 1, lambda s: _excluded(s, task + " " + query))
-        order = "count(*) DESC, sum(t.weight) DESC, e.id"
-        if task:
-            task_words = words(task)
-            conn.create_function("task_fit", 1, lambda applies: len(words(applies) & task_words))
-            order = "count(*) DESC, task_fit(json_extract(e.data,'$.applies')) DESC, sum(t.weight) DESC, e.id"
-        sql = f"""SELECT e.path,e.data FROM terms t JOIN entries e USING(id)
-                  WHERE {where} AND NOT excluded_here(e.excluded)
-                  GROUP BY e.id ORDER BY {order} LIMIT ?"""
-        ranked = [(path, json.loads(data)) for path, data in
-                  conn.execute(sql, [*params, *terms, limit])]
+        ranked = _rank(conn, conditions, params, terms, task, query, limit)
     if action == "export":
         sections = [
-            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}\nSource: {e['source_ref']}"
+            f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
+            + (f"\nDomains: {', '.join(e['domains'])}" if "domains" in e else "")
+            + f"\nSource: {e['source_ref']}"
             f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)
                if e.get("code_ref") else "") for path, e in ranked]
-        return {"version": version, "markdown": "\n\n".join(sections)}
-    return {"version": version, "results": [_summary(e, p, context, version) for p, e in ranked]}
+        result = {"version": version, "markdown": "\n\n".join(sections)}
+    else:
+        result = {"version": version, "results": [_summary(e, p, context, version) for p, e in ranked]}
+    if len(found) > len(terms):
+        result["truncated_terms"] = len(found) - len(terms)
+    return result
+
+
+def _rank(conn, conditions, params, terms, task, query, limit):
+    """Rank by matched terms, then task fit, then term weight, then ID, skipping task exclusions.
+    BENCH-1: SQL only counts and filters. Task fit runs over the applicability words stored at index
+    time and exclusions over the candidates that can still reach the limit; payloads are read for the
+    kept entries only, so a loose query stays cheap."""
+    marks = ",".join("?" for _ in terms)
+    applies = ",e.applies" if task else ""
+    rows = conn.execute(
+        f"""SELECT e.id,h.hits,h.weight,e.excluded{applies} FROM
+            (SELECT id,count(*) AS hits,sum(weight) AS weight FROM terms WHERE word IN ({marks}) GROUP BY id) h
+            JOIN entries e USING(id) WHERE {" AND ".join(conditions)}""", [*terms, *params]).fetchall()
+    excluded = _exclusion_test(task + " " + query)
+    task_words = words(task)
+    rows.sort(key=lambda r: -r[1])
+    keep, start = [], 0
+    # A tier of equal matched-term counts is ordered on its own; a later tier never outranks it.
+    while start < len(rows) and len(keep) < limit:
+        end = start
+        while end < len(rows) and rows[end][1] == rows[start][1]:
+            end += 1
+        tier = sorted(rows[start:end], key=(lambda r: (-len(task_words.intersection(r[4].split())), -r[2], r[0]))
+                      if task else (lambda r: (-r[2], r[0])))
+        for row in tier:
+            if len(keep) == limit:
+                break
+            if not excluded(row[3]):
+                keep.append(row[0])
+        start = end
+    if not keep:
+        return []
+    found = {ident: (path, json.loads(data)) for ident, path, data in conn.execute(
+        f"SELECT id,path,data FROM entries WHERE id IN ({','.join('?' for _ in keep)})", keep)}
+    return [found[ident] for ident in keep]
 
 
 def _historical(repo, context, args):
@@ -302,23 +375,75 @@ def _historical(repo, context, args):
 
 
 def _cache_path(root, *, create):
-    cache = repository.private_dir(root, create=create) / "search-v1.sqlite3"
+    cache = repository.private_dir(root, create=create) / INDEX_FILE
     if cache.is_symlink() or (cache.exists() and not cache.is_file()):
         raise ValueError("index must be a private regular file")
     return cache
+
+
+def _snapshot(cache, version):
+    """The disk index opened read-only, or None. WAL files are never opened: their sidecars write."""
+    with cache.open("rb") as stream:
+        stream.seek(18)
+        if stream.read(2) != b"\x01\x01":
+            return None
+    return sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0)
+
+
+def _memory_index(root, version):
+    """This process's index for root at version: seeded from the disk index, then refreshed in place."""
+    key = os.path.normcase(os.path.realpath(root))
+    conn = _MEMORY.pop(key, None)
+    if conn is None:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.execute("PRAGMA temp_store=MEMORY")
+        try:
+            disk = _snapshot(_cache_path(root, create=False), version)
+        except (FileNotFoundError, PermissionError, ValueError, sqlite3.DatabaseError):
+            disk = None
+        if disk is not None:
+            try:
+                with closing(disk):
+                    disk.backup(conn)
+            except sqlite3.DatabaseError:
+                conn.close()
+                conn = sqlite3.connect(":memory:", check_same_thread=False)
+                conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            _schema(conn)
+        except sqlite3.DatabaseError:
+            conn.close()
+            conn = sqlite3.connect(":memory:", check_same_thread=False)
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA foreign_keys=ON")
+            _schema(conn)
+    try:
+        with conn:
+            _refresh(conn, root, version, False)
+    except BaseException:
+        conn.close()
+        raise
+    while len(_MEMORY) >= _MEMORY_POOLS:
+        _MEMORY.pop(next(iter(_MEMORY))).close()
+    _MEMORY[key] = conn
+    return conn
+
+
+def forget():
+    """Close every in-memory index this process keeps (tests and long-lived hosts)."""
+    with _MEMORY_LOCK:
+        while _MEMORY:
+            _MEMORY.popitem()[1].close()
 
 
 def _read_only_lookup(root, action, args, context):
     version = repository.head(root)
     try:
         cache = _cache_path(root, create=False)
-        # A WAL database can create shared-memory sidecars even when opened
-        # read-only. Only reuse ClaudeX's normal rollback-journal format.
-        with cache.open("rb") as stream:
-            stream.seek(18)
-            rollback_journal = stream.read(2) == b"\x01\x01"
-        if rollback_journal:
-            with closing(sqlite3.connect(cache.as_uri() + "?mode=ro", uri=True, timeout=0)) as conn:
+        disk = _snapshot(cache, version)
+        if disk is not None:
+            with closing(disk) as conn:
                 conn.execute("PRAGMA temp_store=MEMORY")
                 # Pin metadata and entries to the same SQLite read transaction.
                 conn.execute("BEGIN")
@@ -326,13 +451,45 @@ def _read_only_lookup(root, action, args, context):
                 if row == (version,):
                     return _lookup(conn, action, args, context, version)
     except (FileNotFoundError, PermissionError, sqlite3.DatabaseError):
-        # No usable snapshot: rebuild from readable committed Git objects.
+        # No usable snapshot: use this process's index, refreshed from committed Git objects.
         pass
-    with closing(sqlite3.connect(":memory:")) as conn:
-        conn.execute("PRAGMA temp_store=MEMORY")
-        _schema(conn)
-        _refresh(conn, root, version, False)
+    with _MEMORY_LOCK:
+        conn = _memory_index(root, version)
         return _lookup(conn, action, args, context, version)
+
+
+def _writable_lookup(root, action, args, context):
+    cache = _cache_path(root, create=True)
+    with closing(sqlite3.connect(cache, timeout=30)) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        _schema(conn)
+        # One transaction binds results and metadata to the same commit. Capture
+        # HEAD after locking so concurrent requests cannot roll the cache backward.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            version = repository.head(root)
+            parsed = _refresh(conn, root, version, action == "reindex")
+            if action == "reindex":
+                topics = conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
+                count = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+                return {"version": version, "topics": topics, "entries": count,
+                        "parsed_topics": parsed}
+            return _lookup(conn, action, args, context, version)
+
+
+def _damaged(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in _DAMAGED
+
+
+def _discard(root):
+    """Remove a damaged disposable index and its rollback journal so the next open rebuilds it."""
+    cache = _cache_path(root, create=False)
+    for path in (cache, cache.with_name(cache.name + "-journal")):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def dispatch(action: str, repo: Path, context: dict, args: dict):
@@ -346,23 +503,20 @@ def dispatch(action: str, repo: Path, context: dict, args: dict):
     try:
         if context.get("read_only"):
             return _read_only_lookup(root, action, args, context)
-        cache = _cache_path(root, create=True)
-        with closing(sqlite3.connect(cache, timeout=30)) as conn:
-            conn.execute("PRAGMA foreign_keys=ON")
-            _schema(conn)
-            # One transaction binds results and metadata to the same commit. Capture
-            # HEAD after locking so concurrent requests cannot roll the cache backward.
-            with conn:
-                conn.execute("BEGIN IMMEDIATE")
-                version = repository.head(root)
-                parsed = _refresh(conn, root, version, action == "reindex")
-                if action == "reindex":
-                    topics = conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0]
-                    count = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-                    return {"version": version, "topics": topics, "entries": count,
-                            "parsed_topics": parsed}
-                return _lookup(conn, action, args, context, version)
+        try:
+            return _writable_lookup(root, action, args, context)
+        except sqlite3.IntegrityError:
+            raise
+        except sqlite3.DatabaseError as exc:
+            # IDX-1: the index is derived from Git, so a damaged file is rebuilt, not left to the owner.
+            if not _damaged(exc):
+                raise
+            try:
+                _discard(root)
+            except OSError:
+                raise exc from None
+            return _writable_lookup(root, action, args, context)
     except sqlite3.IntegrityError as exc:
         raise ValueError("duplicate entry or inconsistent topic metadata at this revision") from exc
     except sqlite3.DatabaseError as exc:
-        raise ValueError("derived index unavailable; close clients, remove search-v1.sqlite3 and retry") from exc
+        raise ValueError(f"derived index unavailable; close clients, remove {INDEX_FILE} and retry") from exc

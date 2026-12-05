@@ -76,7 +76,7 @@ M1 分三段，依序施工：
 
 ### 2.4 MEMORY.md
 
-- 依目錄分節，只列 `status` 為 active 的條目，每條列 ID、標題、範圍、主領域。
+- 依目錄分節，只列 `status` 為 active 的條目，每條列 ID、標題、範圍，以及主領域（`experiences/` 條目或有 `domains` 的條目；偏好與規則可以沒有領域）。
 - 由共用的遞迴樹建構函式（2.9 `layout.py`）在核准、遷移與同步合併時，和該次變更放在同一個 commit 產生。人工修改會在下次重產時被覆蓋，`RULES.md` 會說明這點。
 - 冪等判斷一律比較產生的內容與 HEAD 中的 blob，不比較工作目錄的檔案（這台機器的 Git 預設 `core.autocrlf=true`，工作目錄是 CRLF）。
 
@@ -86,7 +86,7 @@ M1 分三段，依序施工：
 
 ```text
 ---
-{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["coding"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
+{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
 ---
 條目內容（即 body）
 ```
@@ -182,28 +182,32 @@ M1 分三段，依序施工：
 ### 3.1 原則
 
 - hooks 只記錄指標：不呼叫模型、永遠以 0 結束、不回傳 `decision`、`continue` 或結束碼 2。Stop、PreCompact、SessionEnd 不輸出任何內容；UserPromptSubmit 只輸出一個 JSON 物件；SessionStart 只輸出短文字。
-- 語意工作只有一個通道：單一背景程序。它先跑規則門檻，通過才呼叫一次隔離的 `claude -p` 提煉。
+- 語意工作只有一個通道：單一背景程序。它先跑規則門檻，通過才呼叫一次隔離的 `claude -p` 提煉。排程模式（擁有者 2026-11-30 決定）不呼叫模型，改為停放工作，由 Claude app 的排程任務提煉（3.7）。
 - 只有經確認觸發的 hook 事件會建立擷取工作，不另外掃描整段對話（依 04「只接能確認觸發的事件」）。
 - ID、範圍、來源、證據與去重由 Python 決定，以 `claude-code-hook` 通道在程序內送件（只能送候選）。
 - 使用者層級安裝，但只在允許清單內動作；允許清單外的資料夾立即結束（約 0.13–0.2 秒），不記任何紀錄。
 
 ### 3.2 設定與狀態
 
-- 設定檔 `%LOCALAPPDATA%/claudex/claude-code/hooks.json`：
+- ClaudeX 根目錄（以下記為 `<root>`）：有設定 `CLAUDEX_HOME` 時用它（各作業系統皆同）；否則 Windows 為 `%USERPROFILE%/.claudex`，其他系統為 `XDG_STATE_HOME/claudex` 或 `~/.local/state/claudex`。執行環境、程式快照、`hooks.json`、hooks 狀態與紀錄、提煉程序資料夾、還原狀態都在其下。
+  - 不放在 `%LOCALAPPDATA%`：Claude Desktop 在 Windows 是 MSIX 套件，它啟動的程序（Code 分頁的 Claude Code、hooks、Bash 工具）寫入 `%LOCALAPPDATA%` 會被導向 `%LOCALAPPDATA%/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/`，擁有者的終端機與 Desktop 以外啟動的 claude 則看到真正的資料夾。根目錄放在那裡會分成兩份：`settings.json` 的 hook 指令在 Desktop 以外找不到執行環境，終端機的 `hook-status` 也讀不到 hooks 寫的狀態。
+- 設定檔 `<root>/claude-code/hooks.json`：
   - `mode`：`probe` 或 `capture`；
   - `repo`、Git 路徑；
   - `allowlist`：`[{root: "D:/claudex-m1/demo", scope: "project:m1-demo"}]`，每個項目的可讀範圍為 global 加該專案範圍；
   - 預算、各專案的驗證指令樣式；
-  - `distiller`：執行檔路徑、版本、sha256、設定資料夾、工作目錄、模型、推理強度、單次費用上限、逾時；
-  - 紀錄目錄。
+  - `distiller`：`{"mode": "scheduled"}`（排程提煉，3.7），或 `claude -p` 的執行檔路徑、版本、sha256、設定資料夾、工作目錄、模型、推理強度、單次費用上限、逾時；
+  - 紀錄目錄；
+  - `headless_human`：預設不設；設為 `true` 時，非互動的列印或 SDK 執行（`claude -p` 等，3.6 的真人判定）也算擁有者訊息。
 - 允許清單判斷（hooks、背景程序、MCP 共用同一個函式）：`normcase(realpath(路徑))` 等於根目錄，或 `os.path.commonpath([路徑, 根目錄]) == 根目錄`。單純的字串前綴比對不算（例如 `D:/claudex-m1/demo2` 不在清單內）。
-- 沒有文字的狀態放在 `%LOCALAPPDATA%/claudex/hooks/<記憶庫鍵>/`：
+- 沒有文字的狀態放在 `<root>/hooks/<記憶庫鍵>/`（`hooks.json` 的 `state_dir` 可另指）：
   - `spool/<會話鍵>/`：每個事件一個新檔，只以「必須不存在」模式建立；hooks 從不改寫既有檔案；
   - `cursors/`：背景程序擁有；
   - `prompt-state/`：UserPromptSubmit 擁有；
   - `ledger/`：糾正指紋與狀態，保留 90 天；
-  - `worker.lock`、`dead/`（保留 90 天）。
-- 紀錄 `%LOCALAPPDATA%/claudex/hooks/log/hook-YYYYMM.jsonl`（保留 90 天）：開始與結束紀錄，含事件、會話 ID 雜湊、prompt ID 雜湊、模式、門檻代碼、工作與事件 ID、狀態、錯誤類別、耗時與 Claude Code 版本；不含任何文字。開始而無結束代表被逾時終止。
+  - `worker.lock`、`dead/`（保留 90 天）；
+  - `queue/`：排程模式停放的工作（只含指標，最多 7 天），`queue/done/` 為送件收據（保留 90 天）。
+- 紀錄 `<root>/hooks/log/hook-YYYYMM.jsonl`（保留 90 天）：開始與結束紀錄，含事件、會話 ID 雜湊、prompt ID 雜湊、模式、門檻代碼、工作與事件 ID、狀態、錯誤類別、耗時與 Claude Code 版本；不含任何文字。開始而無結束代表被逾時終止。
 - 檔案改名與取代遇到 Windows 的 WinError 5、32 時，在呼叫者的看門狗時限內重試。
 
 ### 3.3 各事件
@@ -216,7 +220,7 @@ M1 分三段，依序施工：
 
 | 事件 | 執行方式 | 行為 |
 |---|---|---|
-| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
+| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
 | Stop | 非同步，逾時 30 秒，看門狗 10 秒 | 在該會話的 spool 寫入一個新的事件檔（prompt ID、紀錄檔目前大小）。到期時間為 45 秒後，隨新動作延後，最晚為第一個未評估輪次後 10 分鐘；`background_tasks` 不為空時暫不到期。背景程序未執行時啟動它。ralph-loop 或 night shift 造成的續答只會多一個事件檔，由背景程序合併。沒有輸出 |
 | PreCompact（手動與自動） | 同步，不設 matcher，逾時 10 秒，看門狗 5 秒 | 寫入交接事件檔（觸發方式、是否有自訂指示、紀錄檔目前大小、紀錄檔前段的 sha256，見 3.12）與一個「立即到期」標記檔，啟動背景程序。不讀自訂指示的文字。輸出永遠為空，不影響壓縮摘要 |
 | SessionEnd | 同步，逾時 5 秒（寫在 settings.json 以提高共用預算），看門狗 3 秒 | 寫入交接事件檔（結束原因、紀錄檔位置），啟動背景程序，會話結束後仍能完成。沒有輸出 |
@@ -231,9 +235,9 @@ M1 分三段，依序施工：
 - 單次標記需有修正動詞：這次、這一次、本次、this time、just this once。
 - 否定排除：以後再說、以後再看、以後再處理、這次的、這次是、這次有、this time it、this time we。
 - 只有標記的子句套用到下一個子句；「這樣」「照上面」「like this」設指代旗標，由提煉時解析或標為範圍不明。
-- 真人判定在背景程序進行（G3）：只有紀錄檔中 `origin.kind` 或 `turnOrigin` 為 human 的訊息才算擁有者糾正。2.1.309 不傳 `source` 欄位，`promptSource` 為 sdk 不代表非擁有者。
+- 真人判定在背景程序進行（G3）：只有紀錄檔中 `origin.kind` 或 `turnOrigin` 為 human 的訊息才算擁有者糾正。2.1.309 不傳 `source` 欄位，`promptSource` 為 sdk 不代表非擁有者（Code 分頁的真人訊息也是 sdk）。非互動的列印或 SDK 執行不算擁有者，規則見 3.6 的真人判定。
 
-帳本狀態：`tentative`（hook 寫入）→ `queued`（通過 G3）→ `candidate:<event_id>`、`none`（提煉判定不值得記）、`gate-rejected`、`failed`。背景程序在 G3、提煉與送件後各更新一次。
+帳本狀態：`tentative`（hook 寫入）→ `queued`（通過 G3）→ `candidate:<event_id>`、`none`（提煉判定不值得記）、`gate-rejected`、`failed`。背景程序在 G3、提煉與送件後各更新一次。G3 判定不是真人（`not-human`）時不寫 `gate-rejected`，而是撤銷 hook 寫的列：首次排入的列刪除，重新排入的列回到原本的狀態且不留 `queued_at`；所以別的 Agent 或程式送出的同一句，不會讓擁有者之後親自輸入時被 24 小時重送限制擋下（3.6 的真人判定）。
 
 處理方式：
 - 長期：以機器金鑰計算 HMAC 指紋（正規化子句加範圍）。沒有可擋重送的紀錄時，寫入 `tentative` 帳本列與糾正工作，additionalContext 為「若這是擁有者的長期指示，ClaudeX 會在背景提煉成候選、交給擁有者審查；目前尚未保存；不要自己送出。」
@@ -256,7 +260,7 @@ M1 分三段，依序施工：
 **啟動與環境**
 - 以 `'<runtime>/Scripts/pythonw.exe' -I -X utf8 -m claudex.hook --worker --config '<設定檔>'` 啟動，旗標 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`，標準輸入輸出導向 DEVNULL，工作目錄為狀態資料夾。venv 的 Scripts 執行檔是轉址程式，實際直譯器是它的子程序；使用 `pythonw.exe` 才不會出現主控台視窗。
 - 背景程序啟動的每個子程序（git、claude）都加 `CREATE_NO_WINDOW`。
-- 環境變數採允許清單。保留：`SystemRoot`、`windir`、`ComSpec`、`PATH`、`PATHEXT`、`TEMP`、`TMP`、`USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`、`APPDATA`、`LOCALAPPDATA`、`ProgramData`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`、`OS`，以及有設定時的 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`。加入 `CLAUDEX_WORKER=1`。其餘（含 `CLAUDECODE`、`CLAUDE_CODE_*`、`ANTHROPIC_BASE_URL` 與無關權杖）一律不傳。
+- 環境變數採允許清單。保留：`SystemRoot`、`windir`、`ComSpec`、`PATH`、`PATHEXT`、`TEMP`、`TMP`、`USERPROFILE`、`HOMEDRIVE`、`HOMEPATH`、`APPDATA`、`LOCALAPPDATA`、`ProgramData`、`NUMBER_OF_PROCESSORS`、`PROCESSOR_ARCHITECTURE`、`OS`、`CLAUDEX_HOME`（背景程序因此與啟動它的 hook 使用同一個根目錄），以及有設定時的 `HTTPS_PROXY`、`HTTP_PROXY`、`NO_PROXY`。加入 `CLAUDEX_WORKER=1`。其餘（含 `CLAUDECODE`、`CLAUDE_CODE_*`、`ANTHROPIC_BASE_URL` 與無關權杖）一律不傳。
 - 在背景程序環境下的 DNS 失敗視為受阻狀態，不當作可重試的網路錯誤。
 
 **生命週期**
@@ -272,9 +276,11 @@ M1 分三段，依序施工：
 - 每個工作處理前，重新依目前的允許清單檢查；視窗中任何紀錄的 `cwd` 不在根目錄內時，整個視窗不處理。
 
 **規則門檻（純 Python，3–55 毫秒）**
-- G1 已驗證成果：有成功的 Edit、Write、MultiEdit 或 NotebookEdit，且之後有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。
+- G1 已驗證成果：有成功的 Edit、Write、MultiEdit、NotebookEdit，或會改檔的 Bash／PowerShell 指令（導向檔案、`sed -i`、`tee`、`mv`／`cp`／`rm`、`Set-Content` 等；導向 `/dev/null`、`$null`、`NUL` 不算；判斷前先去掉 heredoc 內文與引號內文字，所以 commit 訊息與搜尋字串不算；同一段裡含驗證樣式的部分與清除測試快取不算；交給另一個 shell 的指令字串（`bash -c`、`sh -c`、`powershell`／`pwsh -Command`、`cmd /c`）另外當成指令判斷，所以包在裡面的改檔也算；只寫進暫存資料夾（`/tmp`、`$TMPDIR`、`$env:TEMP`、`%TEMP%`）的導向與檔案指令不算，複製類指令只看目的地（有 `-Destination`、`-t` 或 `--target-directory` 時看它的值，否則看最後一個位置參數），`mv` 等其他指令要所有路徑都在暫存資料夾才不算（`2>/dev/null`、`2>&1`、`2>$null` 等串流導向與 `-ErrorAction` 等 PowerShell 共通參數的值不當成路徑），`sed -i`、`git` 等不判斷目標；shell 改檔只標記有變更，不會撤銷已成立的驗證），且之後（或同一個指令中）有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。2026-12-02 階段 A 實測發現 Code 分頁會話常以 shell 改檔，只認 Edit／Write 會把已驗證的任務擋成 `no-outcome`，因此補上這一條。寫進 Claude Code 自動記憶資料夾（`~/.claude/projects/<專案>/memory/`）的 Edit／Write 不算變更，也不撤銷已成立的驗證：會話在測試通過後把心得存進自動記憶是常見收尾，不是對工作成果的修改。
 - G2 交接價值：至少一則真人訊息，加上以下任一項：已回答的 AskUserQuestion、已核准的 ExitPlanMode、兩個以上的決策標記、尚未提煉的 G1。任務狀態的推進本身不算。
 - G3 糾正：糾正工作的訊息經真人判定。
+- 真人判定（G2 的真人訊息數、G3、節錄的擁有者訊息共用）：紀錄中 `origin.kind` 或 `turnOrigin` 為 human。例外是非互動的列印或 SDK 執行（`claude -p`、`--print`、Agent SDK），紀錄的 `entrypoint` 以 `sdk-` 開頭（sdk-cli、sdk-ts、sdk-py）：它的訊息是啟動者傳入的，常是另一個 Agent，所以一律不算擁有者，連帶不算糾正。Code 分頁（`claude-desktop`）與互動式 CLI（`cli`）不受影響。UserPromptSubmit 以 hook 程序的 `CLAUDE_CODE_ENTRYPOINT` 預先過濾（沒有時用紀錄檔尾端最新一筆有 `entrypoint` 的紀錄），符合時記 `skip-headless`，不寫帳本、不排工作、不加提示。這只是盡力而為的預先過濾，不是邊界：這個環境變數會由子程序繼承，也可由啟動者任意設定。Code 分頁的 Bash 工具環境就是 `CLAUDE_CODE_ENTRYPOINT=claude-desktop`，Agent 執行 `env -u CLAUDECODE claude -p "..."` 時 hook 與紀錄都會是 `claude-desktop`，前綴 `CLAUDE_CODE_ENTRYPOINT=cli` 也一樣能避開。這時 hook 照常寫 `tentative` 列、排工作並顯示糾正提示；真正的關卡是背景程序的 G3（紀錄的 `turnOrigin`／`origin`，例如列印執行的 `turnOrigin: sdk`），它判定 `not-human` 時撤銷 hook 寫的帳本列（3.4），所以 Agent 送的同一句不會讓擁有者之後親自輸入時被 24 小時重送限制擋下。剩下的影響是那次 Agent 會話看到一則糾正提示，以及在背景程序處理前，擁有者親自輸入的同一句會看到「24 小時內不再重新排入」；背景程序處理後即恢復。擁有者確實會用 `claude -p` 下長期指示時，可在 `hooks.json` 設 `"headless_human": true`：hook 照常分類，背景程序把該執行本身的訊息（`turnOrigin` 為 sdk、human 或沒有，且沒有非 human 的 `origin`）算成真人，背景通知等其他來源仍不算；`hook-status` 的 `config` 會列出這個設定。
+  - 依據（2026-12-01、12-02 實機紀錄，Claude Code 2.1.330）：兩次 `claude -p` 煙霧測試的訊息為 `entrypoint: sdk-cli`、`promptSource: sdk`、`turnOrigin: sdk`、沒有 `origin`；擁有者在 Code 分頁輸入的訊息為 `entrypoint: claude-desktop`、`promptSource: sdk`、`turnOrigin: human`、`origin.kind: human`；主 Agent 開的 Code 分頁會話的開場說明為 `turnOrigin: host_synthetic`，SendMessage 為 `turnOrigin: peer`、`origin.kind: peer`。舊版的 `claude -p` 紀錄沒有 `turnOrigin`，原本的判定已不算真人；hook 端過去沒有擋，所以會寫帳本並顯示提示。hook 程序內 `CLAUDE_CODE_ENTRYPOINT` 的值是依 Claude Code 把同一個值寫進紀錄 `entrypoint` 推定（Code 分頁的 Bash 工具環境實測為 `claude-desktop`），尚未在 `claude -p` 的 hook 程序內實測。
 - 不通過：輪次被中斷、工具呼叫少於 2 次，或視窗內已有成功的 `mcp__claudex__propose`。
 
 **預算**
@@ -290,12 +296,19 @@ M1 分三段，依序施工：
 
 ### 3.7 提煉呼叫
 
+**排程提煉（擁有者 2026-11-30 決定，新安裝採用）**
+- 不再使用另外登入的提煉程序。`hooks.json` 的 `distiller` 為 `{"mode": "scheduled"}` 時，背景程序不啟動 claude：通過門檻與預算的工作停放為 `<狀態>/queue/<工作>.json`，只含指標與中繼資料（會話鍵、紀錄檔路徑、大小、前段 sha256、prompt ID、凍結的視窗游標、門檻代碼、範圍、工作 ID），不含對話文字。視窗游標與帳本照呼叫後的方式前進，同一段輪次不會停放兩次；每個停放的工作計入一次每日呼叫。
+- 提煉由 Claude app 的排程任務完成：一個已透過 app 登入的一般 Claude Code 會話，工作資料夾在所有允許清單根目錄之外。它執行 `distill-next` 取得與下方 `claude -p` 完全相同的 stdin 提示（從紀錄檔即時重建，並重新檢查允許清單、壓縮改寫與門檻；不通過即丟棄；記憶庫依執行當下的 HEAD 讀取，該 HEAD 記入佇列記錄的 `served`，送件時用同一個 HEAD 檢查目標與基準），再以 `distill-submit` 送回模型的 JSON。這個會話有 Bash 等工具，不像 `claude -p` 以 `--restricted --tools ''` 執行：節錄是不受信任的資料，提示注入可能讓它執行指令（3.11）。排程任務不以略過權限模式執行，並以排程工作資料夾的專案 `.claude/settings.json` 只允許兩個指令、拒絕寫檔與連網工具（[排程提煉](scheduled-distill.md#權限)）。送件走下方的同一套驗證、3.8 的待送區與 `claude-code-hook` 通道、3.9 的 ID；同一工作重送不新增。停放超過 7 天的工作以不含文字的失敗紀錄結束。指令與排程提示見 [排程提煉](scheduled-distill.md)。
+- 以下的執行檔、參數、環境與程序規則只適用於 `claude -p` 模式（既有設定的預設）；提示內容、輸出結構、類型白名單與驗證兩種模式共用。
+
+**`claude -p` 模式**
+
 - 執行檔：固定為 `C:/Users/User/.local/bin/claude.exe`（2.1.322），版本與 sha256 記錄在設定檔。執行檔不存在或 sha256 不符時為受阻狀態，直到新的安裝計畫重新固定並通過 `distiller-check`。沒有備用執行檔。
 - 參數：`-p --restricted --strict-mcp-config --tools '' --disable-slash-commands --settings '{"disableAllHooks":true}' --no-session-persistence --permission-prompts none --output-format json --json-schema <結構> --system-prompt <指示> --model claude-opus-5-5 --effort low --max-budget-usd 0.25`。每個參數在 `distiller-check` 實測確認後才進入擷取模式。
 - 環境（以背景程序的環境為基礎）：
   - `CLAUDE_CONFIG_DIR`：提煉設定資料夾（其 settings.json 設 `disableAllHooks: true`；路徑不得位於 `~/.claude` 底下）；
   - `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`、`DISABLE_AUTOUPDATER=1`、`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDEX_DISTILLER=1`；
-  - `CLAUDE_CODE_TMPDIR`、`TEMP`、`TMP`：`%LOCALAPPDATA%/claudex/distiller/tmp/<執行 ID>`。
+  - `CLAUDE_CODE_TMPDIR`、`TEMP`、`TMP`：`<root>/distiller/tmp/<執行 ID>`。
 - 程序：輸入只走 stdin；工作目錄為空的非 Git 資料夾；子程序放進背景程序建立、設有 `KILL_ON_JOB_CLOSE` 的 job object，背景程序結束時不會留下孤兒；180 秒逾時後終止整個程序樹。
 - 提示內容：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
@@ -357,6 +370,7 @@ M1 分三段，依序施工：
 
 - ClaudeX 只寫入沒有文字的事件檔、帳本、游標與紀錄，以及通過檢查與遮蔽的提煉結果（待送檔與記憶庫私有目錄的候選）。
 - 原始對話只存在於 Claude Code 自己的紀錄檔、hook 與背景程序的記憶體、送給 `claude -p` 的 stdin，以及那一次 API 請求。
+- 排程模式：佇列只存指標，節錄只在 `distill-next` 執行時重建並寫到 stdout。取捨（擁有者 2026-11-30 接受）：排程會話自己在 `~/.claude/projects/<工作資料夾編碼>/` 的紀錄檔會保存它讀到的節錄與回答，`persistence-leak` 與 `distiller-check` 的掃描不涵蓋這條路徑。另一項取捨是失去工具隔離：排程會話是有 Bash 的一般 Claude Code 會話，節錄（擁有者提示、最後回覆、工具指令與失敗輸出片段）中的提示注入可能讓它執行指令，提示中的限制只是請求；2026-11-30 的決定沒有明列這一項，由擁有者在 5.1 第 13 項確認，並以 3.7 的權限設定限制。
 - 單次例外只存指紋。
 - `distiller-check` 的測試字串掃描證明提煉的設定資料夾、暫存與工作目錄紀錄都沒有留下內容後，才切換到擷取模式。
 
@@ -375,13 +389,14 @@ M1 分三段，依序施工：
 安裝分兩步，第一步由擁有者以 `C:/Python314` 在 checkout 中執行：
 
 - `runtime-plan` 預覽、`runtime-apply` 套用：
-  1. 以 `git -c core.autocrlf=false archive <已審查的 commit>` 輸出到暫存目錄，再改名為 `%LOCALAPPDATA%/claudex/product/<commit>`（停用換行轉換，內容才會與 commit 位元組相同）。
-  2. 以 `python -m venv --without-pip` 建立 `%LOCALAPPDATA%/claudex/runtime`。
+  1. 以 `git -c core.autocrlf=false archive <已審查的 commit>` 輸出到暫存目錄，再改名為 `<root>/product/<commit>`（停用換行轉換，內容才會與 commit 位元組相同）。
+  2. 以 `python -m venv --without-pip` 建立 `<root>/runtime`。
   3. 以原子寫入建立 `Lib/site-packages/claudex.pth`，指向程式快照。
   4. 從狀態資料夾執行 `'<runtime>/Scripts/python.exe' -I -c "import claudex,sys;print(claudex.__file__)"`，結果必須位於 `product/<commit>` 底下。
   5. 在快照中寫入 `claudex/_origin.json`（原始 checkout 路徑與 commit）。
 - 收據記錄 commit、tree ID、`.pth` 摘要，以及依 `git ls-tree -r` 核對的逐檔摘要。不需要網路、pip 或 setuptools。
 - 產品目錄判斷（拒絕把狀態、目標或記憶庫放進產品目錄）同時涵蓋程式快照與 `_origin.json` 記錄的原始 checkout。
+- `--root` 預設為 3.2 的 `<root>`。根目錄位於 `%LOCALAPPDATA%/Packages` 內一律拒絕（MSIX 套件自己的導向資料夾）；在 Windows 上位於 `%LOCALAPPDATA%` 其他位置時，計畫的 `warnings` 提醒該位置可能被 Claude Desktop 等 MSIX 應用程式虛擬化。adapter-plan 對 `root` 做同樣的檢查。
 
 ### 4.2 adapter：`claude-code` 宿主
 
@@ -399,15 +414,17 @@ M1 分三段，依序施工：
 
 ### 4.3 提煉程序登入與檢查
 
-- `%LOCALAPPDATA%/claudex/distiller/` 放提煉設定資料夾（settings.json 設 `disableAllHooks: true`；`.claude.json` 預先寫入 `autoUpdates: false`）、空的工作目錄與暫存目錄。
-- `claudex distiller-login`：擁有者在該設定資料夾登入一次，以 `DISABLE_AUTOUPDATER=1` 執行；ClaudeX 不經手任何密碼或權杖。
-- `claudex distiller-check`：透過背景程序的環境建構函式啟動提煉程序；檢查登入、用合成資料呼叫一次、確認沒有觸發任何 hook、沒有留下紀錄、歷史或暫存；呼叫後重新計算執行檔 sha256，改變即失敗；寫入收據。
+- 排程模式（擁有者 2026-11-30 決定）不需要本節：`adapter-plan` 輸入 `distill_mode: "scheduled"` 時寫入 `distiller: {"mode": "scheduled"}`、不釘選 claude（給了 `claude` 時仍用於 MCP 登記）；`distiller-login`、`distiller-check` 拒絕執行；`hook-status` 的登入狀態為 `not-needed`。之後省略 `distill_mode` 保留已存的模式，`"claude-p"` 改回並重新釘選。
+- 以下適用於 `claude -p` 模式：
+  - `<root>/distiller/` 放提煉設定資料夾（settings.json 設 `disableAllHooks: true`；`.claude.json` 預先寫入 `autoUpdates: false`）、空的工作目錄與暫存目錄。
+  - `claudex distiller-login`：擁有者在該設定資料夾登入一次，以 `DISABLE_AUTOUPDATER=1` 執行；ClaudeX 不經手任何密碼或權杖。
+  - `claudex distiller-check`：透過背景程序的環境建構函式啟動提煉程序；檢查登入、用合成資料呼叫一次、確認沒有觸發任何 hook、沒有留下紀錄、歷史或暫存；呼叫後重新計算執行檔 sha256，改變即失敗；寫入收據。
 
 ### 4.4 探測模式與切換
 
 - 第一次套用時 `mode` 為 `probe`：hooks 只記錄事件名稱、欄位名稱、值的類別與耗時，不碰記憶庫、不讀文字。
 - 探測清單見 5.1。套用前會再徵求擁有者同意，因為這會修改 `~/.claude/settings.json`（先備份、可完整還原）。
-- 探測結果確認後，以升級計畫把 `mode` 改為 `capture`。
+- 探測結果確認後，以升級計畫把 `mode` 改為 `capture`。`claude -p` 模式須先通過 `distiller-check`；排程模式改為在 Claude app 建立排程任務（[排程提煉](scheduled-distill.md)），擷取的工作在下一次排程執行時提煉。
 
 ### 4.5 審查
 
@@ -421,13 +438,13 @@ M1 分三段，依序施工：
 - 逐筆或批次核准、退回（附理由）、拒絕（附理由）、略過；需要修改時顯示以修訂內容 rebase 的指令。每次核准各自成為一個 commit；無變更的核准不建 commit。
 
 **誤操作防護與偵測**
-- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態（`propose` 與收件除外）或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`hook-status`。
+- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
 
 ### 4.6 狀態
 
-`claudex hook-status` 顯示：執行環境、設定檔、允許清單、記憶庫、提煉程序登入狀態、各事件最後一筆紀錄、待辦、逾期、待送與失敗數量、預算使用、受阻狀態、收件匣錯誤、未列管 commit。
+`claudex hook-status` 顯示：執行環境、設定檔、允許清單、記憶庫、提煉程序登入狀態（排程模式為 `not-needed`）、各事件最後一筆紀錄、待辦、逾期、待送與失敗數量、排程佇列（數量與最舊一筆的等待秒數）、預算使用、受阻狀態、收件匣錯誤、未列管 commit。
 
 ## 5. 驗收（M1c）
 
@@ -449,7 +466,7 @@ M1 分三段，依序施工：
 10. MCP 載入：使用者範圍、專案本機範圍、`.mcp.json` 與 `claude_desktop_config.json` 在搬移後的預備會話是否載入；伺服器在認領前或後啟動；收到的 `CLAUDE_PROJECT_DIR`、`CLAUDE_CODE_SESSION_ID`；3.10 的判斷順序實際命中哪一步；工具是否延後載入；是否支援 `tools/list_changed`；使用者範圍登記時對其他專案的影響。
 11. hook 指令形式：在 settings.json 的 PATH 覆寫下，2.1.309 能執行單引號、正斜線路徑的 bash 指令；2.1.104 與 2.1.322 讀取合併後的檔案不報錯；允許清單外無聲結束。
 12. 環境：Bash 工具與 hook 程序中有 `CLAUDECODE=1`；Desktop 終端機面板是否也有。
-13. 提煉程序（擁有者同意後，在專用設定資料夾）：結構化輸出可用；沒有任何使用者或外掛 hook 觸發；沒有寫出含測試字串的紀錄、歷史、暫存或除錯檔；程序收不到訊息相關的環境變數；執行檔沒有被自動更新。
+13. 提煉程序：排程模式（擁有者 2026-11-30 決定）確認排程任務的會話在允許清單外的工作資料夾執行、ClaudeX hooks 無聲結束、`distill-next`／`distill-submit` 在 `CLAUDECODE=1` 下可執行、產生的候選為 `claude-code-hook` 通道的 `cc-` 候選，並記錄該會話紀錄檔保存節錄這項已接受的取捨；確認排程任務不以略過權限模式執行、排程工作資料夾的 `.claude/settings.json` 只允許兩個指令（含 heredoc 送件）且其他 Bash、寫檔與連網工具被拒絕或停在核准，並由擁有者確認接受失去工具隔離這項取捨（3.11）。`claude -p` 模式（擁有者同意後，在專用設定資料夾）：結構化輸出可用；沒有任何使用者或外掛 hook 觸發；沒有寫出含測試字串的紀錄、歷史、暫存或除錯檔；程序收不到訊息相關的環境變數；執行檔沒有被自動更新。
 14. 延遲：允許清單內與外的 UserPromptSubmit 的 p50、p99；核准後差異路徑；Stop 與 PreCompact 沒有可感覺的延遲。
 15. 設定重載：執行中的 Code 分頁會話是否透過檔案監看套用 hooks 變更，或只有新會話；重啟 Desktop 是否清掉預先建立的預備會話。
 
@@ -459,7 +476,7 @@ M1 分三段，依序施工：
 |---|---|
 | S1.0 | 新建或連接記憶庫後即可開始工作，不需匯入歷史或種子資料；`init` 產生的結構；含多類型主題檔的舊結構合成庫經 `layout-migrate` 預覽與套用：每個 ID 的內容（不含路徑衍生欄位）前後相同、歷史可經對照表追溯、重跑無差異；一個沒有載入 ClaudeX MCP 的真實 Agent 會話（記錄其版本與工具清單）依 `RULES.md` 寫入一個正確與一個格式錯誤的收件匣檔，前者收進待審、核准後落在對應目錄，後者被列出；兩個副本各核准不同條目後同步，`MEMORY.md` 衝突被自動化解且只有一個合併 commit |
 | S1.1 | 執行環境與 adapter 的計畫、套用與收據；其他 hook 群組位元組不變；MCP 項目的收據與 `mcp get` 輸出；重跑回報已滿足；移除後還原先前的 claudex 項目且 settings.json 與原檔位元組相同；新的 Code 分頁會話出現 hook 紀錄 |
-| S1.2 | Stop → 事件檔 → 背景程序 → `cc-` 待審候選（範圍 `project:m1-demo` 與 `source_ref`）；只有一個回合、之後不再送訊息的任務，約 45 秒加提煉時間後出現候選；核准前搜尋 0 筆；對照組：沒有驗證的輪次不產生候選 |
+| S1.2 | Stop → 事件檔 → 背景程序 → `cc-` 待審候選（範圍 `project:m1-demo` 與 `source_ref`）；只有一個回合、之後不再送訊息的任務，約 45 秒後工作停放進佇列，候選在下一次排程任務執行後出現（擁有者 2026-11-30 決定；`claude -p` 模式為約 45 秒加提煉時間）；核准前搜尋 0 筆；對照組：沒有驗證的輪次不產生候選 |
 | S1.3 | 手動 `/compact`；自動壓縮（記錄觸發方式）；SessionEnd（依 Code 分頁操作分別記錄，不觸發者列為受阻）；`/compact` 後立刻結束只多一筆；一個交接視窗產生 2 個候選時有 2 筆待審與 2 個待送檔；手動整理選定的舊對話（`distill` → `propose`）與 PreCompact 擷取的候選，類型、格式與範圍規則相同，可並列對照（ADDITION-TWO 第 12 節） |
 | S1.4 | 「以後」產生長期待審候選；「這次」不產生記憶庫資料；重送（直接重送、Esc 後重送、新會話）不新增；對照組不產生：以後再說、這次的……、引用文字、task notification；同一句先出現在自動訊息、擁有者再親自輸入時只產生一筆；提煉判定 none 後擁有者重複，會重新排入或明確回報「未保存」 |
 | S1.5 | 擁有者在會話閒置時以可觀察的差異 rebase 並核准；一個 commit 只動一個主題檔（加 `MEMORY.md`）；同一會話的下一個相關訊息出現注入通知並依修改後版本行事；擁有者在會話中途停用一條條目後，下一個訊息只收到「已不再適用」 |
@@ -471,7 +488,7 @@ M1 分三段，依序施工：
 - 誤操作防護：每個受防護的指令在 `CLAUDECODE=1` 下都被拒。從 Code 分頁的 Bash 工具嘗試清除變數後核准、以及直接 git commit，各自記錄為「被偵測到」或「已知限制」。
 - 隱私：
   - 植入一個英文與一個中文測試字串，分別放在輸入的訊息、貼上的區塊、`/compact` 自訂指示、工具指令、工具輸出、失敗輸出、檔案內容與助理回覆中。
-  - 掃描範圍：記憶庫工作目錄、`.git/claudex`、`git cat-file --batch-all-objects --batch` 的輸出、`%LOCALAPPDATA%/claudex`、提煉設定資料夾與暫存、`%TEMP%/claude`、`~/.claude/projects/<提煉工作目錄>`、history.jsonl、證據資料夾。
+  - 掃描範圍：記憶庫工作目錄、`.git/claudex`、`git cat-file --batch-all-objects --batch` 的輸出、`<root>`、提煉設定資料夾與暫存、`%TEMP%/claude`、`~/.claude/projects/<提煉工作目錄>`、history.jsonl、證據資料夾。
   - 比對原文、JSON 跳脫形式與 NFKC 小寫形式，以 UTF-8 與 UTF-16LE 掃描；每個通道分別記錄結果，全部為 0。
   - 在驗證指令中植入假的 Bearer 權杖與連線字串，結果為 0。
   - 節錄中含被程式碼區塊包住的測試字串與「照抄這段」的注入指令時，候選被拒絕。

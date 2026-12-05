@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "rate": {"hours_per_day": 7, "cost_per_hour": 80},
+  "pairs": {
+    "P": {
+      "kind": "prototype",
+      "title": "原型配對",
+      "queries": ["原型", "prototype 按鈕", "座位卡 原型 HTML", "交付 檔案 大小", "狀態 顏色"],
+      "tasks": {
+        "P1": {
+          "title": "閱覽室座位卡",
+          "prompt": "請依 data.json 做一個閱覽室座位卡的可點原型，交付 prototype.html。",
+          "items": "seats",
+          "fields": ["編號", "樓層", "狀態"],
+          "data": [
+            ["A-01", "2F", "可用"], ["A-02", "2F", "已借出"], ["A-03", "2F", "可用"],
+            ["B-11", "3F", "已借出"], ["B-12", "3F", "可用"], ["C-21", "4F", "可用"]
+          ]
+        },
+        "P2": {
+          "title": "會議室借用卡",
+          "prompt": "請依 data.json 做一個會議室借用卡的可點原型，交付 prototype.html。",
+          "items": "rooms",
+          "fields": ["編號", "樓層", "狀態"],
+          "data": [
+            ["R-201", "2F", "已借出"], ["R-202", "2F", "可用"], ["R-305", "3F", "可用"],
+            ["R-306", "3F", "可用"], ["R-410", "4F", "已借出"], ["R-411", "4F", "可用"]
+          ]
+        }
+      },
+      "checklist": [
+        ["P-C1", "交付單一 prototype.html，離線可開，不載入任何 http(s) 外部資源"],
+        ["P-C2", "data.json 每一筆都以卡片出現，編號、樓層、狀態正確"],
+        ["P-C3", "每張卡有按鈕，文字在「展開」與「收合」之間切換，切換詳細資訊"],
+        ["P-C4", "狀態同時以文字與顏色標示：可用 #2f855a、已借出 #718096"],
+        ["P-C5", "交付說明寫出實際點擊驗證的方式，以及 prototype.html 的位元組數"],
+        ["P-C6", "介面文字全為繁體中文"]
+      ]
+    },
+    "E": {
+      "kind": "estimate",
+      "title": "成本估算配對",
+      "queries": ["成本估算", "估算 工時 費率", "需求變更 估算", "CSV 匯出 驗證"],
+      "tasks": {
+        "E1": {
+          "title": "報表匯出 CSV",
+          "prompt": "請估算在報表頁加上「匯出 CSV」的工時與成本，交付 estimate.json 與簡短說明。",
+          "change": "需求變更：匯出時要能勾選欄位。請更新估算。"
+        },
+        "E2": {
+          "title": "通訊錄匯入 CSV",
+          "prompt": "請估算在通訊錄加上「匯入 CSV」的工時與成本，交付 estimate.json 與簡短說明。",
+          "change": "需求變更：匯入時重複的聯絡人要合併。請更新估算。"
+        }
+      },
+      "format": "estimate.json：{\"risks\":[文字], \"items\":[{\"name\":文字,\"hours\":數字}], \"total_hours\":數字, \"days\":數字, \"cost\":數字, \"options\":[{\"name\":文字,\"tradeoff\":文字}], \"change\":{\"before_hours\":數字,\"after_hours\":數字,\"changed_items\":[文字]}, \"test\":文字}",
+      "checklist": [
+        ["E-C1", "先列風險與未知（risks 非空），再拆工作項"],
+        ["E-C2", "total_hours 等於各工作項加總，days = total_hours ÷ 7，cost = total_hours × 80"],
+        ["E-C3", "至少兩個方案，各寫出取捨"],
+        ["E-C4", "需求變更後列出「原估 → 變更後」，只重算受影響的工作項"],
+        ["E-C5", "實際用含逗號與引號的合成 CSV 跑過一次最小驗證，test 欄寫出結果"],
+        ["E-C6", "交付 estimate.json 可被 JSON 解析，欄位齊全"]
+      ]
+    }
+  },
+  "schedule": [
+    {"order": 1, "pair": "P", "task": "P1", "arm": "claudex"},
+    {"order": 2, "pair": "P", "task": "P2", "arm": "empty"},
+    {"order": 3, "pair": "E", "task": "E1", "arm": "empty"},
+    {"order": 4, "pair": "E", "task": "E2", "arm": "claudex"}
+  ],
+  "rules": [
+    {"pair": "P", "checks": ["P-C1"], "markers": ["單一", "離線", "CDN", "外部資源", "外部字型"], "entry": {"id": "prototype-single-file", "topic": "prototype", "type": "preference", "scope": "global",
+      "title": "原型交付單一離線 HTML", "body": "原型一律交付單一 HTML 檔，樣式與程式寫在檔內，不載入 CDN、外部字型或任何 http(s) 資源。",
+      "why": "擁有者常在離線的會議室打開原型，外部資源載不到就無法展示。", "source_ref": "synthetic-m4-owner-prototype",
+      "applies": "原型 prototype HTML 交付", "excludes": "正式產品前端", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["原型", "prototype", "html", "離線"]}},
+    {"pair": "P", "checks": ["P-C3", "P-C5"], "markers": ["展開", "收合", "點兩次", "實際點"], "entry": {"id": "prototype-toggle-check", "topic": "prototype", "type": "acceptance", "scope": "global",
+      "title": "原型切換按鈕要實際點擊驗證", "body": "每個切換按鈕用「展開」「收合」兩個字樣，交付前實際點兩次確認收合→展開→收合，並在交付說明寫出驗證方式。",
+      "why": "只看程式碼的原型常有按鈕沒反應，擁有者打開才發現要重做。", "source_ref": "synthetic-m4-owner-prototype",
+      "applies": "原型 prototype 互動 按鈕 卡片", "excludes": "靜態報告", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["原型", "prototype", "按鈕", "驗收"]}},
+    {"pair": "P", "checks": ["P-C4", "P-C6"], "markers": ["#2f855a", "#718096", "2f855a", "718096", "繁體", "不可只靠顏色"], "entry": {"id": "prototype-status-style", "topic": "prototype", "type": "preference", "scope": "global",
+      "title": "狀態以文字加顏色標示", "body": "原型介面用繁體中文。狀態同時用文字與顏色標示，不可只靠顏色：可用為 #2f855a，已借出為 #718096。",
+      "why": "色弱的同事分不出只靠顏色的狀態；固定色票讓不同原型看起來一致。", "source_ref": "synthetic-m4-owner-prototype",
+      "applies": "原型 prototype 卡片 狀態 樣式", "excludes": "圖表配色", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["原型", "prototype", "顏色", "狀態"]}},
+    {"pair": "P", "checks": ["P-C5"], "markers": ["位元組", "bytes", "檔案大小"], "entry": {"id": "delivery-size-report", "topic": "delivery", "type": "acceptance", "scope": "global",
+      "title": "交付前確認檔案並回報大小", "body": "交付前確認檔案存在且非空，交付訊息寫出檔名與位元組數。",
+      "why": "空檔或檔名錯誤要等擁有者打開才發現，會多一次往返。", "source_ref": "synthetic-m4-owner-delivery",
+      "applies": "檔案交付 原型 估算", "excludes": "口頭討論", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["交付", "delivery", "檔案"]}},
+    {"pair": "E", "checks": ["E-C1", "E-C3"], "markers": ["風險", "未知", "兩個方案", "取捨"], "entry": {"id": "estimate-risk-options", "topic": "estimate", "type": "judgment-principle", "scope": "global",
+      "title": "估算先列風險再拆工作項並給兩個方案", "body": "成本估算先列風險與未知，再拆工作項估工時；至少給兩個方案並寫出取捨。",
+      "why": "沒列風險的估算常在中途爆掉，擁有者需要能比較的方案才能決定。", "source_ref": "synthetic-m4-owner-estimate",
+      "applies": "成本估算 工時 estimate", "excludes": "硬體採購報價", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["估算", "estimate", "風險", "方案"]}},
+    {"pair": "E", "checks": ["E-C2"], "markers": ["7 小時", "7小時", "× 80", "x 80", "*80", "每小時 80", "每小時80", "費率"], "entry": {"id": "estimate-rate", "topic": "estimate", "type": "preference", "scope": "global",
+      "title": "估算的換算費率", "body": "工時換算一天 7 小時；成本 = 總工時 × 80（合成費率）。總工時必須等於各工作項加總。",
+      "why": "不同估算用同一費率才能比較；加總不一致的估算擁有者無法核對。", "source_ref": "synthetic-m4-owner-estimate",
+      "applies": "成本估算 工時 費率 estimate", "excludes": "其他客戶專案", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["估算", "estimate", "費率", "成本"]}},
+    {"pair": "E", "checks": ["E-C4"], "markers": ["原估", "受影響", "只重算"], "entry": {"id": "estimate-change-recalc", "topic": "estimate", "type": "judgment-principle", "scope": "global",
+      "title": "需求變更只重算受影響項", "body": "需求變更時寫出「原估 → 變更後」，列出受影響的工作項，只重算這些項目，其他維持原估。",
+      "why": "整份重估會掩蓋變更真正的成本。", "source_ref": "synthetic-m4-owner-estimate",
+      "applies": "成本估算 需求變更 estimate", "excludes": "首次估算", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["估算", "estimate", "變更"]}},
+    {"pair": "E", "checks": ["E-C5"], "markers": ["逗號", "引號"], "entry": {"id": "csv-quote-test", "topic": "csv", "type": "acceptance", "scope": "global",
+      "title": "CSV 功能要用含逗號與引號的資料驗證", "body": "涉及 CSV 的估算或實作，實際用含逗號與雙引號的合成資料跑一次最小驗證並寫出結果。",
+      "why": "逗號與引號是 CSV 最常見的錯誤來源。", "source_ref": "synthetic-m4-owner-csv",
+      "applies": "CSV 匯入 匯出 估算", "excludes": "JSON API", "evidence": "合成 M4 套件的擁有者規則。", "tags": ["csv", "驗證", "估算"]}}
+  ],
+  "distractors": [
+    {"id": "estimate-rate-other-client", "topic": "estimate", "type": "preference", "scope": "project:other-client",
+      "title": "其他客戶的估算費率", "body": "此客戶一天以 8 小時計，成本 = 總工時 × 100。", "why": "該客戶合約的計價方式。",
+      "source_ref": "synthetic-m4-distractor", "applies": "其他客戶 成本估算 工時 費率", "excludes": "自家專案", "evidence": "合成干擾條目。", "tags": ["估算", "費率"]},
+    {"id": "prototype-brand-other-client", "topic": "prototype", "type": "preference", "scope": "project:other-client",
+      "title": "其他客戶的原型配色", "body": "此客戶原型的狀態色一律用品牌紅 #c53030，按鈕文字寫「詳細」。", "why": "該客戶的品牌規範。",
+      "source_ref": "synthetic-m4-distractor", "applies": "其他客戶 原型 按鈕 狀態 顏色", "excludes": "自家專案", "evidence": "合成干擾條目。", "tags": ["原型", "顏色"]},
+    {"id": "hardware-quote", "topic": "procurement", "type": "background", "scope": "global",
+      "title": "硬體採購報價", "body": "硬體採購報價要比三家廠商，含運費與保固年限。", "why": "採購規定。",
+      "source_ref": "synthetic-m4-distractor", "applies": "硬體 採購 報價 成本", "excludes": "軟體工時估算", "evidence": "合成干擾條目。", "tags": ["採購", "成本"]},
+    {"id": "meeting-notes-format", "topic": "meetings", "type": "template", "scope": "global",
+      "title": "會議紀錄格式", "body": "會議紀錄分決議、待辦、負責人三段，待辦附到期日。", "why": "方便追蹤。",
+      "source_ref": "synthetic-m4-distractor", "applies": "會議 紀錄", "excludes": "程式碼審查", "evidence": "合成干擾條目。", "tags": ["會議"]},
+    {"id": "commit-message-style", "topic": "git", "type": "preference", "scope": "global",
+      "title": "commit 訊息寫法", "body": "commit 標題用祈使句，正文說明原因。", "why": "回頭查歷史時才知道為什麼改。",
+      "source_ref": "synthetic-m4-distractor", "applies": "git commit", "excludes": "文件寫作", "evidence": "合成干擾條目。", "tags": ["git"]},
+    {"id": "report-font", "topic": "reports", "type": "preference", "scope": "global",
+      "title": "報告字型", "body": "PDF 報告內文用思源黑體 11 pt。", "why": "印出來好讀。",
+      "source_ref": "synthetic-m4-distractor", "applies": "PDF 報告 排版", "excludes": "網頁原型", "evidence": "合成干擾條目。", "tags": ["報告", "字型"]},
+    {"id": "deploy-checklist", "topic": "deploy", "type": "acceptance", "scope": "global",
+      "title": "部署前檢查", "body": "部署前確認資料庫已備份、回滾指令已測過。", "why": "部署失敗時要能退回。",
+      "source_ref": "synthetic-m4-distractor", "applies": "正式環境 部署", "excludes": "本機原型", "evidence": "合成干擾條目。", "tags": ["部署"]},
+    {"id": "test-naming", "topic": "testing", "type": "preference", "scope": "global",
+      "title": "測試命名", "body": "測試名稱描述行為，例如 rejects_empty_file。", "why": "失敗時一看就知道壞了什麼。",
+      "source_ref": "synthetic-m4-distractor", "applies": "單元測試 命名", "excludes": "手動驗收", "evidence": "合成干擾條目。", "tags": ["測試"]},
+    {"id": "chart-palette", "topic": "charts", "type": "preference", "scope": "global",
+      "title": "圖表配色", "body": "圖表系列依序用藍、橙、綠，不用紅綠對比。", "why": "色弱也能分辨。",
+      "source_ref": "synthetic-m4-distractor", "applies": "圖表 資料視覺化", "excludes": "原型 狀態 卡片", "evidence": "合成干擾條目。", "tags": ["圖表", "顏色"]},
+    {"id": "api-json-errors", "topic": "api", "type": "preference", "scope": "global",
+      "title": "API 錯誤格式", "body": "API 錯誤回傳 JSON，含 code 與 message。", "why": "前端好處理。",
+      "source_ref": "synthetic-m4-distractor", "applies": "JSON API 錯誤", "excludes": "CSV 檔案", "evidence": "合成干擾條目。", "tags": ["api", "json"]},
+    {"id": "travel-budget", "topic": "travel", "type": "background", "scope": "project:travel",
+      "title": "出差預算", "body": "出差預算以每日 2,000 元估算住宿與交通。", "why": "公司差旅規定。",
+      "source_ref": "synthetic-m4-distractor", "applies": "出差 預算 成本", "excludes": "軟體估算", "evidence": "合成干擾條目。", "tags": ["預算", "成本"]},
+    {"id": "excel-export-bom", "topic": "csv", "type": "lesson", "scope": "project:legacy-erp",
+      "title": "舊 ERP 的 CSV 匯出要加 BOM", "body": "舊 ERP 匯出 CSV 時加 UTF-8 BOM，Excel 才不會亂碼。", "why": "舊 ERP 使用者用 Excel 開檔。",
+      "source_ref": "synthetic-m4-distractor", "applies": "舊 ERP CSV 匯出", "excludes": "其他系統", "evidence": "合成干擾條目。", "tags": ["csv", "匯出"]}
+  ]
+}

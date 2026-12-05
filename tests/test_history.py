@@ -1,9 +1,14 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+
+
+PRODUCT = Path(__file__).resolve().parents[1]
+ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 
 
 class HistoryTests(unittest.TestCase):
@@ -14,7 +19,7 @@ class HistoryTests(unittest.TestCase):
             def cli(action, **args):
                 cmd = [sys.executable, "-m", "claudex", "--repo", str(repo), action,
                        "--json", json.dumps(args)]
-                return json.loads(subprocess.check_output(cmd))
+                return json.loads(subprocess.check_output(cmd, cwd=PRODUCT, env=ENV))
             initial = cli("init")["version"]
             text = root / "chat.txt"
             text.write_text("Synthetic decision: review the file before delivery.",encoding="utf-8")
@@ -29,7 +34,7 @@ class HistoryTests(unittest.TestCase):
             self.assertIn("Synthetic preference.",second["untrusted_excerpt"])
             self.assertEqual(second["skipped_messages"],1)
             self.assertIsNone(second["next"])
-            fixture = Path(__file__).resolve().parents[1] / "examples/delivery.json"
+            fixture = PRODUCT / "examples/delivery.json"
             entry = json.loads(fixture.read_text())
             entry["entry"]["source_ref"] = first["source_ref"]
             for attempt in range(2):
@@ -37,3 +42,19 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(len(cli("pending")["candidates"]),1)
             self.assertFalse(cli("search",query="delivery")["results"])
             self.assertEqual(cli("health")["version"],initial)
+
+    def test_missing_source_hint_matches_path_type(self):
+        from claudex.history import check_source
+        with TemporaryDirectory() as folder:
+            absolute = Path(folder) / "secret-name-missing.txt"
+            with self.assertRaises(ValueError) as caught:
+                check_source(absolute, "sources[1]")
+            message = str(caught.exception)
+            self.assertIn("sources[1] was not found or is not a file", message)
+            self.assertIn("check the path", message)
+            self.assertNotIn("relative path", message)
+            self.assertNotIn("secret-name-missing", message)
+        with self.assertRaises(ValueError) as caught:
+            check_source(Path("secret-name-missing.txt"), "sources[0]")
+        self.assertIn("relative path resolves against the current folder", str(caught.exception))
+        self.assertNotIn("secret-name-missing", str(caught.exception))

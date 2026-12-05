@@ -5,11 +5,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlsplit
 import uuid
+
+from . import layout, scaffold
 
 
 MARKER = ".claudex-memory"
@@ -18,6 +22,13 @@ ACTIONS = {"init", "connect", "health", "status", "sync", "remote-preview",
            "remote-set", "revert-preview", "revert"}
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,199}")
+LOCK_WAIT = 10.0
+LOCK_WAIT_MAX = 30.0
+COMMIT_LOG = "commits.jsonl"
+COMMIT_KINDS = frozenset({"init", "approval", "feedback", "feedback-revert", "auto-promotion", "revert",
+                          "sync-merge", "fetched", "layout-migrate"})
+# Git children of the windowless background worker must not open console windows.
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 def _run(repo, *args, check=True, input_bytes=None):
@@ -34,7 +45,7 @@ def _run(repo, *args, check=True, input_bytes=None):
     try:
         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL if input_bytes is None else None,
                               input=input_bytes, capture_output=True,
-                              env=env, timeout=60)
+                              env=env, timeout=60, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("Git unavailable or timed out; inspect local status before retry") from exc
     if check and proc.returncode:
@@ -60,9 +71,15 @@ def clean(repo):
     return not git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 
 
+def _overlaps_product(path):
+    """The running product or, inside a runtime snapshot, the checkout it came from (design 4.1)."""
+    from .runtime import product_roots  # runtime imports this module
+    return any(path == p or p in path.parents or path in p.parents for p in product_roots())
+
+
 def _separate(repo):
     repo = Path(repo).absolute()
-    if repo != repo.resolve() or repo == PRODUCT or PRODUCT in repo.parents or repo in PRODUCT.parents:
+    if repo != repo.resolve() or _overlaps_product(repo):
         raise ValueError("choose a separate memory directory outside the product; avoid symlinks")
     if any((p / ".git").exists() or (p / ".git").is_symlink() for p in repo.parents):
         raise ValueError("memory cannot be nested inside another Git checkout")
@@ -85,7 +102,14 @@ def require_memory(repo):
     gitdir = repo / ".git"
     if (not gitdir.is_dir() or gitdir.is_symlink() or
             (repo / MARKER).is_symlink() or not (repo / MARKER).is_file()):
-        raise ValueError("a standalone ClaudeX memory repository is required")
+        # FU-54: a folder with no Git data most likely has not been set up yet; init refuses a file, so only
+        # --repo is suggested then.
+        hint = "; --repo is a file, not a folder; check --repo" if repo.is_file() else (
+            "; run init to create one, or check --repo") if not gitdir.exists() else (
+            # FU-48: an ordinary Git repository; init would be refused as nested, so only --repo is suggested.
+            "; this folder is a Git repository but not a ClaudeX memory repository (no .claudex-memory marker); "
+            "check --repo")
+        raise ValueError("a standalone ClaudeX memory repository is required" + hint)
     if _parse_identity((repo / MARKER).read_bytes()) != _identity(repo):
         raise ValueError("memory repository marker changed")
     return repo
@@ -100,29 +124,43 @@ def private_dir(repo, *, create=True):
     return path
 
 
+def _try_lock(stream):
+    if os.name == "nt":
+        import msvcrt
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 @contextmanager
-def lock(repo):
-    """OS releases the advisory lock if a process is interrupted."""
+def lock(repo, wait=None):
+    """OS releases the advisory lock if a process is interrupted. Contention waits with bounded backoff."""
+    wait = LOCK_WAIT if wait is None else wait
+    if type(wait) not in (int, float) or not 0 <= wait <= LOCK_WAIT_MAX:
+        raise ValueError("lock wait must be between 0 and 30 seconds")
     path = private_dir(repo) / "writer.lock"
     if path.is_symlink():
         raise ValueError("invalid writer lock")
-    with path.open("a+b") as stream:
-        if os.name == "nt":
-            import msvcrt
-            if stream.seek(0, os.SEEK_END) == 0:
+    # Unbuffered, so a refused padding write leaves nothing for close() to flush.
+    with path.open("a+b", buffering=0) as stream:
+        if os.name == "nt" and stream.seek(0, os.SEEK_END) == 0:
+            try:
                 stream.write(b"\0")
-                stream.flush()
-            stream.seek(0)
+            except PermissionError:
+                pass  # another writer already holds byte 0 of the still-empty file; wait for it below
+        deadline, delay = time.monotonic() + wait, 0.02
+        while True:
             try:
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                _try_lock(stream)
+                break
             except OSError as exc:
-                raise ValueError("another operation holds the memory lock; retry") from exc
-        else:
-            import fcntl
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError("another operation holds the memory lock; retry") from exc
+                if time.monotonic() >= deadline:
+                    raise ValueError("another operation holds the memory lock; retry") from exc
+            # Jittered backoff from 20 ms up to 250 ms keeps waiting writers out of lockstep.
+            time.sleep(min(delay * random.uniform(0.5, 1.5), max(0.0, deadline - time.monotonic())))
+            delay = min(delay * 2, 0.25)
         yield
 
 
@@ -138,7 +176,7 @@ def _remote(value):
         raise ValueError("supply an absolute local path, HTTPS or SSH Git URL")
     if os.path.isabs(value):
         path = Path(value).resolve()
-        if path == PRODUCT or PRODUCT in path.parents or path in PRODUCT.parents:
+        if _overlaps_product(path):
             raise ValueError("the product cannot be the memory remote")
         return str(path)
     # SCP-like SSH syntax. Pass only a simple account/host and repository path.
@@ -172,6 +210,120 @@ def _save_remote(repo, remote, branch):
     os.replace(f.name, directory / "remote.json")
 
 
+def _config(data):
+    from .pool import SCOPE  # pool imports this module, so the scope rule is read late.
+    scopes = data.get("inbox_scopes", []) if isinstance(data, dict) else None
+    if not (isinstance(scopes, list) and all(isinstance(s, str) and SCOPE.fullmatch(s) for s in scopes)
+            and len(set(scopes)) == len(scopes)):
+        raise ValueError("invalid private config; inbox_scopes must list distinct scopes")
+    return data
+
+
+def read_config(repo):
+    """Private settings in .git/claudex/config.json; defaults fill missing keys and unknown keys are kept."""
+    path = private_dir(repo, create=False) / "config.json"
+    if path.is_symlink():
+        raise ValueError("invalid private config")
+    data = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=_no_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("invalid private config") from exc
+    return {"inbox_scopes": ["global"], **_config(data)}
+
+
+def _no_constant(name):
+    raise ValueError(f"invalid private config; {name} is not JSON")
+
+
+def _replace(source, target, attempts=20):
+    """os.replace, retried briefly while Windows reports a sharing violation (WinError 5 or 32)."""
+    for attempt in range(attempts):
+        try:
+            return os.replace(source, target)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or attempt == attempts - 1:
+                raise
+            time.sleep(0.025 * (attempt + 1))
+
+
+def write_config(repo, data):
+    """Atomically replace the private settings; write back what read_config returned to keep unknown keys."""
+    text = json.dumps(_config(data), ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    directory = private_dir(repo)
+    if (directory / "config.json").is_symlink():
+        raise ValueError("invalid private config")
+    fd, tmp = tempfile.mkstemp(prefix=".config-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _replace(tmp, directory / "config.json")
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _log_rows(path):
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    rows = []
+    for line in text.split("\n"):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue  # an interrupted append leaves a partial line; its commit then shows as unlisted
+        if isinstance(row, dict) and isinstance(row.get("commit"), str) and OID.fullmatch(row["commit"]):
+            rows.append(row)
+    return text, rows
+
+
+def _log_path(repo, create=False):
+    path = private_dir(repo, create=create) / COMMIT_LOG
+    if path.is_symlink():
+        raise ValueError("invalid commit log")
+    return path
+
+
+def commit_log(repo):
+    """ClaudeX's private commit log (design 4.5): one row per commit it made or fetched from the approved remote."""
+    return _log_rows(_log_path(repo))[1]
+
+
+def record_commits(repo, commits, kind, **detail):
+    """Append commits to the commit log before HEAD moves to them (design 4.5).
+
+    Callers hold the writer lock. A listed commit is not added again, and a logged
+    commit that never reaches HEAD is harmless: readers only look at HEAD's history."""
+    if kind not in COMMIT_KINDS:
+        raise ValueError("unknown commit kind")
+    path = _log_path(repo, create=True)
+    text, rows = _log_rows(path)
+    known = {row["commit"] for row in rows}
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    lines = []
+    for commit in commits:
+        if not isinstance(commit, str) or not OID.fullmatch(commit):
+            raise ValueError("a full Git commit ID is required")
+        if commit not in known:
+            known.add(commit)
+            lines.append(json.dumps({"commit": commit, "kind": kind, "at": at, **detail},
+                                    ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n")
+    if lines:
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(("\n" if text and not text.endswith("\n") else "") + "".join(lines))
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
+def unlisted_commits(repo, rev="HEAD"):
+    """Commits reachable from rev that touch the memory folders but that ClaudeX neither made nor fetched."""
+    known = {row["commit"] for row in commit_log(repo)}
+    data = git(repo, "log", "--full-history", "--format=%H%x00%s", rev, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    return [{"commit": commit, "subject": subject} for commit, _, subject in
+            (line.partition("\0") for line in data.splitlines() if line) if commit not in known]
+
+
 def _status(repo):
     # Obtain the worktree state, branch and commit together. Git otherwise
     # can refresh its index file as a side effect of a status read.
@@ -201,16 +353,27 @@ def _check_checkout(repo):
         raise ValueError("finish the existing Git operation first")
 
 
+def _require_marker(repo, rev, branch):
+    """A fetched branch without the marker is someone else's history, typically a new hosted repository's README."""
+    if _run(repo, "cat-file", "-e", f"{rev}:{MARKER}", check=False).returncode:
+        raise ValueError(f"the remote branch {branch} is not a ClaudeX memory pool (no {MARKER}); nothing was "
+                         "changed. A new GitHub or Forgejo repository created with a README, license or .gitignore "
+                         "already has this branch: use an empty repository, or another branch")
+
+
 def _check_tree(repo, rev):
     # A private, explicitly trusted memory remote is still data, not executable
     # installation instructions. Reject links, submodules and Git control files.
     _identity(repo, rev)
+    root = {MARKER, ".gitignore", *layout.ROOT_DOCS, *layout.GENERATED}
     for entry in git(repo, "ls-tree", "-rz", rev).split("\0"):
         if not entry:
             continue
         mode, path = entry.split("\t", 1)
-        allowed = (path in (MARKER, "MEMORY.md", ".gitignore") or
-                   path.split("/", 1)[0] in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
+        folder, nested, _ = path.partition("/")
+        # The layout folders are added; memory/ and rules/ keep accepting whatever pre-M1 pools held there.
+        allowed = (path in root or layout.is_topic_path(path) or
+                   bool(nested) and folder in {"memory", "rules", "skills", "manifests", "adapters", "setup"})
         if (not allowed or mode.split(" ")[0] not in ("100644", "100755") or
                 (path not in (MARKER, ".gitignore") and any(part.startswith(".") for part in path.split("/")))):
             raise ValueError("memory tree contains unapproved paths, links or Git control files")
@@ -223,10 +386,23 @@ def _create(repo, args, connect):
     if connect and args.get("private_confirmed") is not True:
         raise ValueError("confirm privacy and ownership of the exact remote before connecting")
     if repo.is_dir() and any(repo.iterdir()):
+        if not (repo / MARKER).exists():
+            # FU-03: name the cause, an ordinary Git checkout included; init and connect only fill an empty or new folder.
+            kind = "a Git repository but" if (repo / ".git").exists() else "not empty and is"
+            raise ValueError(f"the target folder is {kind} not a ClaudeX memory repository; "
+                             "choose an empty or new folder")
         require_memory(repo)
-        if connect and _state(repo) != {"remote": remote, "branch": branch}:
+        state = _state(repo) if connect else None
+        if connect and state is None:
+            # FU-54: connect only fills an empty or new folder; this one already holds a local-only repository.
+            raise ValueError("this folder already holds a memory repository that has no remote; connect only "
+                             "fills an empty or new folder, so add the remote with remote-preview and remote-set")
+        if connect and state != {"remote": remote, "branch": branch}:
             raise ValueError("existing repository has a different remote; preview a remote change")
         return {"repo": str(repo), "version": head(repo), "changed": False}
+    if repo.exists() and not repo.is_dir():
+        # FU-03: refuse before staging; afterwards it would read as a destination that changed during setup.
+        raise ValueError("the target is a file, not a folder; choose an empty or new folder")
     if not repo.parent.is_dir():
         raise ValueError("create the parent directory first")
     # Never leave an incomplete init/clone in the chosen destination.
@@ -238,17 +414,23 @@ def _create(repo, args, connect):
         if connect:
             _check_route(staged, remote)
             git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+            _require_marker(staged, "FETCH_HEAD", branch)
             _check_tree(staged, "FETCH_HEAD")
+            record_commits(staged, git(staged, "rev-list", "--reverse", "FETCH_HEAD").split(), "fetched")
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
             _save_remote(staged, remote, branch)
         else:
-            (staged / MARKER).write_text(f"claudex-memory-v1 {uuid.uuid4().hex}\n",
-                                         encoding="utf-8", newline="\n")
-            (staged / "MEMORY.md").write_text(
-                "# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "
-                "Expand a result by its stable ID and commit.\n", encoding="utf-8")
-            git(staged, "add", "--", MARKER, "MEMORY.md")
-            git(staged, "commit", "-qm", "Initialize local experience pool")
+            # Blobs hold the generated LF text exactly, whatever the local line ending settings.
+            files = {MARKER: f"claudex-memory-v1 {uuid.uuid4().hex}\n", "MEMORY.md": layout.memory_index([]),
+                     **scaffold.files()}
+            tree = layout.build_tree(staged, None, files)
+            commit = git(staged, "commit-tree", tree, "-m", "Initialize local experience pool")
+            record_commits(staged, [commit], "init")
+            git(staged, "merge", "--ff-only", commit)
+        # Git records no empty folders; the layout exists on disk until entries land in it.
+        for folder in (*layout.MEMORY_DIRS, "inbox"):
+            (staged / folder).mkdir(exist_ok=True)
+        write_config(staged, {"inbox_scopes": ["global"]})
         if repo.exists() and (not repo.is_dir() or any(repo.iterdir())):
             raise ValueError("destination changed during setup; retry with a separate directory")
         # Windows cannot atomically replace an empty directory. Move the staged
@@ -262,6 +444,15 @@ def _create(repo, args, connect):
 def _check_route(repo, remote):
     if git(repo, "ls-remote", "--get-url", "--", remote) != remote:
         raise ValueError("Git URL rewriting changes the destination; review the effective URL first")
+
+
+def _names_remote(expected, remote):
+    """CORE-11: any spelling of the approved local path names it (slashes, drive letter case); URLs match exactly."""
+    if expected == remote:
+        return True
+    if not (isinstance(expected, str) and os.path.isabs(expected) and os.path.isabs(remote)):
+        return False
+    return os.path.normcase(str(Path(expected).resolve())) == os.path.normcase(remote)
 
 
 def _remote_head(repo, remote, branch):
@@ -292,6 +483,52 @@ def _semantic_keys(repo, base, tip, paths):
     return keys
 
 
+def _topics(repo, rev):
+    """(path, text) of every topic file in rev, read with one ls-tree and one cat-file call."""
+    listing = git(repo, "ls-tree", "-r", "-z", rev, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
+    files = [(spec.split()[2], path) for spec, path in (row.split("\t", 1) for row in listing.split("\0") if row)
+             if spec.split()[0] in ("100644", "100755") and layout.is_topic_path(path)]
+    data = git_bytes(repo, "cat-file", "--batch", data="".join(oid + "\n" for oid, _ in files).encode()) if files else b""
+    texts, pos = [], 0
+    for _, path in files:
+        end = data.index(b"\n", pos)
+        size = int(data[pos:end].split()[2])
+        texts.append((path, data[end + 1:end + 1 + size].decode("utf-8")))
+        pos = end + 2 + size
+    return texts
+
+
+def _index(repo, rev):
+    """MEMORY.md regenerated from every topic file in rev."""
+    from .pool import parse_topic
+    return layout.memory_index((path, item) for path, text in _topics(repo, rev) for item in parse_topic(text))
+
+
+def _merge(repo, base, current, fetched):
+    """One merge commit of independent topic changes; MEMORY.md is regenerated, never merged as text."""
+    left = _changes(repo, base, current) - set(layout.GENERATED)
+    right = _changes(repo, base, fetched) - set(layout.GENERATED)
+    overlap = left & right
+    if overlap:
+        raise ValueError(
+            f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
+            f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
+    # Only independent topical memories qualify for automatic merge.
+    # Other repo-wide changes (policy, manifest, adapters) require review.
+    if not all(layout.is_topic_path(p) for p in left | right):
+        raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
+    if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
+        raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
+    # Rename detection could move one side's new topic into a folder the other side renamed.
+    proc = _run(repo, "-c", "merge.renames=false", "merge-tree", "--write-tree", "-z", "--name-only",
+                "--no-messages", "--merge-base=" + base, current, fetched, check=False)
+    names = proc.stdout.decode("utf-8").split("\0")
+    if proc.returncode not in (0, 1) or set(filter(None, names[1:])) - {"MEMORY.md"}:
+        raise ValueError(f"merge conflict needs review; base={base} local={current} remote={fetched}")
+    tree = layout.build_tree(repo, names[0], {"MEMORY.md": _index(repo, names[0])})
+    return git(repo, "commit-tree", tree, "-p", current, "-p", fetched, "-m", "Merge remote memory " + fetched)
+
+
 def _sync(repo, args):
     _check_checkout(repo)
     state = _state(repo)
@@ -304,33 +541,27 @@ def _sync(repo, args):
     if git(repo, "symbolic-ref", "-q", "HEAD") != f"refs/heads/{branch}":
         raise ValueError("switch to the approved local branch before synchronizing")
     push = args.get("push", False)
-    if not isinstance(push, bool) or (push and args.get("expected_remote") != remote):
+    if not isinstance(push, bool) or (push and not _names_remote(args.get("expected_remote"), remote)):
         raise ValueError("a push requires the exact approved remote as expected_remote")
     advertised = _remote_head(repo, remote, branch)
     if advertised:
         git(repo, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
         fetched = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+        _require_marker(repo, fetched, branch)
         _check_tree(repo, fetched)
         if _identity(repo, fetched) != _identity(repo):
             raise ValueError("different memory identity; local and remote commits preserved")
         base = git(repo, "merge-base", current, fetched)
+        incoming = git(repo, "rev-list", "--reverse", fetched, "^" + current).split()
         if current == base:
+            record_commits(repo, incoming, "fetched")
             git(repo, "merge", "--ff-only", fetched)
         elif fetched != base:
-            left = _changes(repo, base, current)
-            right = _changes(repo, base, fetched)
-            overlap = left & right
-            if overlap:
-                raise ValueError(
-                    f"topic conflict; working tree unchanged. base={base} local={current} remote={fetched}; "
-                    f"paths={sorted(overlap)}; compare both git diffs and resolve before retry")
-            # Only independent topical memories qualify for automatic merge.
-            # Other repo-wide changes (policy, manifest, adapters) require review.
-            if not all(re.fullmatch(r"(memory|rules)/[A-Za-z0-9_-]+\.md", p) for p in left | right):
-                raise ValueError(f"cross-topic merge needs review; base={base} local={current} remote={fetched}")
-            if _semantic_keys(repo, base, current, left) & _semantic_keys(repo, base, fetched, right):
-                raise ValueError(f"related entries require review; base={base} local={current} remote={fetched}")
-            git(repo, "merge", "--no-edit", "--no-ff", fetched)
+            # Plumbing only: a refused merge leaves HEAD, the index and the working tree as they were.
+            merged = _merge(repo, base, current, fetched)
+            record_commits(repo, incoming, "fetched")
+            record_commits(repo, [merged], "sync-merge")
+            git(repo, "merge", "--ff-only", merged)
     local = head(repo)
     if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
         raise ValueError("remote contains other refs but no approved branch; inspect the destination")
@@ -429,5 +660,6 @@ def dispatch(action, repo, context, args):
         # The subsequent fast-forward uses Git's working tree/index safety checks.
         commit = git(repo, "commit-tree", reviewed["version"] + "^{tree}",
                      "-p", reviewed["expected_head"], "-m", "Restore memory snapshot " + reviewed["version"])
+        record_commits(repo, [commit], "revert")
         git(repo, "merge", "--ff-only", commit)
         return {"version": head(repo), "changed": True}
