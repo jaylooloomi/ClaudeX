@@ -23,7 +23,7 @@
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
 ```
 
-要看到：`mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`mode` 還是 `probe` 時什麼都不會保存，見安裝指南的[第 6 步](docs/install.md#capture)。
+要看到：`config.mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`config.mode` 還是 `probe` 時什麼都不會保存，見安裝指南的[第 6 步](docs/install.md#capture)。
 
 **2. 開會話**：在 Claude app 的 Code 分頁開新會話，資料夾選 `<project>`。
 
@@ -35,17 +35,17 @@
 | 長期指示 | 「以後在這個專案跑測試一律用 `py -3 -m unittest discover -v`」 | 一次性的「這次先不要跑測試」 |
 | 交接：輸入 `/compact` 或結束會話時，有值得接手的進度 | 做到一半的功能、做過的設計決定與取捨 | 沒有實質進度的短會話 |
 
-只有你親自輸入的訊息算數。另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。
+長期指示和交接只認你親自輸入的訊息，另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。「驗證過的結果」看的是工具紀錄，所以允許清單專案裡任何會話（包括 `claude -p`）改檔並通過檢查都可能產生候選，一樣要你審查才會生效。
 
-**4. 等提煉**：排程任務「ClaudeX 排程提煉」每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。
+**4. 等提煉**：你在安裝第 7 步建立的排程任務（建議命名「ClaudeX 排程提煉」）每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。
 
 **5. 審查**（一般 PowerShell）
 
 ```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> review
+& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
 
-逐筆顯示候選，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
+`--scope` 要列出你在允許清單用的每個 `project:<名稱>`，有幾個就加幾個 `--scope`。不加時只會看到 `global` 的候選，而 hooks 產生的候選都屬於專案範圍，會一筆都看不到。逐筆顯示候選，按 `a` 核准、`r` 退回（要輸入理由）、`j` 拒絕（要輸入理由）、`s` 略過、`q` 結束；按 `q` 前已做的決定仍會送出。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
 
 **6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才核准的條目，會在你下一次輸入時提醒 Claude。
 

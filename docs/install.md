@@ -27,7 +27,7 @@ cd D:\ClaudeX
 python -m claudex --version
 ```
 
-資料夾可以換，但不要放在記憶庫裡面，也不要放在 `%LOCALAPPDATA%` 底下。
+應顯示 `claudex 0.1.0`。範例都用 D 槽；電腦只有 C 槽時，把本指南裡的 `D:` 一律換成 `C:`。資料夾可以換，但不要放在記憶庫裡面，也不要放在 `%LOCALAPPDATA%` 底下。
 
 ## 2. 建立執行環境
 
@@ -38,7 +38,7 @@ $sha = git rev-parse HEAD
 python -m claudex runtime-plan --commit $sha
 ```
 
-核對輸出：`items` 的三個目的地都在 `%USERPROFILE%\.claudex` 底下、`ok` 為 `true`。接著用輸出裡的 `plan_id` 套用：
+核對輸出：`items` 的三個目的地都在 `%USERPROFILE%\.claudex` 底下、`ok` 為 `true`。`warnings` 不是空的時先讀內容；最常見的是根目錄在 `%LOCALAPPDATA%` 底下，請改用預設的 `%USERPROFILE%\.claudex`（不要設定 `CLAUDEX_HOME`）。接著用輸出裡的 `plan_id` 套用：
 
 ```powershell
 python -m claudex runtime-apply --commit $sha --plan-id <plan_id>
@@ -65,7 +65,7 @@ $py = "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"
 
 ## 4. 選擇要擷取的專案
 
-ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影響。每個專案給一個範圍名稱 `project:<名稱>`，名稱用小寫英數與連字號，例如 `D:\projects\my-app` 對應 `project:my-app`。專案資料夾不能在 `%USERPROFILE%\.claude` 底下，也不能和記憶庫或 `.claudex` 重疊。
+ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影響。每個專案給一個範圍名稱 `project:<名稱>`，名稱用小寫英數與連字號，例如 `D:\projects\my-app` 對應 `project:my-app`。專案資料夾必須已經存在，路徑大小寫要和實際資料夾完全一致，不能經過捷徑或連結，不能在 `%USERPROFILE%\.claude` 底下，也不能和記憶庫或 `.claudex` 重疊。
 
 ## 5. 接上 Claude Code
 
@@ -75,7 +75,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 & $py -I -m claudex hosts
 ```
 
-在輸出的 `hosts.claude-code.bundled` 取第一筆（最新版）的 `path` 與 `version`。把下面的內容存成 `D:\claudex-install\claude-code.json`，換成你的路徑；JSON 裡的路徑一律用正斜線 `/`：
+在輸出的 `hosts.claude-code.bundled` 取**最後一筆**（版本號最大、最新）的 `path` 與 `version`。先建立資料夾（`mkdir D:\claudex-install`），把下面的內容以 UTF-8 存成 `D:\claudex-install\claude-code.json`，換成你的路徑。JSON 裡的路徑一律用正斜線 `/`；`hosts` 印出的是反斜線，要自己換掉。出現 `an absolute path without parent traversal is required` 時，多半是路徑裡還有反斜線。
 
 ```json
 {
@@ -90,7 +90,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 ```
 
 - `config` 是 Claude Code 的使用者設定檔，hooks 會加在這裡；檔案不存在時會建立。
-- `claude` 只用來執行 `claude mcp add-json` 登記 ClaudeX 的 MCP，不會被釘住；Claude app 之後更新也不影響。
+- `claude` 只用來執行 `claude mcp add-json` 登記 ClaudeX 的 MCP，`hooks.json` 不會釘住它，hooks 與 MCP 照常運作。但之後每次重跑 `adapter-plan`／`adapter-apply`（加專案、改模式、移除）都需要這個檔案還在；Claude app 更新後舊版資料夾可能被刪，屆時先用 `hosts` 查新路徑，把 `claude` 和 `code_version` 一起換掉。
 - `distill_mode` 一定要寫 `scheduled`：提煉交給 Claude app 的排程任務（第 7 步），不需要另外登入。
 
 產生計畫：
@@ -99,7 +99,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 & $py -I -m claudex --repo D:/claudex-pool adapter-plan --file D:/claudex-install/claude-code.json
 ```
 
-核對輸出：`settings` 是你的 `settings.json`、`hooks_config` 在 `%USERPROFILE%\.claudex\claude-code\` 底下、`mcp` 項目指向你的專案、`ok` 為 `true`。把輸出的 `plan_id` 加進同一份 JSON（例如 `"plan_id": "…"`），再套用：
+核對輸出：`settings` 是你的 `settings.json`、`hooks_config` 在 `%USERPROFILE%\.claudex\claude-code\` 底下、`items` 裡有 `mcp:project:<名稱>` 項目且它的 `cwd` 是你的專案資料夾、`ok` 為 `true`。`items` 還會有 `hooks-json`、`hooks`、`guide:project:<名稱>`，以及寫入記憶庫 `.git\claudex\config.json` 的 `inbox-scopes`（讓記憶庫接受這個專案範圍的候選）。把輸出的 `plan_id` 加進同一份 JSON（例如 `"plan_id": "…"`），再套用：
 
 ```powershell
 & $py -I -m claudex --repo D:/claudex-pool adapter-apply --file D:/claudex-install/claude-code.json
@@ -110,6 +110,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 - `settings.json` 多了五組 ClaudeX hooks。
 - 專案的 `CLAUDE.md` 多了一段 ClaudeX 說明。
 - 專案登記了 `claudex` MCP。
+- 記憶庫的 `.git\claudex\config.json` 加入這個專案範圍。
 - `%USERPROFILE%\.claudex\claude-code\hooks.json` 建立，`mode` 為 `probe`。
 
 原本的設定都會先備份，其他內容逐位元組保留。
@@ -122,9 +123,9 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 1. 在 Code 分頁開一個**新**會話，資料夾選允許清單裡的專案（hooks 在會話開始時讀取設定，已開著的會話不會生效）。
 2. 隨便問一句話，等回答完，再關掉會話。
-3. 執行 `& $py -I -m claudex hook-status`，`events` 底下的 `SessionStart`、`UserPromptSubmit`、`Stop` 都要有剛才時間的紀錄，`status` 為 `ok`。
+3. 執行 `& $py -I -m claudex hook-status`，`events` 底下的 `SessionStart`、`UserPromptSubmit`、`Stop` 都要有剛才時間的紀錄，`status` 為 `ok`。時間是 UTC（結尾有 `Z`），台灣時間要減 8 小時。
 
-確認後，用記事本打開 `%USERPROFILE%\.claudex\claude-code\hooks.json`，把 `"mode": "probe"` 改成 `"mode": "capture"` 並存檔，然後用第 5 步同一份 JSON 再跑一次 `adapter-plan`，把新的 `plan_id` 換進 JSON，再跑 `adapter-apply`。計畫會保留你改好的模式。
+確認後，用記事本打開 `%USERPROFILE%\.claudex\claude-code\hooks.json`，把最外層的 `"mode": "probe"` 改成 `"mode": "capture"` 並存檔（`distiller` 裡的 `"mode": "scheduled"` 不要動），然後用第 5 步同一份 JSON 再跑一次 `adapter-plan`，把新的 `plan_id` 換進 JSON，再跑 `adapter-apply`。計畫會保留你改好的模式：重新計畫時各項目顯示 `satisfied`、`hooks-json` 的 `mode` 為 `capture`，套用回傳 `installed: []`，這是正常的。ClaudeX 每次事件都會重讀 `hooks.json`，改成 capture 後不必重開會話。
 
 ## 7. 建立排程提煉任務
 
@@ -132,7 +133,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 1. 建立空的工作資料夾 `%USERPROFILE%\.claudex\scheduled`。它必須在所有允許清單專案之外，排程會話自己的對話才不會被擷取。
 2. 照[排程提煉的權限](scheduled-distill.md#權限)，在 `%USERPROFILE%\.claudex\scheduled\.claude\settings.json` 放入權限設定，只允許兩個 ClaudeX 指令。把 `<python>` 換成 `C:/Users/<你的帳號>/.claudex/runtime/Scripts/python.exe`、`<hooks.json>` 換成 `C:/Users/<你的帳號>/.claudex/claude-code/hooks.json`，用正斜線、大小寫一致。
-3. 在 Claude app 的 Code 分頁建立排程任務（不是 Dispatch 排程）：工作資料夾選上面的 `scheduled`、每小時一次、權限模式不要選略過權限，提示照貼[排程任務的提示](scheduled-distill.md#排程任務)並做同樣的替換。也可以在 Code 分頁請 Claude 幫你建立，把這段說明交給它。
+3. 在 Claude app 的 Code 分頁建立排程任務（不是 Dispatch 排程）：名稱填「ClaudeX 排程提煉」、工作資料夾選上面的 `scheduled`、每小時一次、權限模式不要選略過權限，提示照貼[排程任務的提示](scheduled-distill.md#排程任務)並做同樣的替換。也可以在 Code 分頁請 Claude 幫你建立，把這段說明交給它。
 4. 對任務按一次「立即執行」，確認兩個指令不需要核准就能跑完；沒有工作時它會回報 0 個。
 
 ## 8. 最後檢查
@@ -156,7 +157,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 - **加入或移除專案**：改 `claude-code.json` 的 `allowlist`，重跑第 5 步的 `adapter-plan`／`adapter-apply`。
 - **更新 ClaudeX**：在 `D:\ClaudeX` 執行 `git pull`，再重跑第 2 步（新的 `$sha`）。已安裝的 hooks 會改用新的快照。
-- **Claude app 更新後**：`version.mismatch` 變成 `true` 時，可以用 `hosts` 查新版本，把 `code_version` 換掉，重跑第 5 步。
-- **移除**：在 `claude-code.json` 加 `"remove": true`，跑 `adapter-plan`／`adapter-apply`，hooks、專案說明與 MCP 會移除，`settings.json` 恢復原狀；記憶庫不受影響。
+- **Claude app 更新後**：`version.mismatch` 變成 `true` 時，用 `hosts` 查新版本，把 `claude` 路徑和 `code_version` 都換掉，重跑第 5 步。
+- **移除**：在 `claude-code.json` 加 `"remove": true`，跑 `adapter-plan`／`adapter-apply`，hooks、專案說明與 MCP 會移除，`settings.json` 恢復原狀；記憶庫不受影響。`hooks.json` 與 `%USERPROFILE%\.claudex` 會保留，排程任務要另外在 Claude app 刪除。安裝前沒有 `settings.json` 時，移除後會留下只剩原內容的檔案。
 
 更細的欄位說明見[還原與宿主接入](restore.md#claude-code-setup)與[排程提煉](scheduled-distill.md)。
