@@ -5,16 +5,22 @@ data under <state_dir>/owner-choices/, never the prompt text. The decide action 
 only the version and the gated event IDs the agent showed, never a verdict, and applies the latest owner-typed prompt
 of this session once, within choice_window seconds, after the transcript confirms a person typed it.
 
+The record must match the transcript: the prompt with the recorded promptId is in this session's own transcript
+(<session id>.jsonl), a person typed it, and its text parses to the same choices. A card proposed or changed after
+the owner typed is refused. The first decide fixes which event each number means, so a retry after a partial
+failure never moves a number onto another card.
+
 This makes a forged decision evident, not impossible: the agent can read and write the state folder and the
 transcript (docs/m1-design.md).
 """
+from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import time
 
-from . import distill, pool, session, worker
+from . import distill, hook, pool, session, worker
 
 WINDOW = 600
 ACTIONS = ("approve", "return", "reject", "skip")
@@ -56,20 +62,35 @@ def _record(path):
                  and isinstance(choices, list) and 0 < len(choices) <= LIMIT
                  and all(isinstance(c, list) and len(c) == 2 and c[1] in ACTIONS
                          and (c[0] == "all" or (type(c[0]) is int and 1 <= c[0] <= 999)) for c in choices)
-                 and isinstance(data.get("used", []), list),
+                 and isinstance(data.get("used", []), list)
+                 and (data.get("map") is None or isinstance(data["map"], dict) and all(
+                     isinstance(k, str) and isinstance(v, list) and len(v) == 2
+                     and all(isinstance(x, str) for x in v) for k, v in data["map"].items())),
                  "the owner-choices record is malformed; ask the owner to type the decision again")
     return data
 
 
 def _typed(data, sid, headless):
-    """The transcript's prompt record with the recorded promptId must be one a person typed (G3, distill.human)."""
-    try:
-        records = distill.read_window(data["transcript"])["records"]
-    except (OSError, ValueError):
-        records = []
+    """The prompt record with the recorded promptId, in this session's own transcript, must be one a person typed
+    (G3, distill.human) and must name the same choices the record holds."""
+    records = []
+    if Path(data["transcript"]).name == f"{sid}.jsonl":
+        try:
+            records = distill.read_window(data["transcript"])["records"]
+        except (OSError, ValueError):
+            pass
     prompt = distill.correction_prompt(records, data["prompt"])
-    pool.require(prompt is not None and prompt.get("sessionId") in (None, sid) and distill.human(prompt, headless),
+    pool.require(prompt is not None and prompt.get("sessionId") in (None, sid) and distill.human(prompt, headless)
+                 and hook._choices("\n".join(distill._texts(prompt))) == data["choices"],
                  "the recorded prompt is not one the owner typed in this session; ask the owner to type the decision")
+
+
+def _stamp(text):
+    try:
+        moment = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return float("inf")  # an unknown time counts as after the prompt
+    return moment.timestamp() if moment.tzinfo else float("inf")
 
 
 def _save(path, data):
@@ -114,35 +135,53 @@ def decide(config_path, args, repo=None, env=None, now=None, **sources):
         return {"status": "stale", "ok": False, "version": plan["version"],
                 "reason": "the gated cards changed since they were shown; run review-plan, show them again, "
                           "and ask the owner"}
+    numbers = data.get("map")
+    if numbers is None:
+        # The first decide: every card must be older than the owner's prompt, so the numbers mean what the owner saw.
+        if any(_stamp(c.get("changed_at")) > data["at"] for c in cards):
+            return {"status": "stale", "ok": False, "version": plan["version"],
+                    "reason": "a gated card was proposed or changed after the owner typed; run review-plan, show "
+                              "the cards again, and ask the owner"}
+        numbers = data["map"] = {str(n): [c["event_id"], c["review_digest"]] for n, c in enumerate(cards, 1)}
+        _save(path, data)
+    waiting = {c["event_id"] for c in cards}
     why = f"擁有者在對話中決定（prompt {_key(data['prompt'])}）"
     chosen = {c[0]: c[1] for c in todo if c[0] != "all"}
     every = next((c[1] for c in todo if c[0] == "all"), None)
     picks, results = [], []
     for n in sorted(chosen):
-        if n > len(cards):
+        if str(n) not in numbers:
             results.append({"n": n, "status": "error", "error": f"there is no gated card {n}"})
+        elif numbers[str(n)][0] not in waiting:
+            results.append({"n": n, "status": "error", "event_id": numbers[str(n)][0],
+                            "error": f"gated card {n} is no longer waiting for review"})
         else:
             picks.append((n, chosen[n]))
     if every:
-        picks += [(n, every) for n in range(1, len(cards) + 1) if n not in chosen and str(n) not in used]
-    decisions = [{"event_id": cards[n - 1]["event_id"], "decision": action, "digest": cards[n - 1]["review_digest"],
-                  "why": why} for n, action in picks]
+        picks += [(int(n), every) for n in sorted(numbers, key=int) if int(n) not in chosen and n not in used
+                  and numbers[n][0] in waiting]
+    decisions = [{"event_id": numbers[str(n)][0], "decision": action, "digest": numbers[str(n)][1], "why": why}
+                 for n, action in picks]
     reply = pool.dispatch("review", config["repo"], context, {"decisions": decisions}) if decisions else {}
     by_event = {r["event_id"]: r for r in reply.get("results", [])}
     done = set()
     for n, action in picks:
-        row = by_event[cards[n - 1]["event_id"]]
+        row = by_event[numbers[str(n)][0]]
         results.append({"n": n, "decision": action, **row})
         if row["status"] not in {"error", "stale", "needs-review"}:
             done.add(str(n))
-    if every:
-        done.add("all")
+    if every and all(str(n) in done for n, _ in picks if n not in chosen):
+        done.add("all")  # a card "all" failed on stays open for a retry, as a numbered one does
     data["used"] = sorted(used | done)
     _save(path, data)
     out = {"version": reply.get("version", plan["version"]), "prompt": _key(data["prompt"]),
            "results": sorted(results, key=lambda r: r["n"]),
            "ok": all(r["status"] not in {"error", "stale", "needs-review"} for r in results)}
-    if reply.get("push"):
+    if reply.get("push") == "queued":
+        # Owner decision E: push now that review released the pool lock; decide runs without --repo, so it pushes
+        # itself, as distill-submit does. A failure keeps the commit and the push-due marker for a retry.
+        out["push"] = worker.push(config, time.time()) or reply["push"]
+    elif reply.get("push"):
         out["push"] = reply["push"]
     return out
 

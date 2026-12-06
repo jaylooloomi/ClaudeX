@@ -427,13 +427,14 @@ def main(argv=None):
             result = dispatch(opts.action, repo, context, args)
         if report is not None:
             result["inbox"] = report
-        if isinstance(result, dict) and result.get("push") == "queued":
+        if isinstance(result, dict) and result.get("push") == "queued" and repo is not None:
             # Owner decision E: push the new commit now that the action has released the writer lock. A failure
             # keeps the commit and the push-due marker for the worker or sync-due; only the status is shown.
+            # Actions without --repo (decide, distill-submit) push themselves through worker.push.
             from .repository import push_due
             try:
                 result["push"] = push_due(repo)["status"]
-            except (ValueError, OSError):
+            except (ValueError, OSError, TypeError, KeyError):
                 pass
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:

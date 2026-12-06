@@ -16,7 +16,10 @@
   ```
 
   - 回 `synchronized`：說「已推上 GitHub @<version 前 7 碼>」。
-  - 回 `queued` 或 `waiting` 且 `code` 是 `offline`：連不上遠端，commit 都還在本機，之後會自動重試。請使用者確認網路或 GitHub 登入。
+  - 回 `queued` 或 `waiting`（`code` 是 `offline`、`push-failed`、`remote-moved`，或 `waiting` 時沒有 `code`）：commit 都還在本機，之後會自動重試。說「已存在本機，稍後自動推送」。
+    - `offline`：連不上遠端，請使用者確認網路。
+    - `push-failed`：多半是 GitHub 登入；請擁有者在一般 PowerShell 跑一次 `git push`，讓 Git 認證視窗出現。
+    - `remote-moved`：遠端在推送時剛好變了，之後會自動重試。
   - 回 `held`，`code` 是 `merge-conflict`：遠端有相關的變更，要擁有者決定。照第 3 節跑一次 `sync` 拿到錯誤原文，照第 4 節說明，不要自己改檔或重試。其他 `held` 代碼（`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`）也一樣照實說明，交給擁有者處理。
   - 回 `local-only`：沒有設遠端，走第 2 節。
   - 回 `busy`：另一個寫入正在進行，稍後再跑一次。

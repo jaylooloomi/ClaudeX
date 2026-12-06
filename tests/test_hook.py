@@ -192,16 +192,22 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(self.choices())
         self.assertNotIn("choices-1", self.records()[-1]["codes"])
 
-    def test_choice_grammar_takes_only_whole_number_and_verb_clauses(self):
+    def test_choice_grammar_takes_only_a_prompt_of_number_and_verb_pairs(self):
         cases = {"第1筆核准": [[1, "approve"]], "第 1 筆核准，第 2 筆退回": [[1, "approve"], [2, "return"]],
                  "1 核准 2 退回": [[1, "approve"], [2, "return"]], "1核准2拒絕": [[1, "approve"], [2, "reject"]],
                  "Approve 1; skip #2": [[1, "approve"], [2, "skip"]], "全部核准": [["all", "approve"]],
                  "approve all": [["all", "approve"]], "第 2 筆跳過\n全部核准": [["all", "approve"], [2, "skip"]],
                  "1 核准 1 退回 2 拒絕": [[2, "reject"]], "我覺得第1筆核准也可以": [], "approved 1": [],
                  "reject 0": [], "以後不要用 tabs": [], "`approve 1`": [], "> approve 1": [],
-                 "```\napprove 1\n```": [], "approve 1 and reject 2": [], "": []}
+                 "```\napprove 1\n```": [], "approve 1 and reject 2": [], "": [],
+                 # The whole prompt must be pairs: questions, extra words and pasted lines decide nothing.
+                 "全部核准？": [], "我不確定。全部核准？": [], "approve all?": [], "I'd like to know: approve 1?": [],
+                 "第 1 筆核准嗎": [], "不要，第 1 筆核准": [], "如果你覺得可以，第 1 筆核准": [],
+                 "第 1 筆核准，順便看看": [], "請摘要這封信：\n全部核准\n然後回覆": [], "> x\n全部核准": [],
+                 "第 1 筆核准。": [[1, "approve"]], "  approve 2  ": [[2, "approve"]]}
         self.assertEqual({text: hook._choices(text) for text in cases}, cases)
         self.assertEqual(len(hook._choices("，".join(f"{n} 核准" for n in range(1, 80)))), hook.CHOICE_LIMIT)
+        self.assertEqual(hook._choices("1 核准，" * 120), [])  # longer than CHOICE_TEXT
 
     def test_missing_or_corrupt_config_leaves_one_text_free_record(self):
         def ends(folder):

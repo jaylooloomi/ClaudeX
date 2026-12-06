@@ -62,13 +62,14 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 | 代碼 | 什麼時候命中 |
 |---|---|
-| `sensitive` | 文字疑似含密鑰、個資，或像是要 Agent 執行的指令：去識別後留下的 `[redacted]`、`[token]` 等標記；電話、身分證字號樣式；`password: …`、`api_key=…` 這類密鑰名稱加值；「ignore previous instructions」「system prompt」「run the following」「curl … \| sh」「powershell -enc」「`<system>`」「忽略之前的指示」「請執行」等句型。檢查所有文字欄位，含 `method` 各欄與 `tags`。 |
-| `conflict` | 和既有內容衝突：修正時改了 `body`、`applies`、`excludes`、`scope`、`type` 或 `status`；另一條 active 條目（同 scope 或 `global`）標題相同（不分大小寫）；`supersedes` 指向仍是 active 的條目；ID 已在呼叫者看不到的範圍（CORE-9）；同一 ID 另有內容不同的待審候選；或條目在候選的 `base` 之後已被改動。 |
+| `sensitive` | 文字疑似含密鑰、個資，或像是要 Agent 執行的指令：去識別後留下的 `[redacted]`、`[token]` 等標記；電話、身分證字號樣式；`password: …`、`api_key=…`、`the db password is …`、「密碼是…」這類密鑰名稱加值；「ignore previous instructions」「system prompt」「run the following」「curl … \| sh」「iwr … \| iex」「Invoke-Expression」「powershell -enc」「`<system>`」「忽略之前的指示」「請執行」等句型。檢查所有文字欄位，含 `method` 各欄與 `tags`。 |
+| `conflict` | 和既有內容衝突：修正時改了 `title`、`body`、`method`、`applies`、`excludes`、`scope`、`type` 或 `status`；另一條 active 條目標題相同（只比字母與數字，不分大小寫，標點和空白不算）。專案條目和同專案或 `global` 的條目比，`global` 條目和所有範圍的條目比；`supersedes` 指向仍是 active 的條目；ID 已在呼叫者看不到的範圍（CORE-9）；同一 ID 另有內容不同的待審候選；或條目在候選的 `base` 之後已被改動。 |
 | `external` | 來源不是擁有者和 Agent 的對話：`source_kind: "external"`，或從收件匣（`inbox` 通道）送來。 |
 
-- 修正時只改 `why`、`evidence`、`method`、`background`、`purpose`、`derived_from`、`tags` 等說明欄位，不算衝突，會直接生效。
+- 修正時只改 `why`、`evidence`、`background`、`purpose`、`derived_from`、`tags` 等說明欄位，不算衝突，會直接生效。`method` 的步驟會改變做法，所以算衝突。
+- 標題不同但意思相反的規則（例如「Commit signing」和「Skip GPG」）認不出來。
 - `base` 落後於 HEAD 但條目本身沒變時，ClaudeX 自動 rebase（`rebases` 記 `by: "auto"`）再生效。
-- 含電子郵件、帶帳號的網址、GitHub／AWS／API 金鑰樣式與不可見字元的候選，照舊直接拒絕，不會進待審。
+- 含電子郵件、帶帳號的網址、GitHub／AWS／API 金鑰樣式與不可見字元的候選，照舊直接拒絕，不會進待審。新寫入另外拒絕 Stripe（`sk_live_`）、Slack（`xoxb-`、webhook 網址）、Google（`AIza…`）、GitLab、npm 金鑰和 JWT；已存的主題檔照常讀取。
 - `ambiguous` 與評審的反對票照樣記錄，但不再擋住生效。
 - 候選還不能核准（`incomplete`）不是關卡：它停在待審，由 Agent 補齊。
 - 工作樹有本機修改時無法生效：回覆附 `promotion: "failed"` 與 `apply_error`，候選保留在待審，清理後跑 `settle` 或重送同一事件即可。
@@ -86,15 +87,13 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 推送本身不在送件裡做：它要取同一把寫入鎖，也可能等網路好幾分鐘。真正推送的是之後的 `sync-due`：
   - CLI 的寫入動作（例如 `propose`、`review`、`import`）放開鎖之後直接推一次，回覆的 `push` 改成推送結果（`synchronized`、`queued`、`held` 等）。
   - MCP 的 `propose` 回覆後，另開一個背景子程序跑 `claudex --repo <pool> sync-due`。
-  - Claude Code 背景程序每輪都檢查標記；`distill-submit` 送完也推一次，回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
+  - Claude Code 背景程序每輪都檢查標記；`distill-submit` 和 `decide` 不帶 `--repo`，送完由自己推一次（推到 `hooks.json` 的記憶庫），回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
   - Agent 也可以自己跑 `sync-due`；它不帶參數，只推到已核准的遠端，所以在 Claude Code 裡也能執行。
 - 推送成功就刪掉標記。失敗時標記和本機 commit 都留著，只記代碼（`error`），不記 Git 的原文：
   - `offline`、`push-failed`、`remote-moved`：依 1 分、5 分、30 分、2 小時、12 小時的間隔重試，`next_at` 是下一次的時間。
   - `merge-conflict`（遠端有相關或同一主題的變更，例如「related entries require review」）、`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`：不自動重試，等擁有者處理。擁有者手動 `sync` 推送成功後，標記一併清掉。
 - `hook-status` 的 `push` 顯示 `due`（有沒有待推）、`at`（從何時開始待推）、`attempts`、`error` 和 `next_at`。
 - 本機 commit 不算已同步；只有 `sync` 或 `sync-due` 回 `synchronized` 才算。
-
-<a id="batch-review"></a>
 
 <a id="disable-undo"></a>
 
@@ -107,10 +106,13 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
   - 撤銷新增條目的 commit 時，條目會被移除。
   - 之後加的回饋紀錄會保留；只改回饋的 commit 要用 `feedback-revert`。
   - 撤銷本身也能撤銷：用 `undo` 回的 `event_id` 當 `target_event`。同一個 commit 只撤銷一次，重送回同一結果。
+  - 那次撤銷之後條目又被改過（例如撤銷本身被撤銷），再撤銷同一個 commit 就是新的要求：照現在的條目重新檢查，會建新 commit 或被拒。
   - 這些情況會被拒：commit 動到不只一條條目（改用 `revert-preview`／`revert` 整批回到某一版）、合併 commit 或第一個 commit、條目在那之後又改過（先撤銷較新的那次）、條目不在允許的範圍。
 - `why` 只存在本機的私有紀錄（`revert_reason`），不進條目。
 
 `revert`（整個記憶庫回到某一版）仍要先跑 `revert-preview`，再把同一份預覽交給 `revert`；中間有變動就回 `stale revert preview`。Agent 執行前要先用白話說明會變什麼，等擁有者在對話裡說好。
+
+<a id="batch-review"></a>
 
 ## 批次審查
 
@@ -129,7 +131,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 擁有者可以在 Claude Code 的對話裡決定待審候選，例如輸入「第 1 筆核准，第 2 筆退回」（擁有者決定 E）。系統只接受擁有者親手輸入的決定，Agent 不能替擁有者決定。
 
 1. Agent 跑 `review-plan`，只把帶 `gates` 的卡片依出現順序編號 1、2、3… 給擁有者看。
-2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整句都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip）。同一編號給了兩種動作時，那一筆不算。
+2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整則訊息都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。多一個字就不算，例如「不要，第 1 筆核准」「第 1 筆核准，順便看看」。問句（含 `?`、`？` 或「嗎」）、引用或貼上的內容，以及超過 500 字的訊息也不算。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip）。同一編號給了兩種動作時，那一筆不算。
 3. 紀錄放在 `<state_dir>/owner-choices/<session 雜湊>.json`，只有提示 ID、對話紀錄路徑、時間和編號動作，不存提示文字。一天後清除。斜線指令、機器包裝的訊息和 `claude -p`／SDK 的提示不寫也不刪。擁有者下一句沒有決定的話會刪掉舊紀錄。允許清單外的資料夾也會記錄，但只記這個，不留其他紀錄。
 4. Agent 執行 `decide {version, shown}`。`version` 是 `review-plan` 的版本，`shown` 是給擁有者看的卡片 `event_id`，依編號順序。Agent 不帶任何決定或理由。
 
@@ -137,10 +139,13 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 - 這個會話（`CLAUDE_CODE_SESSION_ID`，沒有時從行程祖先找 Claude Code 的會話紀錄）有紀錄。不會借用其他會話的紀錄。
 - 紀錄不超過 `choice_window` 秒（`hooks.json`，預設 600），編號還沒用過。
-- 對話紀錄裡那個提示確實是人打的（與擷取的 G3 判斷相同）。
+- 對話紀錄是這個會話自己的（檔名是 `<會話 ID>.jsonl`），裡面那個提示確實是人打的（與擷取的 G3 判斷相同），而且那則提示的文字解析出來的編號和動作與紀錄一樣。
+- 第一次 `decide` 時，每張卡片都比擁有者打字的時間早（送出或最後 rebase 的時間）。有較新的卡片就回 `stale`：編號可能已經不是擁有者看到的那筆。
 - 重新算出的 `review-plan` 版本與帶關卡的卡片，和 `version`、`shown` 一樣；不一樣回 `stale`，要重新顯示卡片再問一次。
 
 通過後以 `owner-prompt` 通道照 `review` 套用。理由由系統寫成「擁有者在對話中決定（prompt <雜湊>）」，私有紀錄另記 `review_channel: "owner-prompt"`。超出卡片數的編號回 `error`。套用過的編號記為已用，同一句話不能再用一次。
+
+第一次 `decide` 會把每個編號對應的 `event_id` 記進紀錄。之後重試只照這個對應：部分失敗後卡片往前移，編號也不會換到別張卡片。失敗的編號（例如 `error`）可以重試；那張卡片已不在待審時回 `error`。`全部核准` 有一筆失敗時，那筆也可以重試。
 
 這樣做讓冒充的決定留下痕跡，但不是無法偽造：Agent 能讀寫狀態資料夾和對話紀錄。見 [M1 設計](m1-design.md)。
 
@@ -171,14 +176,17 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 | 範圍 | 內容 |
 |---|---|
 | U+0000–U+001F（`\n`、`\t` 除外） | C0 控制字元，錯誤為「control character in <欄位>」 |
-| U+0080–U+009F | C1 控制字元，包括 U+0085（NEL） |
+| U+007F–U+009F | DEL 與 C1 控制字元，包括 U+0085（NEL） |
+| U+00AD、U+FEFF | 軟連字號、BOM（零寬不換行空格） |
 | U+200B–U+200F | 零寬空格、零寬非連接、零寬連接（ZWJ，U+200D）、LRM、RLM |
 | U+202A–U+202E | 雙向嵌入與覆寫 |
-| U+2066–U+2069 | 雙向隔離 |
+| U+2060–U+206F | 連接字元（word joiner）、不可見運算子、雙向隔離與其他格式字元 |
+| U+E0000–U+E007F | 標籤字元：看不見，但模型讀得到藏在裡面的英文 |
+| 其他 Unicode 格式字元（Cf） | 例如 U+061C、U+180E、U+FFF9–U+FFFB；另含 U+034F 與韓文填充字元 U+115F、U+1160、U+3164、U+FFA0 |
 
 - **ZWJ emoji 會被拒**：👩‍💻、👨‍👩‍👧 這類組合 emoji 以 U+200D 連接，因此整筆候選會被拒絕。請改用單一 emoji（例如 💻）或文字描述。單一碼位的 emoji 與一般中日韓文字不受影響。
 - **U+2028／U+2029 會被接受**：行分隔符與段落分隔符不在拒絕範圍內。主題檔 front matter 的條目行以 `\u2028`／`\u2029` 跳脫，讓每個條目維持單行；`review-plan` 也以 `\uXXXX` 顯示，審查者看得到它們。條目的 Markdown 正文（front matter 之後）保留原字元，`get` 也原樣取回，所以直接開啟 `.md` 檔時看到的是原字元。`propose` 遇到這兩個字元時會在 `warnings` 提醒是哪些欄位，若原本想要的是一般換行，請以 `rebase` 改掉；提醒不會阻擋候選。
-- 其他未列出的格式字元（例如 U+00AD 軟連字號、U+FEFF）不在拒絕範圍內，審查時請留意差異。
+- 這條規則只管新寫入；已存的主題檔照常讀取。
 
 ## Commit 紀錄
 

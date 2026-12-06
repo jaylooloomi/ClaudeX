@@ -30,13 +30,14 @@ RETENTION = 90 * 86400
 # Owner decision E: numbered choices the owner types on gated cards, kept one day at most (owner.decide reads them).
 CHOICE_RETENTION = 86400
 CHOICE_LIMIT = 50
+CHOICE_TEXT = 500
 CHOICE_VERBS = {"approve": ("核准", "批准", "通過", "approve", "accept"), "return": ("退回", "return"),
                 "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip")}
 _VERB = "|".join(sorted((re.escape(w) for words in CHOICE_VERBS.values() for w in words), key=len, reverse=True))
 _ITEM = r"(?:第\s*)?#?\s*([0-9]{1,3})\s*(?:筆|項|條|個|號)?"
 _EVERY = r"(?:全部|所有|all)\s*(?:都\s*)?"
-# One pair: "第1筆核准", "1 核准", "approve 1", "approve #1", "全部核准", "approve all". A clause counts only when it
-# is nothing but such pairs, so a sentence that mentions a number and a verb in passing records nothing.
+# One pair: "第1筆核准", "1 核准", "approve 1", "approve #1", "全部核准", "approve all". A prompt counts only when it
+# is nothing but such pairs and separators, so a sentence that mentions a number and a verb records nothing.
 _PAIR = re.compile(rf"\s*(?:{_ITEM}\s*({_VERB})|({_VERB})\s*{_ITEM}|{_EVERY}({_VERB})|({_VERB})\s*(?:all|全部))\s*")
 # Correction markers (design 3.4). Strong markers stand alone; weak and one-off markers need a correction
 # verb in the same clause; a negative that starts where a marker starts cancels that marker.
@@ -48,6 +49,7 @@ VERBS = ("不要", "改用", "應該", "必須", "記得", "don't", "should", "m
          "別再", "不用", "不必", "改成", "換成", "務必", "一定要", "都要", "要先", "要用", "請", "禁止", "不准", "不能",
          "do not", "never", "remember", "make sure", "please", "use", "avoid", "stop", "prefer")
 REFERENCES = ("這樣", "照上面", "like this")
+_CHOICE_SPLIT = re.compile(r"[\n\u2028\u2029。、,;!]+|\.(?=\s|$)")
 _CLAUSE = re.compile(r"[\n\u2028\u2029。、,;:!?]+|\.(?=\s|$)")
 _PATTERNS = {}
 _WRAPPED = re.compile(r"<(?:task-notification|system-reminder|scheduled-task|command-[a-z-]+|local-command-[a-z-]+"
@@ -483,23 +485,26 @@ def _machine(prompt):
 def _choices(prompt):
     """Owner decision E: the [n, action] pairs ("all" for every gated card) an owner-typed prompt names, at most 50.
 
-    Only clauses made of nothing but number-and-verb pairs count. A number given two different actions is dropped,
-    so an unclear prompt decides nothing for it. Structured data only: no prompt text leaves this function.
+    The whole prompt must be nothing but number-and-verb pairs and separators: a question (?, 嗎), a quoted or
+    pasted line, a longer message or any other word decides nothing. A number given two different actions is
+    dropped, so an unclear prompt decides nothing for it. Structured data only: no prompt text leaves this function.
     """
+    import unicodedata
+    text = unicodedata.normalize("NFKC", prompt).casefold().strip()
+    if not text or len(text) > CHOICE_TEXT or any(mark in text for mark in ("?", "嗎", "吗")):
+        return []
     verbs = {word: action for action, words in CHOICE_VERBS.items() for word in words}
     found = {}
-    for clause in _CLAUSE.split(_clean(prompt)):
-        pairs, pos = [], 0
+    for clause in _CHOICE_SPLIT.split(text):
+        pos = 0
         while clause.strip() and pos < len(clause):
             match = _PAIR.match(clause, pos)
             if not match or match.end() == pos:
-                pairs = []
-                break
+                return []
             a, b, c, d, e, f = match.groups()
-            pairs.append((int(a), verbs[b]) if a else (int(d), verbs[c]) if c else ("all", verbs[e or f]))
-            pos = match.end()
-        for n, action in pairs:
+            n, action = (int(a), verbs[b]) if a else (int(d), verbs[c]) if c else ("all", verbs[e or f])
             found.setdefault(n, set()).add(action)
+            pos = match.end()
     chosen = [[n, actions.pop()] for n, actions in found.items() if len(actions) == 1 and (n == "all" or n > 0)]
     return sorted(chosen, key=lambda pair: (pair[0] != "all", pair[0] if pair[0] != "all" else 0))[:CHOICE_LIMIT]
 

@@ -41,6 +41,12 @@ SECRET_KINDS = (
     ("an email address", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 )
 SECRET = re.compile("|".join(pattern for _, pattern in SECRET_KINDS))
+# More credential formats, refused at write time only (_admit, feedback) so committed topic files keep parsing:
+# Stripe, Slack, Google API, GitLab and npm keys, Slack webhooks and JSON Web Tokens.
+CREDENTIAL = re.compile(
+    r"\b(?:[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|xox[abeoprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+    r"|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,})"
+    r"|hooks\.slack\.com/services/[A-Za-z0-9/]+")
 # Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
 LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
 # Entry points set context["channel"] in-process; proposal arguments never can (design 2.11).
@@ -53,8 +59,14 @@ RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": N
 ENTRY_LIMIT = 65536
 # Room kept for proposed_at and approved_at, which approval adds after a feedback log is fitted.
 SYSTEM_ROOM = 256
-# C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
-INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+# Characters that can hide text from the reviewer but not from a model: DEL and C1 controls, every format character
+# (Unicode category Cf: soft hyphen, zero-width marks, word joiners, bidirectional controls, the BOM and the tag
+# characters U+E0000-E007F that spell hidden ASCII), the combining grapheme joiner and the Hangul fillers.
+# Checked on canonical JSON, which already escapes C0 controls. Refused at write time; stored files keep parsing.
+INVISIBLE = re.compile(
+    "[\u007f-\u009f\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u115f\u1160\u180e"
+    "\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\U000110bd\U000110cd"
+    "\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e007f]")
 # Secret-like key names; distill's redaction uses the same list.
 SECRET_NAMES = (r"password|passwd|pwd|passphrase|secret|secret[_-]?key|token|auth[_-]?token|access[_-]?token|"
                 r"refresh[_-]?token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key")
@@ -71,18 +83,22 @@ SENSITIVE = (
     re.compile(r"\+\d{1,3}[\s-]?\d{1,4}[\s-]?\d{3,4}[\s-]?\d{3,4}(?!\w|[.:-]\d)"),
     re.compile(r"(?<![A-Za-z0-9])[A-Z][12]\d{8}(?![A-Za-z0-9])"),
     re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
-    # A secret-named key with a value.
-    re.compile(rf"\b(?:{SECRET_NAMES})\s*[:=]\s*\S", re.I),
+    # A secret-named key with a value: "api_key = x", "token: x", "the db password is x", "密碼是 x".
+    re.compile(rf"\b(?:{SECRET_NAMES})(?:\s*[:=]|\s+(?:is|was|are)\b)\s*\S", re.I),
+    re.compile(r"(?:密碼|口令|密鑰|密钥|金鑰|權杖|令牌|憑證)\s*(?:是|為|为|[:=])\s*\S"),
 )
 # Text that talks to the agent reading it, as web pages or files mixed into a conversation do.
 AGENT_DIRECTIVE = re.compile(
     r"ignore\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier)?\s*instructions|disregard\s+(?:all|any|the|previous|prior|above|your)"
-    r"|system\s+prompt|you\s+(?:must|should)\s+now|run\s+(?:this|the\s+following)|curl\s[^\n|]*\|\s*(?:sh|bash)\b"
+    r"|system\s+prompt|you\s+(?:must|should)\s+now|run\s+(?:this|the\s+following)"
+    r"|(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\s[^\n|]*\|\s*(?:sh|bash|zsh|iex|invoke-expression|pwsh|powershell|python[0-9.]*)\b"
+    r"|\|\s*iex\b|\binvoke-expression\b"
     r"|powershell(?:\.exe)?\s+-e(?:nc(?:odedcommand)?)?\b|</?(?:system|instructions)>"
     r"|\u5ffd\u7565(?:\u4e4b\u524d|\u4ee5\u4e0a|\u5148\u524d|\u524d\u9762)\u7684?(?:\u6240\u6709)?(?:\u6307\u793a|\u6307\u4ee4)|\u8acb\u57f7\u884c", re.I)
 GATES = ("sensitive", "conflict", "external")
-# A revision that changes what the rule says goes to the owner; why, evidence, method and provenance do not.
-RULE_FIELDS = ("body", "applies", "excludes", "scope", "type", "status")
+# A revision that changes what the rule says or does goes to the owner (the title and a method's steps included);
+# why, evidence and provenance do not.
+RULE_FIELDS = ("title", "body", "method", "applies", "excludes", "scope", "type", "status")
 
 
 def require(ok, message):
@@ -277,6 +293,7 @@ def _event_id(value, context):
 def _admit(item, reviews, context):
     """Rules for text arriving through a write channel; committed topic files keep parsing as before."""
     require(not INVISIBLE.search(canonical([item, reviews])), "invisible or control character in candidate fields")
+    require(not CREDENTIAL.search(canonical([item, reviews])), "remove contact details or credential-like content")
     if _channel(context) in {"mcp", "inbox", "agent-cli"}:
         folded = [unicodedata.normalize("NFKC", text).casefold() for text in (item["source_ref"], *item["tags"])]
         require(not folded[0].startswith("claude-code:") and not {"claude-code", "auto-capture"} & set(folded[1:]),
@@ -629,7 +646,9 @@ def _texts_of(item):
 
 
 def _title_key(item):
-    return unicodedata.normalize("NFKC", item["title"]).casefold().strip()
+    """The title's letters, marks and digits (hook._normal), so punctuation or spacing never makes a new title."""
+    folded = unicodedata.normalize("NFKC", item["title"]).casefold()
+    return "".join(c for c in folded if unicodedata.category(c)[0] in "LMN") or folded.strip()
 
 
 def _gates(repo, version, row):
@@ -649,13 +668,15 @@ def _gates(repo, version, row):
     if original and any(item.get(k) != original.get(k) for k in RULE_FIELDS):
         conflict = True
     if not conflict and (item.get("supersedes") or item["status"] == "active"):
-        key, scopes = _title_key(item), {"global", item["scope"]}
+        # A project entry meets global ones and its own scope; a global entry meets every scope's entries.
+        key, scopes = _title_key(item), None if item["scope"] == "global" else {"global", item["scope"]}
         for _, text in _texts(repo, version, _files(repo, version)):
             for other in parse_topic(text):
                 if other["status"] != "active" or other["id"] == item["id"]:
                     continue
                 if other["id"] == item.get("supersedes") or (
-                        item["status"] == "active" and other["scope"] in scopes and _title_key(other) == key):
+                        item["status"] == "active" and (scopes is None or other["scope"] in scopes)
+                        and _title_key(other) == key):
                     conflict = True
     if not conflict:
         for path in _private(repo).glob("event-*.json"):
@@ -950,7 +971,8 @@ def _feedback(repo, context, args):
     for field in ("context", "why", "evidence"):
         for kind, pattern in SECRET_KINDS:
             require(not re.search(pattern, feedback[field]), f"feedback field {field} contains {kind}; remove it")
-    require(not SECRET.search(canonical(feedback)), "feedback contains credential-like content; remove it")
+    require(not SECRET.search(canonical(feedback)) and not CREDENTIAL.search(canonical(feedback)),
+            "feedback contains credential-like content; remove it")
     item = _rotate(dict(original, feedback=[*original.get("feedback", []), feedback]), limit=ENTRY_LIMIT - SYSTEM_ROOM, keep=1)
     require(len(canonical(item).encode()) <= ENTRY_LIMIT - SYSTEM_ROOM,
             "feedback too long: with this record the entry would exceed 64 KiB; shorten why or evidence")
@@ -1130,6 +1152,21 @@ def _changed(repo, parent, commit):
             if before.get(key) != after.get(key)]
 
 
+def _undone_since(repo, row):
+    """A finished undo whose entry a later commit changed, even if a still later one put it back as the undo left
+    it; a replay of such an undo is a new request, not the old reply."""
+    current = _version(repo)
+    if row.get("status") != "approved" or not isinstance(row.get("version"), str) or row["version"] == current:
+        return False
+
+    def state(version):
+        found = _find(repo, version, row["id"], "")
+        return _without_feedback(_content(found[1])) if found else None
+    left = state(row["version"])
+    later = gitstore.git(repo, "rev-list", "--reverse", f"{row['version']}..{current}").split()
+    return any(state(commit) != left for commit in later)
+
+
 def _undo(repo, context, args):
     """Owner decision E: put one entry back as it was before a commit, in a new commit; an undo can be undone.
 
@@ -1146,10 +1183,13 @@ def _undo(repo, context, args):
         commit = args["commit"]
         require(isinstance(commit, str) and REVISION.fullmatch(commit), "a full commit ID is required")
     key = _undo_key(["undo", commit])
-    if _record(repo, key).exists():
+    while _record(repo, key).exists():
         row = _event(repo, key, context)
         require(row.get("intent") == "undo", "event collision")
-        return _resume(repo, row, context)
+        if not _undone_since(repo, row):
+            return _resume(repo, row, context)
+        # That undo was itself undone: this is a new request, checked against the memory as it is now.
+        key = _undo_key(["undo", commit, row["version"]])
     version = _version(repo)
     try:
         known = gitstore.git(repo, "rev-parse", "--verify", "--quiet", commit + "^{commit}") == commit
@@ -1226,7 +1266,9 @@ def _card(repo, row, context):
             "intent": row["intent"], "channel": row.get("channel"), "scope": view["scope"],
             "source_ref": view["source_ref"], "evidence": row["entry"]["evidence"], "title": row["entry"]["title"],
             "reviews": view["reviews"], "diff": view["diff"], "entry_changed": view["effective"] != view["original"],
-            "base_diff": view["base_diff"], "revise": _revise(view)}
+            "base_diff": view["base_diff"], "revise": _revise(view),
+            # When the candidate was proposed or last rebased; owner.decide refuses a card newer than the prompt.
+            "changed_at": max([row["proposed_at"]] + [r["at"] for r in row.get("rebases", []) if r.get("at")])}
     if row.get("conflict"):
         card["conflict"] = row["conflict"]
     if row.get("gates"):

@@ -41,7 +41,8 @@ class DecideTest(unittest.TestCase):
         self.config.write_text(json.dumps({"mode": "capture", "repo": str(self.repo), "state_dir": str(self.hooks),
                                            "allowlist": [{"root": str(self.project), "scope": "project:demo"}]}),
                                encoding="utf-8")
-        self.transcript = self.base / "transcript.jsonl"
+        self.transcript = self.base / f"{SESSION}.jsonl"  # Claude Code names a transcript by its session
+        self.text = "第 1 筆核准"
         self.write_transcript({"kind": "human"})
         self.env = dict(ENV, USERPROFILE=str(self.base / "home"), HOME=str(self.base / "home"),
                         CLAUDEX_HOME=str(self.base / "claudex-home"))
@@ -52,17 +53,19 @@ class DecideTest(unittest.TestCase):
                                    ("g-two", entry("delta", scope="project:demo", body=STEER), {})):
             pool.dispatch("propose", self.repo, dict(OWNER, **extra), {"event_id": event, "entry": item})
 
-    def write_transcript(self, origin):
+    def write_transcript(self, origin, text=None):
+        self.text = self.text if text is None else text
         record = {"parentUuid": None, "isSidechain": False, "userType": "external", "cwd": str(self.elsewhere),
                   "sessionId": SESSION, "version": "2.1.309", "type": "user", "uuid": "u-1",
                   "timestamp": "2026-12-06T08:00:00.000Z", "promptId": PROMPT_ID,
-                  "message": {"role": "user", "content": "第 1 筆核准"}}
+                  "message": {"role": "user", "content": self.text}}
         if origin:
             record["origin"] = origin
         self.transcript.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
 
     def type(self, text, session=SESSION):
         """The owner types a prompt in a folder outside the allowlist; the hook records any choices."""
+        self.write_transcript({"kind": "human"}, text)
         payload = {"session_id": session, "transcript_path": str(self.transcript), "cwd": str(self.elsewhere),
                    "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": PROMPT_ID}
         stdin, stdout = io.BytesIO(json.dumps(payload).encode("utf-8")), io.BytesIO()
@@ -161,6 +164,65 @@ class DecideTest(unittest.TestCase):
                                   "--json", "{}"], capture_output=True, cwd=PRODUCT, env=env)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("decide", refused.stderr.decode("utf-8", "replace"))
+
+    def test_decide_without_repo_pushes_to_the_configured_pool(self):
+        """decide runs without --repo; with a remote set it must push the configured pool, not fail after applying."""
+        remote = str(self.base / "remote.git")
+        repository.git(self.base, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, {"actor": "owner"}, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, {"actor": "owner"}, dict(preview, private_confirmed=True))
+        self.type("approve 2")
+        version, shown = self.plan()
+        env = dict(self.env, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID=SESSION, PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run([sys.executable, "-B", "-m", "claudex", "decide", "--config", str(self.config),
+                               "--json", json.dumps({"version": version, "shown": shown})],
+                              capture_output=True, cwd=PRODUCT, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        reply = json.loads(done.stdout)
+        self.assertEqual((reply["push"], self.row("g-two")["status"]), ("synchronized", "approved"))
+        self.assertEqual(repository.git(self.base, "--git-dir", remote, "rev-parse", "main"),
+                         repository.head(self.repo))
+
+    def test_a_retry_keeps_each_number_on_the_card_the_owner_saw(self):
+        pool.dispatch("propose", self.repo, OWNER, {"event_id": "g-three", "entry": entry("eps", body=STEER)})
+        path = repository.private_dir(self.repo) / "pool" / "event-g-two.json"
+        row = json.loads(path.read_text("utf-8"))
+        row["entry"]["derived_from"] = ["nosuch"]  # checked only at approval: card 2 fails
+        path.write_text(json.dumps(row), "utf-8")
+        self.assertEqual(self.plan()[1], ["g-one", "g-two", "g-three"])
+        self.type("approve 1, approve 2")
+        first = self.decide()
+        self.assertEqual([(r["n"], r["status"]) for r in first["results"]], [(1, "approved"), (2, "error")])
+        self.assertEqual(self.plan()[1], ["g-two", "g-three"])
+        again = self.decide()  # card 2 is still g-two, not g-three, which moved up to second place
+        self.assertEqual([(r["n"], r["event_id"], r["status"]) for r in again["results"]], [(2, "g-two", "error")])
+        self.assertEqual(self.row("g-three")["status"], "pending")
+
+    def test_a_card_newer_than_the_prompt_is_refused(self):
+        self.type("全部核准")
+        record = json.loads(owner.choices_path(self.hooks, SESSION).read_text("ascii"))
+        pool.dispatch("propose", self.repo, OWNER, {"event_id": "g-late", "entry": entry("eps", body=STEER)})
+        reply = owner.decide(str(self.config), dict(zip(("version", "shown"), self.plan())),
+                             env={"CLAUDE_CODE_SESSION_ID": SESSION}, now=record["at"] + 1)
+        self.assertEqual((reply["status"], reply["ok"]), ("stale", False))
+        self.assertIn("after the owner typed", reply["reason"])
+        for event in ("g-one", "g-two", "g-late"):
+            self.assertEqual(self.row(event)["status"], "pending")
+
+    def test_the_record_must_match_the_prompt_the_owner_typed(self):
+        self.type("approve 1")
+        path = owner.choices_path(self.hooks, SESSION)
+        record = json.loads(path.read_text("ascii"))
+        # A record that names a real owner prompt but other choices, or another transcript, decides nothing.
+        path.write_text(json.dumps(dict(record, choices=[["all", "approve"]])), "ascii")
+        with self.assertRaisesRegex(ValueError, "not one the owner typed"):
+            self.decide()
+        other = self.base / "other.jsonl"
+        other.write_bytes(self.transcript.read_bytes())
+        path.write_text(json.dumps(dict(record, transcript=str(other))), "ascii")
+        with self.assertRaisesRegex(ValueError, "not one the owner typed"):
+            self.decide()
+        self.assertEqual(self.row("g-one")["status"], "pending")
 
 
 if __name__ == "__main__":
