@@ -29,7 +29,8 @@ ANSWERS = {
                                          domains=[], title="Commit messages in English",
                                          body="Write every commit message in English.",
                                          why="The owner asked for it as a standing rule.", applies="all commits",
-                                         excludes="", evidence_note="Stated by the owner."),
+                                         excludes="", evidence_note="Stated by the owner.",
+                                         basis="owner-decision"),
 }
 BODY = """
 kind = next(line.split(":", 1)[1].strip() for line in stdin.splitlines() if line.startswith("Job kind:"))

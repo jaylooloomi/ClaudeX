@@ -26,7 +26,7 @@ REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
 METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
 OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains",
-            "background", "purpose", "derived_from", "basis"}
+            "background", "purpose", "derived_from", "basis", "refs"}
 # Decision B (2026-12-06): where an entry was first learned and what following it achieves. Optional in the
 # schema so stored entries keep parsing; _submit requires both for a new ID.
 PROVENANCE = ("background", "purpose")
@@ -35,6 +35,12 @@ MAX_DERIVED = 32
 # Owner condition 1 (2026-12-07, docs/pool.md#basis): what an entry rests on. Required for a new ID (_submit); an
 # entry stored without it reads by layout.basis_of. The basis never raises the trust level by itself.
 BASIS = layout.BASES
+# Owner condition 3 (2026-12-07, docs/pool.md#context-refs): project-context and progress keep only the context
+# needed plus refs to the project's authoritative documents; no second progress system. Checked for new entries
+# (_provenance); entries stored before keep parsing.
+CONTEXT_TYPES = frozenset({"project-context", "progress"})
+CONTEXT_BODY = 600
+MAX_REFS = 8
 # Trust levels (owner decisions 2026-12-07, docs/pool.md#trust): provisional is a candidate, confirmed is the owner's
 # rule (not proof that it works), verified is proven by real use. trust and disputed are what readers use;
 # trust_base (the level the last approval gave), trust_prior (what a verified entry falls back to) and trust_after
@@ -221,6 +227,11 @@ def validate(entry, stored=False):
         require(isinstance(ref["revision"], str) and REVISION.fullmatch(ref["revision"]), "pin the code commit")
         if "symbol" in ref:
             string(ref["symbol"], "symbol", maximum=200)
+    if "refs" in item:
+        refs = item["refs"]
+        require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS,
+                f"invalid refs; list 1-{MAX_REFS} authoritative documents (docs/pool.md#context-refs)")
+        item["refs"] = list(dict.fromkeys(reference(x) for x in refs))
     if "method" in item:
         require(isinstance(item["method"], dict) and set(item["method"]) == METHOD, "incomplete method")
         item["method"] = {k: string(v, k) for k, v in item["method"].items()}
@@ -243,6 +254,22 @@ def validate(entry, stored=False):
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
     require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
+
+
+def reference(value):
+    """One refs item: a project-relative path (a/b.md, optional #anchor) or a public https URL without user info or
+    query. The document stays the authority; the entry only points at it."""
+    text = string(value, "refs", maximum=512)
+    if text.startswith("https://"):
+        u = urlsplit(text)
+        require(u.hostname and not u.username and not u.password and not u.query,
+                "refs URL must be https without user info or query")
+        return text
+    path = text.split("#", 1)[0]
+    require(path and not path.startswith("/") and "\\" not in path and ":" not in path and not re.search(r"[\n\t]", path)
+            and all(p not in ("", ".", "..") for p in path.split("/")),
+            "refs must be project-relative paths (no drive, .. or backslash) or https URLs")
+    return text
 
 
 def promotable(item):
@@ -1008,9 +1035,19 @@ def _provenance(item, original):
             require(key in item, f"missing {key}")
         # Condition 1 (2026-12-07): say what the entry rests on.
         require("basis" in item, "missing basis; set it to one of " + ", ".join(BASIS) + " (docs/pool.md#basis)")
-        return
-    dropped = [key for key in (*PROVENANCE, "derived_from") if key in original and key not in item]
-    require(not dropped, f"keep {', '.join(dropped)} when revising; edit the text instead of removing it")
+    else:
+        dropped = [key for key in (*PROVENANCE, "derived_from", "refs") if key in original and key not in item]
+        require(not dropped, f"keep {', '.join(dropped)} when revising; edit the text instead of removing it")
+    if item["type"] in CONTEXT_TYPES and (original is None or original["type"] not in CONTEXT_TYPES
+                                          or "refs" in original or "refs" in item):
+        # Condition 3: a new context entry (or one following the rule) points at the project's documents; one
+        # stored before the rule without refs can still be revised or disabled.
+        require("refs" in item, f"{item['type']} needs refs: list the project's authoritative documents (relative "
+                                "paths or https URLs); the project files stay the authority (docs/pool.md#context-refs)")
+        require(len(item["body"]) <= CONTEXT_BODY,
+                f"{item['type']} body holds at most {CONTEXT_BODY} characters of necessary context; point at the "
+                "project's documents with refs and propose reusable decisions or lessons as their own entries "
+                "(docs/pool.md#context-refs)")
 
 
 def _submit(repo, context, args):

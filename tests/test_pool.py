@@ -567,6 +567,8 @@ class PoolTest(unittest.TestCase):
             args = {"type": kind, "id": "id-" + kind}
             if kind == "method":
                 args["method"] = {k: "synthetic " + k for k in pool.METHOD}
+            if kind in pool.CONTEXT_TYPES:
+                args["refs"] = ["PROGRESS.md"]  # condition 3: point at the project's own documents
             self.approved("event-" + kind, entry(**args))
         proposed = self.host_propose("incomplete", entry(type="method", id="incomplete"))
         # FU-21: propose still takes the draft but says at once that it cannot be approved yet.
@@ -1641,3 +1643,89 @@ class TrustTest(unittest.TestCase):
         for action in ("approve", "confirm", "disable", "review-plan"):
             with self.assertRaisesRegex(ValueError, "owner review required"):
                 self.act(action, self.mcp, event_id="a")
+
+
+class BoundaryTest(unittest.TestCase):
+    """Owner conditions 2 and 3 (2026-12-07): context entries point at project documents; resource keeps its use."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name) / "memory"
+        self.scopes = ["global", "project:demo"]
+        self.owner = {"actor": "owner", "channel": "owner-cli", "scopes": self.scopes}
+        self.mcp = {"actor": "host", "channel": "mcp", "scopes": self.scopes}
+        repository.dispatch("init", self.repo, self.owner, {})
+        self.addCleanup(search.forget)
+
+    def propose(self, event, item, **extra):
+        return pool.dispatch("propose", self.repo, self.mcp, {"event_id": event, "entry": item, **extra})
+
+    def context(self, **changes):
+        return entry(**dict(dict(id="demo-release", topic="release", type="project-context", scope="project:demo",
+                                 title="Release cadence", body="Releases are cut weekly; the plan lists the dates.",
+                                 basis="observed", refs=["PROGRESS.md", "docs/plan.md#release"]), **changes))
+
+    def stored(self, ident):
+        found = pool._find(self.repo, repository.head(self.repo), ident, "")
+        return found[1] if found else None
+
+    def test_context_entries_need_refs_and_a_short_body(self):
+        for kind in ("project-context", "progress"):
+            with self.assertRaisesRegex(ValueError, f"{kind} needs refs"):
+                self.propose("no-refs-" + kind, {k: v for k, v in self.context(type=kind).items() if k != "refs"})
+            with self.assertRaisesRegex(ValueError, f"{kind} body holds at most 600"):
+                self.propose("long-" + kind, self.context(type=kind, body="x" * 601))
+        self.assertEqual(self.propose("ok", self.context(body="x" * 600))["status"], "approved")
+        self.assertEqual(self.stored("demo-release")["refs"], ["PROGRESS.md", "docs/plan.md#release"])
+        found = search.dispatch("search", self.repo, self.owner, {"query": "release"})["results"]
+        self.assertEqual(found[0]["refs"], ["PROGRESS.md", "docs/plan.md#release"])
+        markdown = search.dispatch("export", self.repo, self.owner, {"query": "release"})["markdown"]
+        self.assertIn("Refs: PROGRESS.md, docs/plan.md#release", markdown)
+        # A revision keeps the refs and the limit.
+        head = repository.head(self.repo)
+        with self.assertRaisesRegex(ValueError, "keep refs"):
+            self.propose("drop", {k: v for k, v in self.context(body="y").items() if k != "refs"}, base=head)
+        with self.assertRaisesRegex(ValueError, "at most 600"):
+            self.propose("grow", self.context(body="y" * 601), base=head)
+
+    def test_refs_are_project_paths_or_public_https(self):
+        for ref in ("/etc/passwd", "../outside.md", "a/../b.md", "C:/Users/x.md", "docs\\plan.md", "http://x.org/a",
+                    "https://user:pw@x.org/a", "https://x.org/a?token=1", "", "a//b.md"):
+            with self.assertRaises(ValueError, msg=ref):
+                pool.validate(self.context(refs=[ref]))
+        for refs in ([], ["a.md"] * 0, "PROGRESS.md", ["a.md"] * 9):
+            with self.assertRaisesRegex(ValueError, "refs", msg=refs):
+                pool.validate(self.context(refs=refs))
+        item = pool.validate(self.context(refs=["TASKS.md", "docs/My Plan.md", "https://example.org/a#b", "TASKS.md"]))
+        self.assertEqual(item["refs"], ["TASKS.md", "docs/My Plan.md", "https://example.org/a#b"])
+
+    def test_legacy_context_entries_and_resource_keep_working(self):
+        # A project-context entry stored before condition 3 has no refs; it can still be revised or disabled.
+        legacy = dict(pool.validate({k: v for k, v in self.context(body="z" * 900).items() if k != "refs"}),
+                      proposed_at=pool.now(), approved_at=pool.now())
+        target = self.repo / "experiences/general/release.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(pool.format_topic([legacy]), encoding="utf-8", newline="\n")
+        repository.git(self.repo, "add", "--", "experiences/general/release.md")
+        repository.git(self.repo, "commit", "-qm", "Entry stored before condition 3")
+        revised = {k: v for k, v in self.context(body="z" * 900, why="clarified").items() if k != "refs"}
+        self.assertEqual(self.propose("legacy", revised, base=repository.head(self.repo))["status"], "approved")
+        # Once it gains refs it follows the rule (a body change is a rule change: the owner decides).
+        reply = self.propose("legacy2", dict(revised, body="short", refs=["PROGRESS.md"]),
+                             base=repository.head(self.repo))
+        self.assertEqual((reply["status"], reply["gates"]), ("pending", ["conflict"]))
+        with self.assertRaisesRegex(ValueError, "at most 600"):
+            self.propose("legacy3", dict(revised, body="z" * 900, refs=["PROGRESS.md"]),
+                         base=repository.head(self.repo))
+        # Turning another type into a context entry is a new context entry.
+        self.assertEqual(self.propose("lesson", entry(id="note", topic="note", type="lesson"))["status"], "approved")
+        with self.assertRaisesRegex(ValueError, "progress needs refs"):
+            self.propose("as-progress", entry(id="note", topic="note", type="progress"),
+                         base=repository.head(self.repo))
+        # resource keeps its confirmed purpose: an environment resource, links to methods optional.
+        tool = entry(id="build-box", topic="hosts", type="resource", title="Build machine",
+                     body="The Windows build machine has Visual Studio 2022 and 64 GB RAM.")
+        self.assertEqual(self.propose("res", tool)["status"], "approved")
+        self.assertEqual(self.propose("res2", entry(id="gpu-box", topic="hosts", type="resource", title="GPU box",
+                                                    body="CUDA 12 host", links=["build-box"]))["status"], "approved")

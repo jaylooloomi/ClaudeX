@@ -68,6 +68,29 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - `basis` 本身不會提高信任層級：層級只看誰核准、有沒有實際使用的證據（見下方[信任層級](#trust)）。宣稱 `owner-decision` 的候選若不是擁有者自己核准或確認，仍是暫定。Claude Code 背景擷取的長期修正也一樣：hook 能證明那句話是擁有者打的，但候選的文字是提煉模型改寫的，直接算已確認等於讓模型的措辭變成擁有者的規則而擁有者沒看過；所以它以暫定生效，擁有者看過後用「確認 N」轉正（見[在對話中決定](#owner-choices)）。
 - 沒有 `basis` 的舊條目照常讀取：不是暫定的（2026-12-06 以前核准、或經擁有者核准的）讀作 `owner-decision`，暫定的讀作 `inference`。`search`、`get`、`export` 與 MCP 都回傳讀出的值。
 
+<a id="boundary"></a>
+
+### 沉澱邊界
+
+2026-12-07 擁有者條件 1–3：
+
+- **只收實際經驗與本人決策**：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只能是候選（`basis: inference`，暫定）。
+- **純知識不進 ClaudeX**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實踐的資訊都不收。Claude Code 背景提煉的提示把這些判為 `none`；Agent 手動沉澱時照 [remember.md](../agent-skills/claudex-memory/remember.md) 的同一條規則。
+- **外部方法**：沒實際做過的外部方法只能當待實踐候選，`basis` 寫 `external-method`，以暫定生效；擁有者核准最多到 `confirmed`，只有實際使用才升 `verified`（見[信任層級](#trust)）。實際做過之後，記的是做出來的結果（`observed`）。
+- **`resource`**：維持原本已確認的用途，記環境資源（機器、工具、帳號以外的設定、服務位址等）。需要時可用 `links` 指向相關的工作方法，但不強制。
+- **失敗也是結果**：見 [m1-design.md 的 G1](m1-design.md) 與下方說明。Claude Code 的 Stop 視窗在沒有已驗證成果、但有明確失敗訊號時，產生失敗工作（門檻代碼 `g1f`），只接受 `basis: observed` 的 `lesson`，證據寫明 `outcome: failed (…)`。
+
+<a id="context-refs"></a>
+
+#### project-context 與 progress 的引用（refs）
+
+2026-12-07 擁有者條件 3：這兩種類型保留，但只存必要脈絡，加上指向專案權威文件的引用；不做第二套進度系統，專案自己的 `TASKS.md`、`PROGRESS.md` 等文件才是權威。
+
+- 新的 `project-context`、`progress` 條目必須帶 `refs`：1–8 個專案內的相對路徑（例如 `PROGRESS.md`、`docs/plan.md#release`，不可用絕對路徑、磁碟代號、`..` 或反斜線）或公開的 `https` 網址（不可帶帳密或查詢字串）。缺了回 `<type> needs refs: …`。
+- 正文最多 600 個字元。超過回 `<type> body holds at most 600 characters of necessary context; …`。脈絡裡可以重複使用的決策或教訓，另外送成 `decision` 或 `lesson` 條目。
+- 修正時不能拿掉已有的 `refs`（回 `keep refs when revising`）。把別的類型改成這兩種，算新的脈絡條目，同樣要 `refs`。條件 3 之前存下、沒有 `refs` 的舊條目照常讀取、修正或停用；一旦補上 `refs`，就照 600 字元的上限。
+- `search` 的結果與 `export` 會列出 `refs`（`Refs: …`），讀的人應該去讀那些文件取得最新狀態。
+
 <a id="trust"></a>
 
 ### 信任層級（trust）

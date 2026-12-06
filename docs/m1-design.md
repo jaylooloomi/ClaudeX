@@ -277,6 +277,7 @@ M1 分三段，依序施工：
 
 **規則門檻（純 Python，3–55 毫秒）**
 - G1 已驗證成果：有成功的 Edit、Write、MultiEdit、NotebookEdit，或會改檔的 Bash／PowerShell 指令（導向檔案、`sed -i`、`tee`、`mv`／`cp`／`rm`、`Set-Content` 等；導向 `/dev/null`、`$null`、`NUL` 不算；判斷前先去掉 heredoc 內文與引號內文字，所以 commit 訊息與搜尋字串不算；同一段裡含驗證樣式的部分與清除測試快取不算；交給另一個 shell 的指令字串（`bash -c`、`sh -c`、`powershell`／`pwsh -Command`、`cmd /c`）另外當成指令判斷，所以包在裡面的改檔也算；只寫進暫存資料夾（`/tmp`、`$TMPDIR`、`$env:TEMP`、`%TEMP%`）的導向與檔案指令不算，複製類指令只看目的地（有 `-Destination`、`-t` 或 `--target-directory` 時看它的值，否則看最後一個位置參數），`mv` 等其他指令要所有路徑都在暫存資料夾才不算（`2>/dev/null`、`2>&1`、`2>$null` 等串流導向與 `-ErrorAction` 等 PowerShell 共通參數的值不當成路徑），`sed -i`、`git` 等不判斷目標；shell 改檔只標記有變更，不會撤銷已成立的驗證），且之後（或同一個指令中）有成功的 Bash 或 PowerShell 指令符合驗證樣式，或待辦清單全部完成。2026-12-02 階段 A 實測發現 Code 分頁會話常以 shell 改檔，只認 Edit／Write 會把已驗證的任務擋成 `no-outcome`，因此補上這一條。寫進 Claude Code 自動記憶資料夾（`~/.claude/projects/<專案>/memory/`）的 Edit／Write 不算變更，也不撤銷已成立的驗證：會話在測試通過後把心得存進自動記憶是常見收尾，不是對工作成果的修改。
+- G1 失敗結果（門檻代碼 `g1f`，2026-12-07 擁有者條件 1 與 [C-06](goal-2026-12-07-mapping.md#c-06-distill-丟棄失敗視窗-vs-成功與失敗都要沉澱)）：沒有 G1 已驗證成果，但有明確的失敗訊號時，Stop 視窗也算有結果。訊號只有三種，都不讀對話文字以外的內容：同一個驗證樣式最後一次執行失敗（`verification-failed`）；視窗內先有改檔，之後用 `git checkout -- …`、`git restore`（`--staged` 除外）、`git reset --hard` 或 `git revert` 丟掉變更（`reverted`，引號內文字不算）；助理最後一段文字明說放棄或做不到（`abandoned`，例如 gave up、could not complete、放棄、無法完成）。為避免雜訊，原本的條件照舊：輪次被中斷、工具呼叫少於 2 次或已自行 `propose` 時不通過。失敗工作的事實多一欄 `failure`，證據多一段 `outcome: failed (…)`；只接受 `basis: observed` 的 `lesson`，其他類型或依據都拒絕。CC-02 與 07 S1.2 的原條件與原驗收不變。
 - G2 交接價值：至少一則真人訊息，加上以下任一項：已回答的 AskUserQuestion、已核准的 ExitPlanMode、兩個以上的決策標記、尚未提煉的 G1。任務狀態的推進本身不算。
 - G3 糾正：糾正工作的訊息經真人判定。
 - 真人判定（G2 的真人訊息數、G3、節錄的擁有者訊息共用）：紀錄中 `origin.kind` 或 `turnOrigin` 為 human。例外是非互動的列印或 SDK 執行（`claude -p`、`--print`、Agent SDK），紀錄的 `entrypoint` 以 `sdk-` 開頭（sdk-cli、sdk-ts、sdk-py）：它的訊息是啟動者傳入的，常是另一個 Agent，所以一律不算擁有者，連帶不算糾正。Code 分頁（`claude-desktop`）與互動式 CLI（`cli`）不受影響。UserPromptSubmit 以 hook 程序的 `CLAUDE_CODE_ENTRYPOINT` 預先過濾（沒有時用紀錄檔尾端最新一筆有 `entrypoint` 的紀錄），符合時記 `skip-headless`，不寫帳本、不排工作、不加提示。這只是盡力而為的預先過濾，不是邊界：這個環境變數會由子程序繼承，也可由啟動者任意設定。Code 分頁的 Bash 工具環境就是 `CLAUDE_CODE_ENTRYPOINT=claude-desktop`，Agent 執行 `env -u CLAUDECODE claude -p "..."` 時 hook 與紀錄都會是 `claude-desktop`，前綴 `CLAUDE_CODE_ENTRYPOINT=cli` 也一樣能避開。這時 hook 照常寫 `tentative` 列、排工作並顯示糾正提示；真正的關卡是背景程序的 G3（紀錄的 `turnOrigin`／`origin`，例如列印執行的 `turnOrigin: sdk`），它判定 `not-human` 時撤銷 hook 寫的帳本列（3.4），所以 Agent 送的同一句不會讓擁有者之後親自輸入時被 24 小時重送限制擋下。剩下的影響是那次 Agent 會話看到一則糾正提示，以及在背景程序處理前，擁有者親自輸入的同一句會看到「24 小時內不再重新排入」；背景程序處理後即恢復。擁有者確實會用 `claude -p` 下長期指示時，可在 `hooks.json` 設 `"headless_human": true`：hook 照常分類，背景程序把該執行本身的訊息（`turnOrigin` 為 sdk、human 或沒有，且沒有非 human 的 `origin`）算成真人，背景通知等其他來源仍不算；`hook-status` 的 `config` 會列出這個設定。
@@ -314,13 +315,18 @@ M1 分三段，依序施工：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
   - Python 算出的事實（已遮蔽）：檔案、驗證樣式與結束狀態、觸發方式、Claude Code 版本。
   - 最多 5 條相關的已核准條目，只從 global 加該工作的專案範圍中搜尋；最多 20 個主題，只取在這些範圍中有 active 條目的主題；本會話已送出的 ID 與標題。
-- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids}`；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
+- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids, basis, refs（最多 8 個）}`（`basis`、`refs` 為 2026-12-07 新增，見下方「沉澱邊界」）；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
 - 類型白名單：
   - Stop：lesson、method、template、acceptance、decision。
   - 交接：decision、project-context、lesson、method、template。
   - 糾正：preference、collaboration-rule、judgment-principle、acceptance、lesson。
   - method 與 template 需通過 G1 或 G2，method 需 10 個交接欄位齊全，否則改為 lesson。
   - `progress` 不在自動擷取範圍內：專案進度以專案自己的檔案為準（01「使用情境收斂」）。
+  - 失敗工作（`g1f`）只收 `lesson`，且 `basis` 必須是 `observed`。
+- 沉澱邊界（2026-12-07 擁有者條件 1–3，[docs/pool.md](pool.md#boundary)）：
+  - 提示要求模型標出 `basis`（observed、owner-decision、inference、hypothesis、external-method），不得寫得比節錄顯示的更強；不確定時用 inference。
+  - 純知識（文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實踐的資訊）回答 none；沒實際做過的外部方法只能以 `external-method` 當待實踐候選。
+  - `project-context` 只寫必要脈絡，正文最多 600 字元，`refs` 至少 1 個專案權威文件（相對路徑或 https 網址）；不符時以 `refs` 或 `body` 欄位拒絕。脈絡中可重用的決策或教訓另成 decision 或 lesson 候選。`refs` 每項都經 `pool.reference` 檢查並遮蔽。
 - 驗證：
   - 禁止照抄：每個文字欄位（含 method 各欄位）都與整份節錄比對；連續 12 個以上英文詞或 24 個以上中日韓字元相同即拒絕。反引號內也適用，只有與 Python 事實中的指令或路徑完全相同的片段除外。拒絕 40 個字元以上的 base64 或十六進位字串。
   - 移除 U+2028、U+2029、U+0085，正規化換行；主題與領域拒絕保留名與 `cc-` 開頭；套用 3.6 的遮蔽函式。

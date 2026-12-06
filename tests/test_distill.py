@@ -241,6 +241,45 @@ class GateTest(unittest.TestCase):
         proposed = [*verified, *tool("mcp__claudex__propose", {"event_id": "e"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
 
+    def test_g1f_explicit_failure_is_an_outcome(self):
+        """C-06 (2026-12-07): a failed verification, a reverted change or a given-up task yields a failure job."""
+        failed = distill.features([ask("Fix", "p1"), *self.edit(), *self.check(ok=False), say("The test still fails.")])
+        self.assertEqual((failed["failure"], distill.gate("stop", failed)), (["verification-failed"], (True, "g1f")))
+        # A later passing run of the same check is a verified outcome, not a failure.
+        fixed = distill.features([ask("Fix", "p1"), *self.edit(), *self.check(ok=False), *self.edit(), *self.check()])
+        self.assertEqual((fixed["failure"], distill.gate("stop", fixed)), ([], (True, "g1")))
+        # A failed check alone after reading still counts; a lone failed check is too short (CC-02 noise floor).
+        looked = [ask("Why does it fail", "p1"), *tool("Read", {"file_path": "a"}, "p1"), *self.check(ok=False)]
+        self.assertEqual(distill.gate("stop", distill.features(looked)), (True, "g1f"))
+        self.assertEqual(distill.gate("stop", distill.features([ask("Run", "p1"), *self.check(ok=False)])),
+                         (False, "few-tools"))
+        # A change thrown away with git, judged without quoted text.
+        for command in ("git checkout -- export.py", "git restore export.py", "git reset --hard HEAD",
+                        "git revert --no-edit HEAD"):
+            found = distill.features([ask("Try", "p1"), *self.edit(), *tool("Bash", {"command": command}, "p1")])
+            self.assertEqual((found["failure"], distill.gate("stop", found)), (["reverted"], (True, "g1f")), command)
+        for command in ('git commit -am "git revert later"', "git restore --staged export.py", "git status"):
+            found = distill.features([ask("Try", "p1"), *self.edit(), *tool("Bash", {"command": command}, "p1")])
+            self.assertEqual(distill.gate("stop", found), (False, "no-outcome"), command)
+        # Reverting before any change is no failure of this window's work.
+        early = distill.features([ask("Reset", "p1"), *tool("Bash", {"command": "git checkout -- a.py"}, "p1"),
+                                  *tool("Read", {"file_path": "a"}, "p1")])
+        self.assertNotIn("reverted", early["failure"])
+        # The last assistant answer says the task was given up.
+        for text in ("I gave up on this approach: the API has no batch call.", "這個方向先放棄，因為沒有批次介面。",
+                     "I could not complete the migration because the schema is locked."):
+            found = distill.features([ask("Migrate", "p1"), *self.edit(), *tool("Read", {"file_path": "a"}, "p1"),
+                                      say(text)])
+            self.assertEqual((found["failure"], distill.gate("stop", found)), (["abandoned"], (True, "g1f")), text)
+        quiet = distill.features([ask("Migrate", "p1"), *self.edit(), *tool("Read", {"file_path": "a"}, "p1"),
+                                  say("Edited the migration.")])
+        self.assertEqual(distill.gate("stop", quiet), (False, "no-outcome"))
+        # Interruption and an agent's own propose still win; a handoff counts a failure as handoff value.
+        self.assertEqual(distill.gate("stop", distill.features([ask("Fix", "p1"), *self.edit(), *self.check(ok=False),
+                                                                ask("[Request interrupted by user]", "p1")])),
+                         (False, "interrupted"))
+        self.assertEqual(distill.gate("handoff", failed), (True, "g2"))
+
     def test_g2_needs_an_owner_and_handoff_value(self):
         answered = tool("AskUserQuestion", {"questions": []}, "p1", output="answered")
         cases = {
@@ -548,7 +587,7 @@ def candidate(**changes):
                      evidence_note="The check passed after the fix.",
                      background="A CSV export task with a written column spec.",
                      purpose="Report only exports that match the spec.", ambiguous=False, method=None, related_ids=[],
-                     reach="global"),
+                     reach="global", basis="observed", refs=[]),
                 **changes)
 
 
@@ -621,6 +660,68 @@ class ValidateTest(unittest.TestCase):
                              known={"known"}, related={"rel", "known"})
         self.assertEqual((kept[0]["domains"], kept[0]["target_id"], kept[0]["related_ids"]), ([], "known", ["rel", "known"]))
         self.assertEqual(self.check("stop", "not an object")[1], [{"index": 0, "fields": ["fields"]}])
+
+    def test_sedimentation_boundary(self):
+        """Owner conditions 1-3 (2026-12-07): basis, failure jobs, external methods and project-context refs."""
+        # Every candidate names its basis; an unknown one or malformed refs fail the shape check.
+        for item, fields in ((candidate(basis="guess"), ["basis"]), (candidate(basis=None), ["basis"]),
+                             (candidate(refs="PROGRESS.md"), ["refs"]), (candidate(refs=["x"] * 9), ["refs"]),
+                             ({k: v for k, v in candidate().items() if k != "basis"}, ["fields"])):
+            self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], item)
+        # A failure job keeps only an observed lesson.
+        kept, _ = self.check("stop", candidate(), passed="g1f")
+        self.assertEqual((kept[0]["type"], kept[0]["basis"]), ("lesson", "observed"))
+        self.assertEqual(self.check("stop", candidate(type="decision"), passed="g1f")[1],
+                         [{"index": 0, "fields": ["type"]}])
+        for basis in ("inference", "hypothesis", "owner-decision", "external-method"):
+            self.assertEqual(self.check("stop", candidate(basis=basis), passed="g1f")[1],
+                             [{"index": 0, "fields": ["basis"]}], basis)
+        self.assertEqual(self.check("stop", candidate(type="method", method=METHOD), passed="g1f")[1],
+                         [{"index": 0, "fields": ["type"]}])
+        # An unpracticed outside method stays a candidate awaiting practice; it is kept with its basis.
+        kept, _ = self.check("handoff", candidate(type="method", method=METHOD, basis="external-method"), passed="g2")
+        self.assertEqual(kept[0]["basis"], "external-method")
+        # project-context: necessary context only (600 characters) plus refs to the project's own documents.
+        context = candidate(type="project-context", slug="ctx", body="Release branch is cut weekly; see the plan.",
+                            refs=["PROGRESS.md", "docs/plan.md#release", "https://example.com/roadmap"])
+        kept, _ = self.check("handoff", context, passed="g2")
+        self.assertEqual(kept[0]["refs"], ["PROGRESS.md", "docs/plan.md#release", "https://example.com/roadmap"])
+        for item, fields in ((dict(context, refs=[]), ["refs"]), (dict(context, body="x " * 301), ["body"]),
+                             (dict(context, refs=[], body="x " * 301), ["refs", "body"]),
+                             (dict(context, refs=["../secret.md"]), ["refs"]), (dict(context, refs=["C:/a.md"]), ["refs"]),
+                             (dict(context, refs=["http://example.com/a"]), ["refs"]),
+                             (dict(context, refs=["https://example.com/a?token=1"]), ["refs"])):
+            self.assertEqual(self.check("handoff", item, passed="g2")[1], [{"index": 0, "fields": fields}], item)
+        # Other types may leave refs empty; refs are deduplicated.
+        kept, _ = self.check("stop", candidate(refs=["README.md", "README.md"]))
+        self.assertEqual(kept[0]["refs"], ["README.md"])
+        # The prompt carries the boundary to the model.
+        for text in ("Pure knowledge never enters memory", '"external-method"', "at most 600 characters",
+                     'lists in refs', 'When the facts carry "failure"', "Only a lesson is accepted"):
+            self.assertIn(text, distill.SYSTEM)
+        self.assertEqual(distill.SCHEMA["properties"]["candidates"]["items"]["properties"]["basis"]["enum"],
+                         list(distill.pool.BASIS))
+
+    def test_failure_facts_and_evidence(self):
+        found = {"files": ["C:/Users/User/proj/export.py"], "checks": [{"pattern": "unittest", "status": "failed"}],
+                 "failure": ["verification-failed", "reverted"], "verified": False}
+        facts = distill.facts("stop", found, {"version": "2.1.309"})
+        self.assertEqual(facts["failure"], ["verification-failed", "reverted"])
+        self.assertNotIn("failure", distill.facts("stop", dict(found, failure=[]), {"version": "2.1.309"}))
+        self.assertIn('"failure":["verification-failed","reverted"]', distill.prompt(facts, EXCERPT, [], [], []))
+        stop = {"kind": "stop", "session_id": SESSION, "first": "00000000-0000-4000-8000-0000000000a1",
+                "last": "abcdef12-0000-4000-8000-0000000000a9"}
+        entry = distill.proposal(candidate(evidence_note="The suite failed twice."), stop, 0, "global", facts)["entry"]
+        self.assertEqual(entry["evidence"], "Claude Code 2.1.309 stop window; verification: unittest failed; "
+                                            "outcome: failed (verification-failed, reverted); files: ~/proj/export.py; "
+                                            "note: The suite failed twice.")
+        self.assertEqual((entry["basis"], entry["type"]), ("observed", "lesson"))
+        handoff = dict(stop, kind="handoff")
+        ctx = candidate(type="project-context", slug="ctx", body="Weekly release; see plan.", basis="inference",
+                        refs=["PROGRESS.md"])
+        entry = distill.proposal(ctx, handoff, 0, "project:m1-demo", dict(facts, kind="handoff"))["entry"]
+        self.assertEqual((entry["refs"], entry["basis"]), (["PROGRESS.md"], "inference"))
+        self.assertNotIn("refs", distill.proposal(candidate(), stop, 0, "global", facts)["entry"])
 
     def test_facts_and_prompt(self):
         window = {"version": "2.1.309"}

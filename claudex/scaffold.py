@@ -68,7 +68,7 @@ _RULES = """# RULES
 - 溯源欄位：`background`（一開始在什麼情況下學到）、`purpose`（遵守它要達成什麼）。新條目兩者都必填；舊條目沒有也能讀取、修正或停用，修正時補上。原因寫在 `why`。
 - 依據欄位 `basis`（新條目必填）：`observed`（實際發生過的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（AI 的歸納或推測）、`hypothesis`（待驗證的假設）、`external-method`（外部方法，尚未實踐）。修正時省略就沿用原值；改動依據要等擁有者決定。依據不會提高信任層級。
 - `trust`、`disputed` 與 `trust_base`、`trust_prior`、`trust_after` 由 ClaudeX 寫入，提議時不能帶。`trust` 是 `provisional`（暫定：候選，未經擁有者確認）、`confirmed`（已確認：擁有者的規則，但不代表方法已實證）或 `verified`（已實證：實際使用的證據支持）；`disputed` 表示實際使用多次失敗。沒有 `trust` 的舊條目：2026-12-06 以前核准的讀作 `confirmed`，之後的讀作 `provisional`。
-- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
+- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`、`refs`（`project-context`、`progress` 必填，見第 5 節）。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
 - `scope` 是 `global`、`category:<名稱>` 或 `project:<名稱>`；`status` 是 `active`（預設）、`disabled` 或 `superseded`；`source_kind` 是 `joint`（預設）、`personal`、`agent` 或 `external`。
 - `method` 類型的條目另附 `method` 物件，十個文字欄位都要填：`goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。
 
@@ -109,6 +109,8 @@ _RULES = """# RULES
 
 - 只記可重複使用的經驗。可以用偏好、協作規則、工作流程、實戰經驗與重要決策作為檢查角度，但不要求每次都產生。每條附來源（`source_ref`）、背景（`background`）、原因（`why`）、目的（`purpose`）、適用情境（`applies`）、不適用情境（`excludes`）與證據（`evidence`）。
 - 不記原始對話、個人資料、密鑰或權杖，也不記任務進度；專案進度以專案自己的 `TASKS.md`、`PROGRESS.md` 為準，`progress` 條目只引用它們。
+- 沉澱邊界（2026-12-07）：只記實際經驗（成功與失敗都記，`basis: observed`）與擁有者明確的決定（`owner-decision`）；自己的歸納寫 `inference`，只是暫定候選。純知識（文章、論文、文件、網頁的摘要、連結收藏、讀過但沒實踐的資訊）不記。沒實際做過的外部方法只能當待實踐候選（`external-method`）。`resource` 記環境資源，可用 `links` 指向相關工作方法但不強制。
+- `project-context` 與 `progress` 只寫必要脈絡，`body` 最多 600 個字元，並以 `refs`（1–8 個專案內相對路徑或 https 網址）指向專案的權威文件；其中可重用的決策或教訓另成 `decision` 或 `lesson`。
 - 沉澱與分類分開：先整理已完成工作中有價值的資訊，再判斷分類。分類有三個彼此獨立的維度：
   1. 類型（`type`）：第 1 節的十二種類型之一，決定目錄。
   2. 主領域與關聯領域（`domains`）：第一個是主領域，決定 `experiences/` 底下的資料夾；其餘是關聯領域，總共最多 5 個。

@@ -18,7 +18,7 @@
 | `pool.available` 是 `false` | 讀不到記憶庫 | 照實說，請擁有者檢查 `pool.path` |
 | `events` 沒有最近的紀錄 | hooks 沒觸發 | 確認會話是在允許清單的專案資料夾開的新會話 |
 | `events.UserPromptSubmit.codes` 有 `skip-machine`、`skip-headless` | 那則訊息不是擁有者親手輸入的（Agent 代送或 `claude -p`） | 長期指示和交接只認擁有者親手打的字 |
-| `work.gates` 有 `few-tools`、`no-outcome` | 那段工作太短，或沒有「改檔＋檢查通過」 | 不是錯誤；想留下來就說「記下來」 |
+| `work.gates` 有 `few-tools`、`no-outcome` | 那段工作太短，或沒有「改檔＋檢查通過」，也沒有明確的失敗（檢查最後失敗、改了又還原、明說放棄） | 不是錯誤；想留下來就說「記下來」 |
 | `work.gates` 有 `no-handoff-value` | 交接時沒有值得接手的進度 | 不是錯誤 |
 | `work.queue.count` 大於 0 | 在等排程提煉 | 等每小時的排程，或擁有者在排程任務頁對「ClaudeX 排程提煉」按「立即執行」 |
 | `pending.gated` 大於 0 | 有候選命中審查關卡，等擁有者決定 | 說「審查」（見 [review.md](review.md)） |

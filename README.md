@@ -96,7 +96,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 | 欄位 | 看到什麼 | 意思 |
 | --- | --- | --- |
-| `work.gates` | `few-tools`、`no-outcome` 的次數 | 那段工作太短，或沒有「改檔＋檢查通過」，所以不提煉 |
+| `work.gates` | `few-tools`、`no-outcome` 的次數 | 那段工作太短，或沒有「改檔＋檢查通過」，也沒有明確的失敗，所以不提煉；明確的失敗會提煉成教訓 |
 | `work.gates` | `no-handoff-value` | 交接時沒有值得接手的進度 |
 | `work.queue.count` | 大於 0 | 有工作在等排程任務提煉 |
 | `events.UserPromptSubmit.codes` | `skip-machine`、`skip-headless` | 訊息不是你親自輸入的（Agent 代送或 `claude -p`） |

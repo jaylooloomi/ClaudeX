@@ -241,6 +241,9 @@ def _summary(entry, path, context, version):
         # Decision B provenance; entries stored before it may lack the fields.
         if entry.get(key):
             result[key] = entry[key][:160]
+    if entry.get("refs"):
+        # Condition 3: the project's own documents stay the authority; read them for the current state.
+        result["refs"] = entry["refs"]
     if entry["source_kind"] == "external":
         result.update({k: entry[k] for k in ("source_url", "source_version", "license")})
     result.update(_freshness(entry, context))
@@ -327,6 +330,7 @@ def _lookup(conn, action, args, context, version):
             + (f"\nBackground: {e['background']}" if e.get("background") else "")
             + (f"\nPurpose: {e['purpose']}" if e.get("purpose") else "")
             + (f"\nDerived from: {', '.join(e['derived_from'])}" if e.get("derived_from") else "")
+            + (f"\nRefs: {', '.join(e['refs'])}" if e.get("refs") else "")
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)
                if e.get("code_ref") else "") for path, e in ranked]
         result = {"version": version, "markdown": "\n\n".join(sections)}

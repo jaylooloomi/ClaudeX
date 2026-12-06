@@ -15,6 +15,15 @@
 
 ## 2. 提煉
 
+先看**沉澱邊界**（擁有者 2026-12-07 條件 1–3，見 [docs/pool.md](../../docs/pool.md#boundary)）：
+
+- **只記實際經驗與本人決策**：這次真的成功或失敗的經驗（`basis: observed`，附證據），以及使用者明確說的偏好或規則（`owner-decision`）。你自己的歸納只能寫 `inference`，它是暫定候選，不是事實。
+- **失敗也要記**：測試沒過、改了又還原、做到一半放棄，都寫成 `lesson`，`basis: observed`，`evidence` 寫實際失敗的訊號（例如「單元測試 3 個失敗」「改回原檔」），`body` 寫試了什麼、哪裡失敗；原因只是猜測時寫明「推測」。
+- **純知識不記**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實際用過的資訊都不送，告訴使用者「這類資料不收進 ClaudeX」。
+- **外部方法**：從外面看來、這次沒實際做過的方法，只能送成待實踐候選，`basis: external-method`。這次實際做過了，就記做出來的結果（`observed`）。
+- **`resource`**：照原本的用途記環境資源（機器、工具、服務位址、設定等，不含帳密）；需要時用 `links` 指向相關工作方法，不強制。
+- **`project-context`、`progress`**：只寫下次需要的必要脈絡，`body` 最多 600 個字元，並用 `refs` 列出專案自己的權威文件（例如 `PROGRESS.md`、`docs/plan.md`，或 https 網址）。不要把任務清單或進度抄進來，專案文件才是權威；裡面可以重複使用的決策或教訓，另外送成 `decision` 或 `lesson`。缺 `refs` 會回 `needs refs`，太長會回 `body holds at most 600 characters`。
+
 - 從四個角度看這段對話：結論、決策和理由、做法、教訓。合併成 **1–3 筆**，每筆一個可以重複使用的知識。不要送原始對話。
 - 抽象成下次用得上的形式：寫清楚適用條件（`applies`）和不適用的情況（`excludes`），觀察到的事實和推論分開寫。
 - `type` 從這 12 種選一個：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。真的判斷不了就用 `unclassified`，但它不會生效，只停在待審，要補成正式類型後重送。
@@ -55,7 +64,7 @@
 ```
 
 - 最外層只有 `event_id`、`intent`、`ambiguous`（選填）、`base`（選填）、`entry`。
-- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。新條目也要 `basis`（依據）：`observed`（這次真的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（你的歸納或推測）、`hypothesis`（待驗證）、`external-method`（外部方法，尚未實踐）；不確定就用 `inference`，不要為了提高可信度寫成別的。缺了會回 `missing basis`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）。
+- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。新條目也要 `basis`（依據）：`observed`（這次真的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（你的歸納或推測）、`hypothesis`（待驗證）、`external-method`（外部方法，尚未實踐）；不確定就用 `inference`，不要為了提高可信度寫成別的。缺了會回 `missing basis`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）、`refs`（專案權威文件；`project-context`、`progress` 必填，見第 2 節）。
 - 修正既有條目時保留原本的 `background`、`purpose`、`derived_from`，不要刪；舊條目沒有這兩欄時順手補上。
 - `event_id` 依內容固定（例如 `remember-<日期>-<id>`），重送時沿用同一個，不會重複進待審。
 - 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
@@ -90,7 +99,7 @@
 
    回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
 
-3. **提煉**：照第 2 節，從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）。
+3. **提煉**：照第 2 節（含沉澱邊界），從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷與失敗（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）；對話裡讀過的文章或資料摘要也不記。
    - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍；在允許清單以外的資料夾只能送 `global`。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：`scope` 寫 `project:<那個專案名>`，照第 6 節用 `import` 送出，指令裡多帶 `--scope project:<那個專案名>`。告訴使用者「這幾筆屬於 X 專案，只在 X 專案查得到」。
    - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
    - `entry.source_kind` 用 `agent`。

@@ -127,6 +127,14 @@ def writes(command, checks, depth=0):
         if any(not _temp_only(found, part, quotes) for found in SHELL_WRITES.finditer(part)):
             return True
     return bool(INTERPRETER.search(HELD.sub("''", held)) and CODE_WRITES.search(command))
+# Owner condition 1 and C-06 (2026-12-07): an explicit failure is an outcome too. A git command that throws away a
+# change made earlier in the window, judged without quoted text so commit messages do not count.
+REVERT = re.compile(r"\bgit\s+(?:revert\b|reset\s+(?:[^\n;&|]*\s)?--hard\b|restore\b(?![^\n;&|]*--staged)"
+                    r"|checkout\b[^\n;&|]*\s--(?:\s|$))", re.I)
+# The window's last assistant text says the task was given up or could not be done.
+ABANDON = re.compile(r"\b(?:abandon(?:ed|ing)?\b|gave up\b|giving up\b|could(?: not|n't) (?:complete|finish|fix|get)\b"
+                     r"|unable to (?:complete|finish|fix)\b|revert(?:ed|ing) (?:the|my|all|these) changes?\b)"
+                     r"|放棄|無法完成|沒能完成|未能完成|沒辦法完成|做不到|已還原(?:修改|變更)|撤回(?:修改|變更)", re.I)
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
 INTERRUPTED = "[Request interrupted by user"
@@ -288,8 +296,9 @@ def features(records, patterns=None, headless=False):
     """Text-free features the rule gates read: tool calls, verified changes, decisions and owner prompts."""
     checks = [(name, re.compile(regex, re.I)) for name, regex in (patterns or VERIFY).items()]
     found = {"tools": 0, "files": [], "checks": [], "human": 0, "asked": False, "planned": False,
-             "decisions": 0, "interrupted": False, "proposed": False, "verified": False}
+             "decisions": 0, "interrupted": False, "proposed": False, "verified": False, "failure": []}
     uses, tasks, created, changed = {}, {}, 0, False
+    last_run, reverted, final = {}, False, ""
     for record in records:
         result = record.get("toolUseResult")
         found["interrupted"] |= isinstance(result, dict) and result.get("interrupted") is True
@@ -301,6 +310,7 @@ def features(records, patterns=None, headless=False):
                 found["decisions"] += sum(len(DECISION.findall(t)) for t in texts)
         elif record["type"] == "assistant":
             found["decisions"] += sum(len(DECISION.findall(t)) for t in texts)
+            final = next((t for t in reversed(texts) if t.strip()), final)
         for block in _blocks(record):
             if record["type"] == "assistant" and block.get("type") == "tool_use":
                 found["tools"] += 1
@@ -316,9 +326,13 @@ def features(records, patterns=None, headless=False):
                         status = {"pattern": label, "status": "passed" if ok else "failed"}
                         if status not in found["checks"]:
                             found["checks"].append(status)
+                        last_run[label] = ok
                         done |= ok
             if not ok:
                 continue
+            if changed and name in SHELLS and isinstance(args.get("command"), str) and REVERT.search(
+                    QUOTED.sub("''", HEREDOC.sub(r"\1", args["command"]))):
+                reverted = True
             if name in MUTATING:
                 path = args.get("file_path") or args.get("notebook_path")
                 if isinstance(path, str) and AUTO_MEMORY.search(path):
@@ -343,6 +357,14 @@ def features(records, patterns=None, headless=False):
             found["proposed"] |= isinstance(name, str) and bool(PROPOSE.match(name))
             if done and changed:
                 found["verified"] = True
+    # C-06: explicit failure signals, text-free: a verification whose last run failed, a change thrown away with
+    # git, or a final answer that says the task was given up. Only read when there is no verified outcome.
+    if any(ok is False for ok in last_run.values()):
+        found["failure"].append("verification-failed")
+    if reverted:
+        found["failure"].append("reverted")
+    if ABANDON.search(REMINDER.sub("", final)):
+        found["failure"].append("abandoned")
     return found
 
 
@@ -359,8 +381,12 @@ def gate(kind, found=None, prompt=None, headless=False):
     if found["proposed"]:
         return False, "proposed"
     if kind == "stop":
-        return (True, "g1") if found["verified"] else (False, "no-outcome")
-    value = found["asked"] or found["planned"] or found["decisions"] >= 2 or found["verified"]
+        if found["verified"]:
+            return True, "g1"
+        # C-06 (2026-12-07): an explicit failure is an outcome; its job may only yield an observed lesson.
+        return (True, "g1f") if found.get("failure") else (False, "no-outcome")
+    value = (found["asked"] or found["planned"] or found["decisions"] >= 2 or found["verified"]
+             or bool(found.get("failure")))
     return (True, "g2") if found["human"] and value else (False, "no-handoff-value")
 
 
@@ -443,6 +469,10 @@ CANDIDATE = {
         "evidence_note": _text(300), "ambiguous": {"type": "boolean"}, "reach": {"type": "string", "enum": list(REACH)},
         "method": {"anyOf": [METHOD_SCHEMA, {"type": "null"}]},
         "related_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+        # Owner conditions 1 and 3 (2026-12-07): what the candidate rests on, and the project documents a
+        # project-context entry points at (empty for other types).
+        "basis": {"type": "string", "enum": list(pool.BASIS)},
+        "refs": {"type": "array", "items": {"type": "string", "maxLength": 512}, "maxItems": pool.MAX_REFS},
     },
     "additionalProperties": False,
 }
@@ -457,6 +487,12 @@ Input. Standard input holds a job kind (stop, handoff or correction), facts comp
 
 What to keep. Use the ClaudeX Moment as your checklist, without forcing any item: a preference, a collaboration rule, a reusable workflow, a lesson from real results, an important decision with its reason. Routine work, task status, progress reports, one-off answers and plans that were not confirmed are "none". Project progress belongs to the project's own files, never to memory.
 
+Boundary (owner conditions, 2026-12-07). Keep only experience from real work and the owner's explicit decisions. Pure knowledge never enters memory: summaries of articles, papers, documentation or web pages, collections of links, and information that was read but not put into practice are "none" (that material belongs in a separate knowledge base, not here). A method from outside (a document, a web page, another person) that the session did not actually carry out may be kept only as a candidate awaiting practice, with basis "external-method"; once it was carried out, the outcome is what you record. A project-context entry holds only the context a later session needs, at most 600 characters, and lists in refs the project's authoritative documents it rests on (relative paths such as PROGRESS.md or docs/plan.md, or https URLs); never copy task lists or progress into it, the project's files stay the authority. A reusable decision or lesson found in that context is its own decision or lesson candidate. refs stays empty for every other type unless a project document is the subject.
+
+Basis. Say what each candidate rests on, never stronger than the excerpt shows: "observed" for an outcome that actually happened in the session (a passing or failing check, an error, a reverted change, a result the owner confirmed); "owner-decision" for a preference or rule the owner stated; "inference" for your own generalization or guess; "hypothesis" for something still to be tested; "external-method" as above. An inference or hypothesis stays a candidate however it is worded, so do not phrase it as a rule. When unsure, use "inference".
+
+Failure. When the facts carry "failure", the work ended in an explicit failure (a verification whose last run failed, a change thrown away, or a task given up). Failure is worth keeping: answer with a lesson whose basis is "observed", state in the body what was tried and what actually failed, put the failing signal in evidence_note, and write in applies the situation where the same mistake would happen again. Do not claim a cause the excerpt does not show; mark a suspected cause as suspected. Only a lesson is accepted for such a job.
+
 Allowed types by job kind:
 - stop: lesson, method, template, acceptance, decision.
 - handoff: decision, project-context, lesson, method, template.
@@ -469,7 +505,7 @@ Reach (owner decision A). Entries are global by default: they are read in every 
 
 Distill, then classify. First decide what was actually learned, then classify it. Abstract enough to be reusable, but keep the source, the conditions where it applies, the exclusions and the counterexamples. Separate what was observed from what is inferred and from principles that still need confirmation; mark the uncertain parts as such in the body.
 
-Writing. Use the language the owner used in the session. Rewrite in your own words: do not copy sentences, code or long phrases from the excerpt, including inside backticks; only exact file paths or commands listed in the facts may be quoted. No names, e-mail addresses, credentials, keys, tokens, connection strings, private URLs or personal data. No base64 or hex blobs. Portable wording: name no project, repository or file unless it is the subject of the knowledge; applies names the situation that triggers the knowledge in general terms and is never empty; excludes names where it does not hold. Provenance (decision B), each in your own words and written so it still makes sense in another project: background is the situation the knowledge was first learned in, why is the cause, purpose is what following it achieves. When you revise a related entry, keep its background and add to it rather than replacing it. Title at most 80 characters; body at most 1500; why, background and purpose at most 300 each; applies and excludes at most 200; evidence_note at most 300 and limited to what the facts and excerpt show; each method field at most 600.
+Writing. Use the language the owner used in the session. Rewrite in your own words: do not copy sentences, code or long phrases from the excerpt, including inside backticks; only exact file paths or commands listed in the facts may be quoted. No names, e-mail addresses, credentials, keys, tokens, connection strings, private URLs or personal data. No base64 or hex blobs. Portable wording: name no project, repository or file unless it is the subject of the knowledge; applies names the situation that triggers the knowledge in general terms and is never empty; excludes names where it does not hold. Provenance (decision B), each in your own words and written so it still makes sense in another project: background is the situation the knowledge was first learned in, why is the cause, purpose is what following it achieves. When you revise a related entry, keep its background and add to it rather than replacing it. Title at most 80 characters; body at most 1500; why, background and purpose at most 300 each; applies and excludes at most 200; evidence_note at most 300 and limited to what the facts and excerpt show; each method field at most 600; a project-context body at most 600; refs at most 8 items.
 
 References. When the owner refers to "this", "like above" or similar, resolve it from the excerpt; when you cannot, set ambiguous to true. Use target_id only to revise one of the related entries given to you, otherwise null. related_ids may list only the related entry IDs given to you. slug is a short lowercase name for a new entry (letters, digits, hyphen). topic is a lowercase slug grouping similar entries; reuse an existing topic when it fits. Return at most two candidates; a stop or correction job keeps only the first."""
 TIMEOUT = 180
@@ -653,8 +689,12 @@ COPY_WORDS, COPY_CJK = 12, 24
 
 def facts(kind, found, window, trigger=None):
     """Python-computed, redacted facts: changed files, verification patterns with their status, trigger, version."""
-    return {"kind": kind, "files": [redact(path) for path in found["files"]], "checks": found["checks"],
-            "trigger": trigger, "version": window.get("version")}
+    result = {"kind": kind, "files": [redact(path) for path in found["files"]], "checks": found["checks"],
+              "trigger": trigger, "version": window.get("version")}
+    if found.get("failure") and not found.get("verified"):
+        # C-06: the window ended in an explicit failure; the distiller writes it up as an observed lesson.
+        result["failure"] = list(found["failure"])
+    return result
 
 
 def prompt(facts, excerpt, entries, topics, submitted):
@@ -693,6 +733,9 @@ def _shape(item):
     bad += [] if isinstance(item["reach"], str) and item["reach"] in REACH else ["reach"]
     bad += [] if item["target_id"] is None or isinstance(item["target_id"], str) else ["target_id"]
     bad += [] if isinstance(item["related_ids"], list) and all(isinstance(x, str) for x in item["related_ids"]) else ["related_ids"]
+    bad += [] if isinstance(item["basis"], str) and item["basis"] in pool.BASIS else ["basis"]
+    bad += [] if isinstance(item["refs"], list) and len(item["refs"]) <= pool.MAX_REFS and all(
+        isinstance(x, str) and len(x) <= 512 for x in item["refs"]) else ["refs"]
     method = item["method"]
     bad += [] if method is None or (isinstance(method, dict) and all(isinstance(v, str) and len(v) <= 600
                                                                       for v in method.values())) else ["method"]
@@ -721,6 +764,11 @@ def _candidate(item, kind, passed, excerpt, exact, known, related):
         return None, bad
     if item["type"] not in ALLOWED[kind] or (item["type"] in {"method", "template"} and passed not in {"g1", "g2"}):
         return None, ["type"]
+    if passed == "g1f" and item["type"] != "lesson":
+        return None, ["type"]
+    if passed == "g1f" and item["basis"] != "observed":
+        # C-06: a failure window records what actually happened, never a guess about it.
+        return None, ["basis"]
     if item["type"] != "method":
         item["method"] = None
     elif not (isinstance(item["method"], dict) and set(item["method"]) == pool.METHOD and all(item["method"].values())):
@@ -738,6 +786,15 @@ def _candidate(item, kind, passed, excerpt, exact, known, related):
         return None, bad
     if item["target_id"] is not None and item["target_id"] not in known:
         return None, ["target_id"]
+    try:
+        item["refs"] = [redact(pool.reference(x)) for x in dict.fromkeys(item["refs"])]
+    except ValueError:
+        return None, ["refs"]
+    if item["type"] in pool.CONTEXT_TYPES:
+        # Condition 3: only the necessary context plus refs to the project's own documents.
+        bad = ([] if item["refs"] else ["refs"]) + ([] if len(item["body"]) <= pool.CONTEXT_BODY else ["body"])
+        if bad:
+            return None, bad
     for key in TEXTS:
         item[key] = redact(item[key])
     if item["method"]:
@@ -777,6 +834,8 @@ def _evidence(facts, note):
     parts = [f"Claude Code {facts.get('version') or 'unknown version'} {facts['kind']} window"]
     if facts.get("checks"):
         parts.append("verification: " + ", ".join(f"{c['pattern']} {c['status']}" for c in facts["checks"]))
+    if facts.get("failure"):
+        parts.append("outcome: failed (" + ", ".join(facts["failure"]) + ")")
     if facts.get("trigger"):
         parts.append(f"trigger: {facts['trigger']}")
     if facts.get("files"):
@@ -813,6 +872,8 @@ def proposal(item, job, n, scope, facts, base=None, event_scope=None):
         # handoff summary an inference. Every capture still applies provisional (docs/pool.md#trust).
         entry["basis"] = item.get("basis") or {"correction": "owner-decision", "stop": "observed"}.get(
             job["kind"], "inference")
+    if item.get("refs"):
+        entry["refs"] = list(item["refs"])
     if item["domains"]:
         entry["domains"] = list(item["domains"])
     if item["method"]:

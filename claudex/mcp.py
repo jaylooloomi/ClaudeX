@@ -94,6 +94,8 @@ ENTRY_SCHEMA["properties"].update({
     # Decision B: background and purpose stay out of required so revisions of older entries still pass;
     # pool refuses a new ID without them.
     "derived_from": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 32},
+    # Condition 3 (2026-12-07): project-context and progress point at the project's own documents.
+    "refs": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 8},
     "method": schema({k: TEXT for k in (
         "goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs",
         "acceptance", "exceptions")}, []),

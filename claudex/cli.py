@@ -94,9 +94,9 @@ HELP = {
     "propose": "Submit a candidate entry; it applies at once unless it hits a review gate (sensitive, conflict, "
                "external), and then waits for the owner's decision.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
-               "evidence, background and purpose (required for a new id); optional status, domains, tags, links, "
-               "code_ref, method, supersedes, derived_from, source_kind, "
-               "source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
+               "evidence, background, purpose and basis (required for a new id); optional status, domains, tags, links, "
+               "code_ref, method, supersedes, derived_from, refs (project-context and progress need them), "
+               "source_kind, source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
                "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
     "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"
                "See docs/pool.md#candidates",
