@@ -13,17 +13,15 @@
 
 ### 三步上手
 
-以下 `<pool>` 是你的記憶庫資料夾，`<名稱>` 是允許清單裡的專案範圍名稱。
+ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話視窗）都能查詢與沉澱。一個人只用一個記憶庫，工作與生活用範圍區分。沉澱出來的經驗預設是 `global`，每個專案都查得到。
 
-1. **正常工作**：在 Code 分頁開新會話，資料夾選允許清單裡的專案，像平常一樣親自打字請 Claude 做事。改了檔案又跑測試通過、交代「以後都要…」的長期規則、糾正 Claude 或交接進度時，ClaudeX 會記下來。
-2. **等提煉**：排程任務每小時把值得記的工作整理成待審候選。不想等就在排程任務頁對「ClaudeX 排程提煉」按「立即執行」。
-3. **審查**：從開始功能表開 PowerShell，執行下面這行，每筆按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束。核准後，這個專案之後的會話就會自動查到這些經驗。
+1. **正常工作**：像平常一樣親自打字請 Claude 做事。在允許清單的專案裡，改了檔案又跑測試通過、交代「以後都要…」的長期規則、糾正 Claude 或交接進度時，ClaudeX 會自動記下來；在任何對話裡說「記下來」也行。
+2. **自動生效**：排程任務每小時把值得記的工作整理成經驗，**直接生效**並自動推上你的私有 GitHub。每次生效都是一個 commit，可以查看、撤銷或修改，對 Claude 說「停用這條」「剛剛那條不要」就好。
+3. **只審少數幾筆**：只有三種情況會停下來等你決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的經驗衝突；來源是外部網站或別人的內容。對 Claude 說「有什麼待審」，它會編號說明，你直接打「第 1 筆核准」即可。
 
-```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
-```
+你不需要開 PowerShell，也不用記任何指令。只有安裝、升級和第一次設定 GitHub 遠端時，Claude 會給你一行貼到 PowerShell。
 
-卡住時執行下面這行看狀態，各欄位的意思見[試用教學第 7 步](#trial)：
+卡住時對 Claude 說「ClaudeX 有在跑嗎」，或自己跑下面這行看狀態，各欄位的意思見[試用教學第 7 步](#trial)：
 
 ```powershell
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
@@ -43,16 +41,16 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 | 你說 | Claude 會 |
 | --- | --- |
-| 「記下來」「把這段對話記進記憶」 | 整理成 1–3 筆待審候選送出，不用你做任何事 |
-| 「把以前的對話沉澱成經驗」 | 列出你以前的對話讓你挑，讀完整理成 2–5 筆待審候選 |
-| 「有什麼待審」「審查」 | 每筆用一句話說明並給建議，再給你一行指令貼到 PowerShell，逐筆按 a/r/j/s；設好遠端時審完會順便推上 GitHub |
-| 「同步記憶」 | 給你一行把記憶推到私有 GitHub 的指令；第一次會先帶你設好私有遠端 |
+| 「記下來」「把這段對話記進記憶」 | 整理成 1–3 筆經驗送出，大多直接生效，不用你做任何事 |
+| 「把以前的對話沉澱成經驗」 | 列出你以前的對話讓你挑，讀完整理成 2–5 筆經驗送出 |
+| 「有什麼待審」「審查」 | 只列出命中審查關卡的幾筆，編號說明並給建議；你打「第 1 筆核准，第 2 筆退回」，它再套用 |
+| 「同步記憶」 | 生效後本來就會自動推送；它會檢查推送狀態，必要時替你推一次。第一次會先帶你設好私有遠端（這一步要你貼一行） |
 | 「上次怎麼做的」「記憶裡有沒有…」 | 直接回答，附條目 ID 和版本；查不到就說沒有 |
-| 「ClaudeX 有在跑嗎」「停用這條」「回到上週那版」 | 檢查狀態給一行結論；停用、還原會先讓你確認 |
+| 「ClaudeX 有在跑嗎」「停用這條」「剛剛那條不要」「回到上週那版」 | 檢查狀態給一行結論；停用、撤銷照你的話做，整個記憶庫回到舊版前會先讓你確認 |
 
-一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，審查後推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
+一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
 
-會寫入記憶庫的動作（核准、推送、匯入、還原）一律由你貼上執行，Claude 只準備好指令，不會替你核准。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
+匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級仍由你貼上執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
 
 <a id="trial"></a>
 
@@ -70,7 +68,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 **2. 開會話**：在 Claude app 的 Code 分頁開新會話，資料夾選 `<project>`。
 
-**3. 親自打字做事**。ClaudeX 在三種情況下會記下待審候選：
+**3. 親自打字做事**。ClaudeX 在三種情況下會記下候選：
 
 | 情況 | 例子 | 不會記的情況 |
 | --- | --- | --- |
@@ -78,19 +76,21 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 | 長期指示 | 「以後在這個專案跑測試一律用 `py -3 -m unittest discover -v`」 | 一次性的「這次先不要跑測試」 |
 | 交接：輸入 `/compact` 或結束會話時，有值得接手的進度 | 做到一半的功能、做過的設計決定與取捨 | 沒有實質進度的短會話 |
 
-長期指示和交接只認你親自輸入的訊息，另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。「驗證過的結果」看的是工具紀錄，所以允許清單專案裡任何會話（包括 `claude -p`）改檔並通過檢查都可能產生候選，一樣要你審查才會生效。
+長期指示和交接只認你親自輸入的訊息，另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。「驗證過的結果」看的是工具紀錄，所以允許清單專案裡任何會話（包括 `claude -p`）改檔並通過檢查都可能產生候選，一樣經過審查關卡。
 
-**4. 等提煉**：你在安裝第 7 步建立的排程任務（建議命名「ClaudeX 排程提煉」）每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。
+**4. 等提煉**：你在安裝第 7 步建立的排程任務（建議命名「ClaudeX 排程提煉」）每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。提煉出的經驗沒命中審查關卡就直接生效，設了遠端時也會自動推上去。
 
-**5. 審查**（一般 PowerShell）
+**5. 審查待審的幾筆**：在 Claude 對話裡說「有什麼待審」。Claude 只列出命中審查關卡的候選（像密鑰、個資或指令；和既有衝突；外部來源），每筆編號並給建議。你直接打字決定，例如「第 1 筆核准，第 2 筆退回」或「全部核准」，Claude 再執行 `decide` 套用。系統只接受你在這個會話親手打的決定，打字後 10 分鐘內有效。沒有待審就不用做任何事。
+
+想自己在終端機審查時，從開始功能表開 PowerShell（Git Bash 不行），逐筆按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束：
 
 ```powershell
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
 
-`--scope` 要列出你在允許清單用的每個 `project:<名稱>`，有幾個就加幾個 `--scope`。不加時只會看到 `global` 的候選；hooks 產生的候選預設放 `global`，但只屬於該專案的內容會留在專案範圍，不加就看不到。逐筆顯示候選，按 `a` 核准、`r` 退回（要輸入理由）、`j` 拒絕（要輸入理由）、`s` 略過、`q` 結束；按 `q` 前已做的決定仍會送出。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
+`--scope` 要列出允許清單的每個 `project:<名稱>`，有幾個就加幾個；不加只看得到 `global` 的候選。
 
-**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才核准的條目，會在你下一次輸入時提醒 Claude。
+**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
 
 **7. 查問題**：沒有出現候選時，再跑一次第 1 步：
 
@@ -101,7 +101,9 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 | `work.queue.count` | 大於 0 | 有工作在等排程任務提煉 |
 | `events.UserPromptSubmit.codes` | `skip-machine`、`skip-headless` | 訊息不是你親自輸入的（Agent 代送或 `claude -p`） |
 | `events.*.codes` | `version-mismatch` | Code 分頁的 Claude Code 版本和安裝時核對的不同；仍會擷取，只是提醒 |
-| `pending.claude-code-hook` | 大於 0 | 有候選等你審查（第 5 步） |
+| `pending.gated` | 大於 0 | 有候選命中審查關卡，等你決定（第 5 步） |
+| `auto_applied` | `total`、`last_24h`、`latest` | 直接生效的條目；哪條不對就對 Claude 說「停用這條」 |
+| `push` | `due` 是 `true` | 還有 commit 沒推上 GitHub；`error` 是 `offline` 時會自動重試 |
 
 ## 可執行版本 0.1.0
 

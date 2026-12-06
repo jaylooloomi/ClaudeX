@@ -91,7 +91,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 ## Claude Code
 
-`claude-code` 宿主以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；有執行環境收據時，啟動指令必須是收據中的直譯器。沿用上方的 `plan_id`、狀態鎖、備份、意圖與最終收據。
+`claude-code` 宿主以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；有執行環境收據時，啟動指令必須是收據中的直譯器。沿用上方的 `plan_id`、狀態鎖、備份、意圖與最終收據。`adapter-plan` 是唯讀的，Agent 可以在 Claude Code 裡代跑；`adapter-apply` 會改 `settings.json`，仍由擁有者在一般 PowerShell 執行。這是[擁有者決定 E](owner-decisions-2026-12-06.md)「不需要 PowerShell」的例外，只在安裝、升級與改設定時出現；日常的匯入、推送、停用、撤銷與待審決定都由 Agent 執行。
 
 ```json
 {

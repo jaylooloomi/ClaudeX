@@ -41,7 +41,7 @@ claudex --repo "$pool" pending
 
 設了私有遠端（[Git 流程](git.md#git-sync)）時，生效的 commit 也會自動推上去：回覆多一個 `push: "queued"`，之後由背景程序、MCP 另開的子程序，或 `sync-due` 推送。連不上時 commit 留在本機，之後重試；遠端有衝突時停下來等擁有者 `sync`。細節見[自動推送](pool.md#auto-push)。
 
-審查待審候選時，用 `preview` 核對差異、來源、scope、基準版本，將輸出的 `digest` 代入 `approve`。待審候選較多時可改用批次審查：`review-plan` 列出所有候選，`review` 一次送出決定；在真正的主控台執行 `claudex --repo "$pool" review` 會逐筆詢問，在 Git Bash 或管線中則以 `--file`／`--json` 提供 `{"decisions":[...]}`。`pending`、`review-plan` 與 `review` 會先收取 `inbox/` 的候選檔，結果的 `inbox` 欄位列出收件報告與錯誤。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
+在 Claude Code 裡，擁有者在對話中打字決定待審候選，由 Agent 執行 `decide`（見下方「誤操作防護」）。擁有者自己在終端機審查時，用 `preview` 核對差異、來源、scope、基準版本，將輸出的 `digest` 代入 `approve`。待審候選較多時可改用批次審查：`review-plan` 列出所有候選，`review` 一次送出決定；在真正的主控台執行 `claudex --repo "$pool" review` 會逐筆詢問，在 Git Bash 或管線中則以 `--file`／`--json` 提供 `{"decisions":[...]}`。`pending`、`review-plan` 與 `review` 會先收取 `inbox/` 的候選檔，結果的 `inbox` 欄位列出收件報告與錯誤。然後可依任務檢索或匯出 Markdown。一般命令回傳 JSON。`index` 產生限於已選 scope 的簡短 Markdown 目錄；`export` 則輸出符合 query 的 Markdown。擁有人可在 CLI 以 `get` 加入 `version`（完整 commit SHA）查詢授權範圍的歷史條目。
 
 ```sh
 claudex --repo "$pool" approve --json '{"event_id":"demo-verify-1","digest":"REVIEWED_DIGEST"}'

@@ -21,19 +21,25 @@
 | `work.gates` 有 `few-tools`、`no-outcome` | 那段工作太短，或沒有「改檔＋檢查通過」 | 不是錯誤；想留下來就說「記下來」 |
 | `work.gates` 有 `no-handoff-value` | 交接時沒有值得接手的進度 | 不是錯誤 |
 | `work.queue.count` 大於 0 | 在等排程提煉 | 等每小時的排程，或擁有者在排程任務頁對「ClaudeX 排程提煉」按「立即執行」 |
-| `pending.total` 大於 0 | 有候選等審查 | 說「審查」（見 [review.md](review.md)） |
+| `pending.gated` 大於 0 | 有候選命中審查關卡，等擁有者決定 | 說「審查」（見 [review.md](review.md)） |
+| `pending.incomplete` 大於 0 | 有送出的草稿還缺欄位 | 送件的 Agent 補齊後用新的 `event_id` 重送；不用擁有者處理 |
+| `auto_applied.latest` | 最近直接生效的條目 | 擁有者覺得哪條不對，照第 3、4 節停用或撤銷 |
+| `push.due` 是 `true` | 有 commit 還沒推上 GitHub | 你照 [sync.md](sync.md) 第 0 節跑 `sync-due` |
 | `version.mismatch` 是 `true` | Claude Code 版本和安裝時核對的不同 | 只是提醒，仍會擷取 |
 | `blocked_captures`、`inbox.errors`、`inbox.quarantined`、`unlisted_commits` 不是空的 | 有擷取被擋、inbox 檔有錯、或記憶庫有不是 ClaudeX 做的 commit | 照內容說明，不要自己修 |
-
-如果有每日按鈕，順便照 [review.md](review.md) 最後一段檢查有沒有過期。
 
 ## 2. 剛剛那條修正記了嗎
 
 說明它在哪個階段：
 
 - **排隊中**：`work.queue.count` 大於 0，等排程提煉。
-- **待審**：`pending.total` 有算到它（要看清單時跑 `review-plan`，見 review.md）。
-- **已生效**：用 MCP `search` 查得到，附條目 ID 和 commit。
+- **已生效**：用 MCP `search` 查得到，附條目 ID 和 commit；最近的也列在 `auto_applied.latest`。
+- **待審**：命中審查關卡，算在 `pending.gated`（要看清單時跑 `review-plan`，見 review.md）。
+- **生效失敗**：送出時回 `promotion: "failed"`，多半是記憶庫有本機修改。照實告訴擁有者；記憶庫恢復乾淨後，你自己跑一次 `settle` 重新生效（範圍照 SKILL.md 的「必帶範圍」）：
+
+  ```bash
+  "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> settle
+  ```
 
 只是本次例外（例如「這次先不要跑測試」）不會變成長期記憶，這是正常的。
 

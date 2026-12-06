@@ -1,11 +1,12 @@
 # 安裝指南（Windows、Claude Code）
 
-這份指南從一台新電腦開始，裝到 ClaudeX 會擷取你在 Claude app Code 分頁的工作、由排程任務提煉出待審候選為止。裝完後照 [README 的試用教學](../README.md#trial)試用。
+這份指南從一台新電腦開始，裝到 ClaudeX 會擷取你在 Claude app Code 分頁的工作、由排程任務提煉成經驗並直接生效為止（只有命中[審查關卡](pool.md#review-gates)的才等你決定）。裝完後照 [README 的試用教學](../README.md#trial)試用。
 
 可以把這份指南交給 Claude Code，對它說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」。分工如下：
 
 - **Claude 可以代做**：clone、查版本、產生計畫（`runtime-plan`、`adapter-plan`）、寫計畫用的 JSON、檢查狀態（`hosts`、`health`、`hook-status`），以及幫你建立排程任務。
-- **一定要你自己在一般 PowerShell 執行**：所有會寫入設定或記憶庫的指令（`runtime-apply`、`init`、`adapter-apply`、`review`）。從開始功能表開 PowerShell，不要用 Claude 裡的終端機。在 Claude Code 啟動的程序裡這些指令會被拒絕（`refused inside Claude Code`），這是刻意的防護：Agent 不能替你安裝或核准記憶。Claude 會把要貼的指令準備好給你。
+- **一定要你自己在一般 PowerShell 執行**：安裝與設定的寫入指令（`runtime-apply`、`init`、`adapter-apply`），以及之後第一次設定 GitHub 遠端的 `remote-set`。從開始功能表開 PowerShell，不要用 Claude 裡的終端機。在 Claude Code 啟動的程序裡這些指令會被拒絕（`refused inside Claude Code`），這是刻意的防護：Agent 不能替你安裝或改設定。Claude 會把要貼的指令準備好給你。
+- **裝好之後不再需要 PowerShell**（[擁有者決定 E](owner-decisions-2026-12-06.md)）：匯入、推送、停用、撤銷、還原都由 Claude 替你執行；待審的候選你在對話裡打字決定（例如「第 1 筆核准」），Claude 再套用。
 
 每個寫入步驟都分兩段：先「計畫」列出會寫到哪裡，你核對後再「套用」，套用時帶上計畫回傳的 `plan_id`。
 
@@ -152,7 +153,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 | `events` | 最近的會話有 `SessionStart`、`UserPromptSubmit`、`Stop`，`status` 為 `ok` |
 | `version.mismatch` | `false`；之後 Claude app 更新會變成 `true`，只是提醒，仍會擷取 |
 
-全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「審查」「同步記憶」），再照 README 裝上 [claudex-memory skill](../README.md#skill)。
+全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），再照 README 裝上 [claudex-memory skill](../README.md#skill)。ClaudeX 的 MCP 預設登記給整個帳號（`mcp_scope: "user"`），裝好後任何資料夾、任何對話都能查詢與沉澱 `global` 經驗；自動擷取仍只在允許清單的專案。
 
 ## 之後的維護
 

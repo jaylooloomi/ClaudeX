@@ -6,7 +6,7 @@
 
 ## 1. 先看要不要你送
 
-ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁有者審兩次：
+ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會重複：
 
 - **長期指示**：使用者那句話本身含有這些詞——從現在起、從今以後、今後、一律、from now on、going forward（強），或以後、往後、每次都、永遠、always、every time（弱）。這時只回「這句已自動排入提煉，排程整理後會生效」，不要 propose。
 - **工作成果**：改了檔案、接著跑測試或檢查通過。這會由 hooks 和排程提煉，不用你送。
@@ -17,8 +17,8 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 
 - 從四個角度看這段對話：結論、決策和理由、做法、教訓。合併成 **1–3 筆**，每筆一個可以重複使用的知識。不要送原始對話。
 - 抽象成下次用得上的形式：寫清楚適用條件（`applies`）和不適用的情況（`excludes`），觀察到的事實和推論分開寫。
-- `type` 從這 12 種選一個：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。真的判斷不了就用 `unclassified`（擁有者之後要補）。
-  - `method`（工作方法）要另附 `method` 物件，十個文字欄位：goal、prerequisites、inputs、steps、decisions、details、human、outputs、acceptance、exceptions。缺了雖然還是會進待審，但核准不了。
+- `type` 從這 12 種選一個：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。真的判斷不了就用 `unclassified`，但它不會生效，只停在待審，要補成正式類型後重送。
+  - `method`（工作方法）要另附 `method` 物件，十個文字欄位：goal、prerequisites、inputs、steps、decisions、details、human、outputs、acceptance、exceptions。缺了會停在待審（`incomplete`），補齊後重送才會生效。
 - `domains`（選填，1–5 個，第一個是主領域）：engineering、research、product、market、business、management、operations。個人偏好和協作規則可以不填。
 - `scope`：只能是 `global`，或這個專案的 `project:<名稱>`（從 `hook-status` 的 `allowlist[].scope` 取）。**預設用 `global`**（擁有者決定 A）：經驗在任何專案都查得到，所以寫成換個專案也用得上的樣子，不寫專案名、repo 名或檔名（除非它就是主題），`applies` 寫出觸發的情境，`excludes` 寫出不適用的地方。只有離開這個專案就沒意義的內容（專案特有的設定或慣例）才用專案範圍。不確定時仍用 `global`，把 `applies`／`excludes` 寫窄一點；擁有者覺得不適用，之後說一聲就能改。專案進度不記。`entry` 裡只能放第 3 節列的欄位，多一個就整筆被拒（`unknown or missing entry fields`）。
 - `intent`：使用者說「以後都這樣」用 `long-term`；一般用 `candidate`。只限這次的例外用 `once`（不會進待審，只對本任務有效）。
@@ -38,7 +38,7 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
     "id": "windows-paths",
     "topic": "windows-paths",
     "type": "lesson",
-    "scope": "project:my-app",
+    "scope": "global",
     "title": "Windows 路徑在指令中一律用正斜線",
     "body": "在 Bash、JSON 與 Python 中寫 Windows 路徑時用 C:/Users/...，不用反斜線。",
     "why": "反斜線在 Bash 與 JSON 都要跳脫，漏掉時找不到檔案。",
@@ -94,7 +94,7 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
    - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
    - `entry.source_kind` 用 `agent`。
 
-4. **送出與回報**：照第 3、4 節。清單裡每筆列一行標題，讓使用者知道整理出什麼。之後說「審查」就能核准並推上 GitHub。
+4. **送出與回報**：照第 3、4 節。清單裡每筆列一行標題，讓使用者知道整理出什麼。沒命中審查關卡的已經生效，會自動推上 GitHub；待審的告訴使用者說「審查」就能決定。
 
 使用者給的是一個檔案路徑（匯出檔、筆記）而不是對話視窗時，直接用 Read 分段讀那個檔案，其餘相同。不要用 CLI 的 `distill`，那是擁有者動作。
 

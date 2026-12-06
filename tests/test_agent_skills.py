@@ -19,8 +19,9 @@ FENCE = re.compile(r"^[ \t]*```(\w*)[ \t]*\n(.*?)^[ \t]*```", re.M | re.S)
 FLAGS_WITH_VALUE = {"--repo", "--scope", "--json", "--file", "--config", "--revision", "--digest", "--commit",
                     "--checkout", "--root", "--plan-id"}
 FLAGS_ALONE = {"--read-only"}
-# These read or write candidates in the allowed scopes, so an example that omits the project scope shows nothing.
-SCOPED = {"review-plan", "preview", "pending", "review", "import"}
+# These read or write candidates in the allowed scopes. Decision A puts most entries in global, and outside the
+# allowlist global is the only scope, so every example must carry global; project scopes are added when there are any.
+SCOPED = {"review-plan", "preview", "pending", "review", "import", "settle", "disable", "undo"}
 # Agent-run examples are bash blocks; blocks the owner pastes are powershell or bat.
 OWNER_BLOCKS = {"powershell", "bat"}
 
@@ -96,7 +97,6 @@ class AgentSkillTest(unittest.TestCase):
                     self.assertIn("--repo", values, where)
                 if action in SCOPED:
                     self.assertIn("global", values.get("--scope", []), where)
-                    self.assertTrue(any(s.startswith("project:") for s in values["--scope"]), where)
                 for raw in values.get("--json", []):
                     self.assertIsInstance(json.loads(raw), dict, where)
                 if "--read-only" in values:
@@ -125,10 +125,13 @@ class AgentSkillTest(unittest.TestCase):
                  for lang, action, _, _ in commands(path.read_text(encoding="utf-8"))]
         owner = {action for lang, action in found if lang in OWNER_BLOCKS}
         agent = {action for lang, action in found if lang == "bash"}
-        self.assertTrue({"review", "remote-set"} <= owner, owner)
-        # Owner decision E: the agent runs these itself, so the owner needs no PowerShell for them.
-        self.assertTrue({"import", "sync", "revert", "disable", "undo", "sync-due"} <= agent, agent)
-        self.assertFalse({"import", "revert", "disable", "undo"} & owner, owner)
+        # Owner decision E: the owner pastes PowerShell only to set the remote the first time (with its first push),
+        # or for the terminal review kept as a fallback when decide cannot be used.
+        self.assertIn("remote-set", owner)
+        self.assertLessEqual(owner, {"remote-set", "sync", "review"})
+        # Everything else the agent runs itself, gated candidates included through decide.
+        self.assertTrue({"import", "sync", "settle", "revert", "disable", "undo", "sync-due", "decide",
+                         "review-plan"} <= agent, agent)
 
 
 class SessionsScriptTest(unittest.TestCase):

@@ -72,7 +72,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - `ambiguous` 與評審的反對票照樣記錄，但不再擋住生效。
 - 候選還不能核准（`incomplete`）不是關卡：它停在待審，由 Agent 補齊。
 - 工作樹有本機修改時無法生效：回覆附 `promotion: "failed"` 與 `apply_error`，候選保留在待審，清理後跑 `settle` 或重送同一事件即可。
-- 擁有者決定待審候選的方式不變：`preview` 加 `approve`，或 `review-plan` 加 `review`。核准的 commit 種類是 `approval`。
+- 擁有者決定待審候選有兩種方式：在 Claude Code 的對話裡打字，由 Agent 執行 `decide`（見[在對話中決定](#owner-choices)）；或在終端機用 `preview` 加 `approve`，或 `review-plan` 加 `review`。核准的 commit 種類是 `approval`。
 - 已設定 `authorize` 收據的條目，收據若符合，會記在該筆的 `verification`；收據不再是生效的條件。
 - 宿主仍不能核准、退回或拒絕待審候選，只能送件（`propose`）與 `settle`。
 

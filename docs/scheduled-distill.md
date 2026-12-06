@@ -7,7 +7,7 @@
 1. 背景程序照常處理事件與門檻。`hooks.json` 的 `distiller` 為 `{"mode": "scheduled"}` 時，原本呼叫 `claude -p` 的地方改為「停放」：寫入 `<狀態資料夾>/queue/<工作>.json`，只含指標與中繼資料（會話鍵、紀錄檔路徑、大小、前段 sha256、prompt ID、凍結的視窗游標、門檻代碼、範圍、工作 ID），不含任何對話文字（設計 3.11）。視窗游標與帳本照呼叫後的方式前進，同一段輪次不會被停放兩次；每個停放的工作計入一次每日提煉呼叫。
 2. 排程任務執行 `distill-next`：從紀錄檔重新建出最舊幾個工作的視窗，重新檢查允許清單、壓縮改寫（紀錄檔前段 sha256）與門檻，印出與舊提煉程序 stdin 完全相同的提示。記憶庫（相關條目、既有主題、可更新的目標與候選的基準 commit）依執行當下的 HEAD 讀取，與舊程序在呼叫時讀取相同；這個 HEAD 記在佇列記錄的 `served`，`distill-submit` 用同一個 HEAD 檢查回答。檢查不通過的工作直接丟棄並列在 `dropped`。文字只寫到 stdout。
 3. 會話對每個提示產生一個符合結構的 JSON 物件，以 `distill-submit` 送回。ClaudeX 執行 `distill.check`、`distill.proposal`、待送區與 `claude-code-hook` 送件，並更新帳本、游標與預算，與背景程序在一次成功呼叫後的處理相同。候選照[審查關卡](pool.md#review-gates)直接生效或停在待審，從不替擁有者核准。
-4. 命中審查關卡的候選，擁有者照常以 `claudex review` 審查。
+4. 命中審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」），由 Agent 執行 `decide`（見[在對話中決定](pool.md#owner-choices)）；也可以照舊在終端機用 `claudex review`。
 
 候選預設放 `global`（[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）：回答的每個候選都要帶 `reach`，只在經驗離開這個專案就沒意義時填 `project`。`system` 照原文提供這段規則。範圍怎麼決定見 [M1 設計 3.7](m1-design.md)，`hooks.json` 的 `candidate_scope` 可改回舊做法（見[環境還原](restore.md#hooks-json-fields)）。
 
@@ -21,7 +21,7 @@
 
 ## 指令
 
-兩個動作在 Claude Code 會話內（環境有 `CLAUDECODE`）也可執行。`distill-submit` 只建立待審候選，但 `distill-next` 會把所有允許清單專案停放工作的對話節錄（已遮蔽）與相關條目印到 stdout。因此工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時，兩個動作都拒絕執行，一般專案中的 Code 分頁會話不能取得或代答別的專案的工作；排程任務的工作資料夾在所有根目錄之外，不受影響。這與 `CLAUDECODE` 防護一樣不是硬性邊界：會話切換到其他目錄後仍能執行。`--config` 預設為 `<ClaudeX 根目錄>/claude-code/hooks.json`。
+兩個動作在 Claude Code 會話內（環境有 `CLAUDECODE`）也可執行。`distill-submit` 只送出候選（照審查關卡直接生效或待審），但 `distill-next` 會把所有允許清單專案停放工作的對話節錄（已遮蔽）與相關條目印到 stdout。因此工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時，兩個動作都拒絕執行，一般專案中的 Code 分頁會話不能取得或代答別的專案的工作；排程任務的工作資料夾在所有根目錄之外，不受影響。這與 `CLAUDECODE` 防護一樣不是硬性邊界：會話切換到其他目錄後仍能執行。`--config` 預設為 `<ClaudeX 根目錄>/claude-code/hooks.json`。
 
 ```sh
 '<root>/runtime/Scripts/python.exe' -I -m claudex --config '<root>/claude-code/hooks.json' distill-next
@@ -85,4 +85,4 @@ Run ClaudeX scheduled distillation. Use the Bash tool only for the two commands 
 - ClaudeX 自己的狀態仍不含文字：佇列記錄、收據、失敗紀錄與 `hook-status` 都只有指標、ID、欄位名稱與代碼。節錄只在 `distill-next` 執行時從紀錄檔重建，只寫到 stdout。
 - 取捨（擁有者已接受）：排程會話本身是一般 Claude Code 會話，它的紀錄檔 `~/.claude/projects/<工作資料夾編碼>/` 會保存讀到的節錄與模型的回答，也可能出現在 `history.jsonl`。舊設計的 `persistence-leak` 檢查與 `distiller-check` 的掃描不適用於這條路徑；需要時由擁有者依 Claude app 的設定清理這些會話。
 - 失去工具隔離：`claude -p` 模式的提煉程序沒有任何工具；排程會話有 Bash 等工具，節錄中的提示注入可能讓它執行指令。2026-11-30 的決定沒有明列這一項，須由擁有者在驗收時確認接受（設計 5.1 第 13 項）；在此之前以上方「權限」的設定把排程會話限制在兩個指令。
-- 候選仍經過 3.6 的遮蔽、3.7 的禁止照抄與類型白名單，再由擁有者審查。
+- 候選仍經過 3.6 的遮蔽、3.7 的禁止照抄與類型白名單，再過審查關卡：沒命中就直接生效，命中的由擁有者決定。

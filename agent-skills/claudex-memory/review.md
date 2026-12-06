@@ -1,6 +1,8 @@
-# 審查待審候選（並順便推送）
+# 審查待審候選
 
 使用者說「有什麼待審」「幫我審查」「整理一下今天記的東西」「第 1、3 筆核准，第 2 筆退回因為…」時照這份做。
+
+大部分候選送出時就已生效，不會出現在這裡。待審的只有命中審查關卡的那幾筆，所以這份流程通常很短；沒有卡片時就說「目前沒有待審」。
 
 **只有擁有者能決定。** 你負責把每筆候選講清楚、給建議，擁有者在對話裡打字決定（例如「第 1 筆核准」），你再執行 `decide` 套用。你不預設任何決定，也不替擁有者編理由；`decide` 只接受擁有者在這個會話親手輸入、hook 記下的決定，你帶不進任何決定。
 
@@ -43,9 +45,9 @@
 - 回「not one the owner typed」或「cannot be identified」：照實告訴擁有者，不要繞過。改用第 4 節的 PowerShell。
 - 套用後的新 commit 會在背景推送，結果的 `push` 說明狀態（見 [sync.md](sync.md)）。
 
-## 3. 擁有者說「好了」之後
+## 3. 套用之後
 
-- 用 `hook-status` 看 `pending.total` 剩幾筆。
+- 用 `hook-status` 看 `pending.gated` 剩幾筆。
 - 結果裡有 `error`：照訊息說明（例如「there is no gated card 3」是編號超出範圍）。
 - 回報：「核准 N 筆、退回 N 筆、略過 N 筆」，或照實說哪裡沒成功。
 
@@ -57,23 +59,6 @@
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
 
-## 可選：每日按鈕
+## 以前的每日按鈕
 
-擁有者說「幫我做一個每日按鈕」時才做。先取得同意，再寫兩個檔案，**並在聊天顯示全文**：
-
-- `D:/claudex-install/push.json`：`{"push": true, "expected_remote": "<remote>"}`
-- `D:/claudex-install/ClaudeX-review-sync.cmd`（內容和檔名都只能是 ASCII；記憶庫路徑有非 ASCII 時不做按鈕，改用第 4 節那一行）：
-
-  ```bat
-  @echo off
-  set "PY=%USERPROFILE%\.claudex\runtime\Scripts\python.exe"
-  "%PY%" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
-  if errorlevel 1 goto end
-  "%PY%" -I -m claudex --repo <pool> sync --file D:\claudex-install\push.json
-  :end
-  pause
-  ```
-
-之後擁有者每天雙擊這個檔案就能審查並推送。你不要自己執行它。
-
-每次使用者說「審查」或「ClaudeX 有在跑嗎」時，比對 `hook-status` 的允許清單、`status` 的遠端，和按鈕裡寫的範圍與遠端；不一致就說「每日按鈕已過期（少了 project:X）」，經同意後重新產生並再次顯示全文。
+以前做過的 `ClaudeX-review-sync.cmd`（審查加推送的按鈕）已經不需要：生效與推送都是自動的，待審在對話裡決定。擁有者問起時這樣說明；要刪掉由擁有者自己刪，你不要執行它。
