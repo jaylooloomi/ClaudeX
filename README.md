@@ -50,7 +50,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
 
-**依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
+**依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證（由你自己回報或驗證者收據；Claude 自報的結果只能標有爭議，不會升級）。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
 
 匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級仍由你貼上執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
 

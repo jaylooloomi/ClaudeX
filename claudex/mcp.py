@@ -27,7 +27,8 @@ CONTEXT_GUIDE = (
 )
 FEEDBACK_GUIDE = (
     "After an entry was used in a task, record the outcome with feedback; mark it attributable, with evidence, "
-    "only when the result clearly came from following the entry."
+    "only when the result clearly came from following the entry. Your reports are kept and may mark an entry "
+    "disputed, but never verify or demote it; only the owner's own reports or a verifier receipt do."
 )
 INSTRUCTIONS = (
     "Consult project progress first. Search at task start or when the task changes. "
@@ -119,7 +120,7 @@ TOOLS = {
         "description": "Find a few ranked, authorized, current experiences with sources and commit. "
                        "Optional domains (1-5 names) keeps entries listing any of them as primary or related "
                        "domain; entries without domains are left out. Optional min_trust confirmed returns only the "
-                       "owner's rules and verified entries, never a provisional candidate or a disputed entry. "
+                       "owner's rules and verified entries, never a provisional candidate; a disputed rule stays, marked. "
                        "Optional context (stack, language, os, project_kind, task_kind, project: lists of short "
                        "labels) leaves out entries declared for another context.",
         "inputSchema": schema({
@@ -145,8 +146,7 @@ TOOLS = {
                               ["event_id", "entry"]),
     },
     # 2026-12-07: agents record how an entry worked out; scopes are checked like propose. Feedback never approves
-    # or confirms: two attributable passes with evidence from different contexts verify the entry, two errors
-    # dispute it (docs/pool.md#trust).
+    # or confirms. A host's records never move the level (they only mark disputed); docs/pool.md#trust.
     "feedback": {
         "description": "Record the outcome of using one entry in a task: id, version (the commit you read it at), "
                        "context (the task, short), outcome, why and evidence. Set attributable true only when the "

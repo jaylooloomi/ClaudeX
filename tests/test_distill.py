@@ -280,6 +280,25 @@ class GateTest(unittest.TestCase):
                          (False, "interrupted"))
         self.assertEqual(distill.gate("handoff", failed), (True, "g2"))
 
+    def test_a_failure_after_the_last_verification_wins(self):
+        """Review 2026-12-07: whichever came last decides; a later failure is not a success with no failure fact."""
+        window = {"version": "2.1.309"}
+        later = {
+            "reverted": [*self.edit(), *self.check(), *tool("Bash", {"command": "git reset --hard HEAD"}, "p1")],
+            "abandoned": [*self.edit(), *self.check(), say("I gave up on this approach: the API has no batch call.")],
+            "verification-failed": [*self.edit(), *self.check(), *self.check("python -m pytest", ok=False)],
+        }
+        for signal, records in later.items():
+            found = distill.features([ask("Fix", "p1"), *records])
+            self.assertEqual((found["verified"], found["failure"], distill.gate("stop", found)),
+                             (False, [signal], (True, "g1f")), signal)
+            self.assertEqual(distill.facts("stop", found, window)["failure"], [signal], signal)
+        # A failure before the last verification stays history: the window ends verified.
+        earlier = distill.features([ask("Fix", "p1"), *self.edit(), *self.check("python -m pytest", ok=False),
+                                    *self.edit(), *self.check()])
+        self.assertEqual((earlier["verified"], distill.gate("stop", earlier)), (True, (True, "g1")))
+        self.assertNotIn("failure", distill.facts("stop", earlier, window))
+
     def test_g2_needs_an_owner_and_handoff_value(self):
         answered = tool("AskUserQuestion", {"questions": []}, "p1", output="answered")
         cases = {

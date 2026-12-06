@@ -12,7 +12,7 @@
 依條目的 `why`、`applies`、`excludes` 判斷這次能不能用。歷史偏好是參考，不是新的操作授權：要執行有影響的動作，仍照平常的方式取得同意。
 
 - 知道這次的工作情境時帶上 `context`（例如 `{"stack": "pytest", "os": "windows", "project": "<名稱>"}`）：宣告了別的情境的條目會被排除；`get` 帶同樣的 `context` 會在不適用的條目上標 `not_applicable`。
-- 只想要正式規則時加 `"min_trust": "confirmed"`：只回擁有者的規則與已實證條目，不回暫定候選與有爭議的條目。
+- 只想要正式規則時加 `"min_trust": "confirmed"`：只回擁有者的規則與已實證條目，不回暫定候選；有爭議的規則照樣回傳並標 `disputed: true`，先問擁有者再用。
 
 **依信任層級使用**（每筆結果都附 `trust`、`basis`、`disputed`，見 [docs/pool.md#trust](../../docs/pool.md#trust)）：
 

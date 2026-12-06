@@ -30,7 +30,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
   search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due, import, sync, settle, revert, disable, undo, decide, feedback
   <!-- unguarded:end -->
   以及 MCP 工具 `search`、`get`、`propose`、`feedback`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
-- 用過一條記憶後用 `feedback` 回報結果（成功、失敗、不確定、不適用）；只有結果確實是照著這條做而來、而且附上證據時才標 `attributable`。回報不會核准或確認任何東西；兩個不同情境可歸因的成功才會讓條目升為已實證，捏造回報等於捏造證據。
+- 用過一條記憶後用 `feedback` 回報結果（成功、失敗、不確定、不適用）；只有結果確實是照著這條做而來、而且附上證據時才標 `attributable`。回報不會核准或確認任何東西，也不會讓條目升為已實證或降級：Agent 的回報只會記下來，兩個不同情境可歸因的失敗會把條目標為有爭議；升級只看擁有者自己的回報或驗證者收據。捏造回報等於捏造證據。
 - `import`、`sync`、`settle`、`revert`、`disable`、`undo` 你自己在 bash 執行，不交給擁有者。這些寫入都記成 `agent-cli` 通道，一樣要過審查關卡：命中的候選會待審，等擁有者決定。
 - `decide` 你自己在 bash 執行，但它只套用擁有者在這個會話親手打的決定（例如「第 1 筆核准」），你只帶顯示過的 `version` 和卡片 `event_id`，見 [review.md](review.md)。
 - `revert`（整個記憶庫回到某一版）一次會動很多條。先用白話說明會變什麼，擁有者在對話裡明確說好之後才執行。`disable`、`undo` 只動一條，照擁有者的話直接做，做完說怎麼復原。

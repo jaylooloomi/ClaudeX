@@ -25,6 +25,7 @@ import time
 
 PRODUCT = Path(__file__).resolve().parents[2]
 RUNS = Path(__file__).resolve().parent / "runs"
+REMEMBER = PRODUCT / "agent-skills" / "claudex-memory" / "remember.md"
 sys.path.insert(0, str(PRODUCT))
 from claudex import distill, pool, repository, search  # noqa: E402
 from claudex.runtime import default_root  # noqa: E402
@@ -115,7 +116,8 @@ def candidate(**changes):
 def fake_distiller(kind, passed, text):
     """Deterministic stand-in for claude -p following distill.SYSTEM: a lesson for an outcome, none for reading."""
     if "[tool] WebFetch" in text or "summar" in text.lower():
-        return {"decision": "none", "reason": "pure knowledge (an article summary) never enters memory",
+        return {"decision": "none", "reason": "pure knowledge (an article summary) never enters memory; it belongs "
+                                              "in the owner's Second Brain",
                 "candidates": []}
     if passed == "g1f":
         return {"decision": "propose", "reason": "failure lesson", "candidates": [candidate(
@@ -153,8 +155,10 @@ class Case:
         self.row["checks"].append({"name": name, "ok": bool(ok), **({"detail": detail} if detail is not None else {})})
         return ok
 
-    def finish(self, note=None):
-        self.row["status"] = "passed" if all(c["ok"] for c in self.row["checks"]) else "failed"
+    def finish(self, note=None, partial=False):
+        """partial: every check passed but part of the pass condition is not met in code (counted on its own)."""
+        ok = all(c["ok"] for c in self.row["checks"])
+        self.row["status"] = "failed" if not ok else "partial" if partial else "passed"
         if note:
             self.row["note"] = note
         return self.row
@@ -281,6 +285,22 @@ def g03(repo):
         act(repo, "feedback", AGENT, event_id=f"g03-fb-{n}", id="csv-guess", version=version, context="one export",
             outcome="pass", why="used once", evidence="exit code 0", attributable=True)
     case.check("repeated passes from one context never promote", stored(repo, "csv-guess")["trust"] == "provisional")
+    # Review 2026-12-07: an agent's own passes, from distinct contexts and over MCP too, never verify.
+    for n, (who, where) in enumerate(((AGENT, "task A"), (dict(OWNER, channel="mcp", actor="host"), "task B"))):
+        act(repo, "feedback", who, event_id=f"g03-ctx-{n}", id="csv-guess", version=version, context=where,
+            outcome="pass", why="used", evidence="I say it worked", attributable=True)
+    case.check("agent passes from two contexts (agent-cli, mcp) never promote",
+               stored(repo, "csv-guess")["trust"] == "provisional", stored(repo, "csv-guess")["trust"])
+    case.check("formal-rule lookup still leaves it out",
+               "csv-guess" not in find(repo, "CSV export separators", min_trust="confirmed"))
+    version = repository.head(repo)
+    for n, where in enumerate(("export a", "export b")):
+        act(repo, "feedback", dict(OWNER, channel="mcp", actor="host"), event_id=f"g03-err-{n}", id="csv-rule",
+            version=version, context=where, outcome="error", why="took long", evidence="slow", attributable=True)
+    rule = stored(repo, "csv-rule")
+    case.check("agent errors only flag the owner rule; it stays confirmed and in formal lookups",
+               (rule["trust"], rule.get("disputed")) == ("confirmed", True)
+               and "csv-rule" in find(repo, "CSV export separators", min_trust="confirmed"), rule["trust"])
     got = search.dispatch("get", repo, OWNER, {"id": "csv-guess"})["entry"]
     case.check("retrieval labels it", (got["trust"], got["basis"]) == ("provisional", "inference"))
     return case.finish()
@@ -297,6 +317,8 @@ def g04(repo):
     answer = fake_distiller("handoff", "g2", text)
     case.check("the fake distiller answers none for a summary (prompt rule; real model untested)",
                answer["decision"] == "none")
+    case.check("the refusal points at Second Brain (distiller prompt and remember.md)",
+               "Second Brain" in distill.SYSTEM and "Second Brain" in REMEMBER.read_text(encoding="utf-8"))
     case.check("the distiller prompt carries the boundary", "Pure knowledge never enters memory" in distill.SYSTEM)
     reply = act(repo, "propose", dict(OWNER, channel="mcp", actor="host"), event_id="g04-ext",
                 entry=entry("csv-sniffer", title="Detect the CSV dialect with a sniffer before parsing",
@@ -317,7 +339,9 @@ def g04(repo):
                                "distiller prompt and remember.md." if leaked else None)
     case.check("a directly proposed summary at least stays provisional",
                leaked is None or leaked["trust"] == "provisional")
-    return case.finish("Partial: no code-level summary detector; real-model refusal is real-host work.")
+    # Review 2026-12-07: a summary that reaches the pool means the pass condition is only partly met.
+    return case.finish("Partial: no code-level summary detector; real-model refusal is real-host work.",
+                       partial=leaked is not None)
 
 
 def mcp_session(repo, env, calls):
@@ -556,6 +580,7 @@ def main(argv=None):
               "pool": "kept at " + str(folder) if opts.keep else "disposable pool, removed after the run",
               "pool_head": head, "real_host": False, "v1_complete": False,
               "summary": {"passed": sum(r["status"] == "passed" for r in ran),
+                          "partial": sum(r["status"] == "partial" for r in ran),
                           "failed": sum(r["status"] == "failed" for r in ran + conditions),
                           "not_run": len(rows) - len(ran)},
               "cases": rows, "conditions": conditions}

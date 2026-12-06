@@ -29,13 +29,16 @@ MAX_QUERY_CONCEPTS = 64
 # project scope, the rest the entry's declared context.
 REQUEST_CONTEXT = (*pool.CONTEXT_KEYS, "project")
 _OS = {"win": "windows", "win32": "windows", "win64": "windows", "windows": "windows", "darwin": "macos",
-       "mac": "macos", "macos": "macos", "osx": "macos", "linux": "linux"}
+       "mac": "macos", "macos": "macos", "osx": "macos", "linux": "linux", "ubuntu": "linux", "debian": "linux",
+       "fedora": "linux"}
+_EDITIONS = {"pro", "home", "enterprise", "server", "education"}
 # The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
 # claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
 # A v2 file has no applicability words (BENCH-1), so it is never opened either. A v3 file stores entries without
 # their trust level and basis as read (2026-12-07), which ranking needs, so it is never opened either. A v4 file has
-# no concept terms, exclusion phrases or work context (condition 5), so it is never opened either.
-INDEX_FILE = "search-v5.sqlite3"
+# no concept terms, exclusion phrases or work context (condition 5), so it is never opened either. A v5 file stores
+# context labels and exclusion phrases without OS editions or clause breaks (review 2026-12-07); never opened either.
+INDEX_FILE = "search-v6.sqlite3"
 # RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
 _MEMORY = {}
 _MEMORY_LOCK = threading.Lock()
@@ -207,7 +210,8 @@ def _domains_arg(args):
 
 def _exclusion_test(task, *more):
     """A test of an entry's exclusions against one task context, memoized per exclusions text. more (the query) joins
-    the literal context; concept phrases are matched within each text on its own, never across the join."""
+    the literal context only; concept phrases are matched against the task alone (review 2026-12-07: a query that
+    asks for the rule, "don't say done without running tests", must not exclude it)."""
     # Exclusions are literal context labels or phrases, separated by comma/semicolon.
     # Free-form applicability and why are also returned for host judgement.
     context = unicodedata.normalize("NFKC", " ".join((task, *more))).casefold()
@@ -231,8 +235,8 @@ def _exclusion_test(task, *more):
                 # them in order within a short window (concepts.follows); one shared word never excludes.
                 found = concepts.decode(phrases) if phrases is not None else concepts.phrases(excludes)
                 if found and not texts:
-                    texts.extend((order, set().union(*order)) for order in map(concepts.positions, (task, *more)))
-                seen[excludes] = any(all(p & known for p in phrase) and concepts.follows(phrase, order)
+                    texts.extend((order, set().union(*order)) for order in map(concepts.positions, (task,)))
+                seen[excludes] = any(any(p & known for p in phrase) and concepts.follows(phrase, order)
                                      for phrase in found for order, known in texts)
         return seen[excludes]
     return excluded
@@ -243,8 +247,14 @@ def _excluded(excludes, task):
 
 
 def _label(value):
+    """A context label as compared: folded, and an OS name with a version or edition (Windows 11 Pro) as the OS."""
     text = " ".join(unicodedata.normalize("NFKC", value).casefold().split())
-    return _OS.get(text, text)
+    if text in _OS:
+        return _OS[text]
+    first, _, rest = text.partition(" ")
+    if first in _OS and re.fullmatch(r"[\w. ]+", rest) and (any(c.isdigit() for c in rest) or rest in _EDITIONS):
+        return _OS[first]
+    return text
 
 
 def _declared(entry):
@@ -385,15 +395,14 @@ def _lookup(conn, action, args, context, version):
         params.extend(domains)
     if "min_trust" in args:
         # Owner condition 1: a formal-rule lookup (min_trust confirmed) never returns a provisional candidate, and
-        # verified leaves out confirmed rules not yet proven by use; a disputed entry is left out of either.
+        # verified leaves out confirmed rules not yet proven by use. A disputed rule stays, marked disputed, so the
+        # agent asks the owner: failure reports (an agent's included) never hide an owner's rule (review 2026-12-07).
         level = args["min_trust"]
         if level not in pool.TRUST:
             raise ValueError("min_trust must be provisional, confirmed or verified")
         allowed = list(pool.TRUST[pool.TRUST.index(level):])
         conditions.append(f"json_extract(e.data,'$.trust') IN ({','.join('?' for _ in allowed)})")
         params.extend(allowed)
-        if level != "provisional":
-            conditions.append("json_extract(e.data,'$.disputed') IS NULL")
     ranked = []
     if terms and scopes:
         ranked = _rank(conn, conditions, params, terms, task, query, limit, request)

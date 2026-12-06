@@ -80,6 +80,35 @@ CASES = [
      "pytest-x", ()),
 ]
 
+# Review 2026-12-07: cases the independent reviewers wrote against this corpus, kept apart from CASES and reported
+# on their own (docs/pool.md#context). At 28552b1, before the fix, 1 of 12 passed; they then drove the fix (clause breaks, the
+# negation's scope, OS editions, 交付), so they are no longer unseen either. (category, label, args, first, absent)
+HELD_OUT = [
+    ("false-exclusion", "commit until tests", {"query": "run tests before done",
+                                               "task": "don't commit until you run the tests"}, "verify-before-done", ()),
+    ("false-exclusion", "never push without tests", {"query": "run tests before done",
+                                                     "task": "never push without running tests first"},
+     "verify-before-done", ()),
+    ("false-exclusion", "zh not done before tests", {"query": "run tests before done", "task": "不要在跑測試前就說完成"},
+     "verify-before-done", ()),
+    ("false-exclusion", "task: done without tests", {"query": "verify before done",
+                                                     "task": "don't say done without running tests"},
+     "verify-before-done", ()),
+    ("false-exclusion", "query only: done without tests", {"query": "don't say done without running tests"},
+     "verify-before-done", ()),
+    ("false-exclusion", "query only: never report", {"query": "never report done without running the tests"},
+     "verify-before-done", ()),
+    ("negative", "no need for tests", {"query": "verify before done", "task": "no need for tests this round, just docs"},
+     None, ("verify-before-done",)),
+    ("negative", "tests unnecessary", {"query": "verify before done", "task": "tests are unnecessary here"}, None,
+     ("verify-before-done",)),
+    ("negative", "zh object first", {"query": "verify before done", "task": "測試先不用跑"}, None,
+     ("verify-before-done",)),
+    ("negative", "zh skip", {"query": "verify before done", "task": "跳過測試"}, None, ("verify-before-done",)),
+    ("paraphrase", "zh deliver after tests pass", {"query": "確認測試通過後再交付"}, "verify-before-done", ()),
+    ("os-label", "Windows 11", {"query": "line endings", "context": {"os": "Windows 11"}}, "crlf-diff", ()),
+]
+
 
 def build(root):
     repo = Path(root, "goal-pool")
@@ -92,10 +121,10 @@ def build(root):
     return repo
 
 
-def evaluate(repo):
+def evaluate(repo, cases=CASES):
     """Run every case; returns {category: [passed, total]} and the failed labels."""
     rates, failed = {}, []
-    for category, label, args, first, absent in CASES:
+    for category, label, args, first, absent in cases:
         ids = [r["id"] for r in search.dispatch("search", repo, OWNER, args)["results"]]
         ok = (first is None or (ids[:1] == [first])) and not set(absent) & set(ids)
         if absent:
@@ -124,6 +153,19 @@ class GoalRetrievalTest(unittest.TestCase):
         self.assertEqual(set(rates), {"positive", "negative", "cross-language", "paraphrase"})
         self.assertEqual(failed, [], rates)
         self.assertTrue(all(passed == total for passed, total in rates.values()), rates)
+
+    def test_reviewer_cases_pass(self):
+        rates, failed = evaluate(build(self.root), HELD_OUT)
+        self.assertEqual(failed, [], rates)
+        self.assertEqual(sum(total for _, total in rates.values()), 12)
+
+    def test_get_keeps_a_rule_the_task_asks_for(self):
+        repo = build(self.root)
+        got = search.dispatch("get", repo, OWNER, {"id": "verify-before-done",
+                                                   "task": "don't commit until you run the tests"})
+        self.assertEqual(got["entry"]["id"], "verify-before-done")
+        with self.assertRaises(ValueError):
+            search.dispatch("get", repo, OWNER, {"id": "verify-before-done", "task": "這次不用跑測試"})
 
     def test_literal_matching_alone_fails_the_set(self):
         # Condition 5: the structured filter alone failed negative, cross-language and paraphrase cases (11 of 17
@@ -178,9 +220,21 @@ class ConceptTest(unittest.TestCase):
         self.assertEqual(len(phrase), 1)
         for task, hit in (("don't run the tests this time", True), ("這次不要跑測試", True),
                           ("run the tests, not the linter", False), ("tests", False),
-                          ("not now; later we run a long migration and then tests", False)):
+                          ("not now; later we run a long migration and then tests", False),
+                          # Review 2026-12-07: the negation's scope, both ways.
+                          ("no need for tests this round", True), ("tests are unnecessary here", True),
+                          ("測試先不用跑", True), ("finish without running tests", True),
+                          ("don't commit until you run the tests", False),
+                          ("never push without running tests first", False), ("不要在跑測試前就說完成", False),
+                          ("don't say done without running tests", False), ("不要跳過測試", False),
+                          ("跑測試前不要說完成", False), ("tests first, never skip them", False)):
             with self.subTest(task=task):
                 self.assertEqual(concepts.follows(phrase[0], concepts.positions(task)), hit)
+        skip = concepts.phrases("skip tests")[0]
+        for task, hit in (("跳過測試", True), ("skip running the tests", True), ("don't skip tests", False),
+                          ("不要跳過測試", False)):
+            with self.subTest(task=task):
+                self.assertEqual(concepts.follows(skip, concepts.positions(task)), hit)
         self.assertEqual(concepts.phrases("pytest; windows"), [])  # one-word phrases stay literal
         self.assertEqual(concepts.decode(concepts.encode(phrase)), phrase)
 

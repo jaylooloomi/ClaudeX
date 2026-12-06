@@ -298,7 +298,10 @@ def features(records, patterns=None, headless=False):
     found = {"tools": 0, "files": [], "checks": [], "human": 0, "asked": False, "planned": False,
              "decisions": 0, "interrupted": False, "proposed": False, "verified": False, "failure": []}
     uses, tasks, created, changed = {}, {}, 0, False
-    last_run, reverted, final = {}, False, ""
+    # Review 2026-12-07: when each signal last happened (tool result count), so a failure after the last
+    # verification wins over it.
+    last_run, reverted, final = {}, None, ""
+    step, verified_at, run_at = 0, None, {}
     for record in records:
         result = record.get("toolUseResult")
         found["interrupted"] |= isinstance(result, dict) and result.get("interrupted") is True
@@ -319,6 +322,7 @@ def features(records, patterns=None, headless=False):
                 continue
             name, args = uses.get(block.get("tool_use_id"), (None, {}))
             ok = block.get("is_error") is not True
+            step += 1
             done = False
             if name in SHELLS and isinstance(args.get("command"), str):
                 for label, regex in checks:
@@ -326,13 +330,13 @@ def features(records, patterns=None, headless=False):
                         status = {"pattern": label, "status": "passed" if ok else "failed"}
                         if status not in found["checks"]:
                             found["checks"].append(status)
-                        last_run[label] = ok
+                        last_run[label], run_at[label] = ok, step
                         done |= ok
             if not ok:
                 continue
             if changed and name in SHELLS and isinstance(args.get("command"), str) and REVERT.search(
                     QUOTED.sub("''", HEREDOC.sub(r"\1", args["command"]))):
-                reverted = True
+                reverted = step
             if name in MUTATING:
                 path = args.get("file_path") or args.get("notebook_path")
                 if isinstance(path, str) and AUTO_MEMORY.search(path):
@@ -356,15 +360,21 @@ def features(records, patterns=None, headless=False):
             found["planned"] |= name == "ExitPlanMode"
             found["proposed"] |= isinstance(name, str) and bool(PROPOSE.match(name))
             if done and changed:
-                found["verified"] = True
+                found["verified"], verified_at = True, step
     # C-06: explicit failure signals, text-free: a verification whose last run failed, a change thrown away with
-    # git, or a final answer that says the task was given up. Only read when there is no verified outcome.
-    if any(ok is False for ok in last_run.values()):
+    # git, or a final answer that says the task was given up. Read only when there is no verified outcome; a
+    # failure that comes after the last verification undoes it (the final answer comes after everything).
+    failed_at = [run_at[label] for label, ok in last_run.items() if ok is False]
+    if failed_at:
         found["failure"].append("verification-failed")
-    if reverted:
+    if reverted is not None:
         found["failure"].append("reverted")
+        failed_at.append(reverted)
     if ABANDON.search(REMINDER.sub("", final)):
         found["failure"].append("abandoned")
+        failed_at.append(step + 1)
+    if found["verified"] and any(at > verified_at for at in failed_at):
+        found["verified"] = False
     return found
 
 
@@ -494,7 +504,7 @@ Input. Standard input holds a job kind (stop, handoff or correction), facts comp
 
 What to keep. Use the ClaudeX Moment as your checklist, without forcing any item: a preference, a collaboration rule, a reusable workflow, a lesson from real results, an important decision with its reason. Routine work, task status, progress reports, one-off answers and plans that were not confirmed are "none". Project progress belongs to the project's own files, never to memory.
 
-Boundary (owner conditions, 2026-12-07). Keep only experience from real work and the owner's explicit decisions. Pure knowledge never enters memory: summaries of articles, papers, documentation or web pages, collections of links, and information that was read but not put into practice are "none" (that material belongs in a separate knowledge base, not here). A method from outside (a document, a web page, another person) that the session did not actually carry out may be kept only as a candidate awaiting practice, with basis "external-method"; once it was carried out, the outcome is what you record. A project-context entry holds only the context a later session needs, at most 600 characters, and lists in refs the project's authoritative documents it rests on (relative paths such as PROGRESS.md or docs/plan.md, or https URLs); never copy task lists or progress into it, the project's files stay the authority. A reusable decision or lesson found in that context is its own decision or lesson candidate. refs stays empty for every other type unless a project document is the subject.
+Boundary (owner conditions, 2026-12-07). Keep only experience from real work and the owner's explicit decisions. Pure knowledge never enters memory: summaries of articles, papers, documentation or web pages, collections of links, and information that was read but not put into practice are "none" (that material belongs in the owner's Second Brain, a separate knowledge base; say so in reason). A method from outside (a document, a web page, another person) that the session did not actually carry out may be kept only as a candidate awaiting practice, with basis "external-method"; once it was carried out, the outcome is what you record. A project-context entry holds only the context a later session needs, at most 600 characters, and lists in refs the project's authoritative documents it rests on (relative paths such as PROGRESS.md or docs/plan.md, or https URLs); never copy task lists or progress into it, the project's files stay the authority. A reusable decision or lesson found in that context is its own decision or lesson candidate. refs stays empty for every other type unless a project document is the subject.
 
 Basis. Say what each candidate rests on, never stronger than the excerpt shows: "observed" for an outcome that actually happened in the session (a passing or failing check, an error, a reverted change, a result the owner confirmed); "owner-decision" for a preference or rule the owner stated; "inference" for your own generalization or guess; "hypothesis" for something still to be tested; "external-method" as above. An inference or hypothesis stays a candidate however it is worded, so do not phrase it as a rule. When unsure, use "inference".
 

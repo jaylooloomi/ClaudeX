@@ -59,7 +59,9 @@ class GoalHarness(unittest.TestCase):
         failed = {c["id"]: [k for k in c["checks"] if not k["ok"]] for c in record["cases"]
                   if c["status"] == "failed"}
         self.assertEqual(failed, {})
-        self.assertEqual(record["summary"], {"passed": 7, "failed": 0, "not_run": 1})
+        # G-04 is partial, not passed: a summary proposed directly is not refused by code (review 2026-12-07).
+        self.assertEqual(record["summary"], {"passed": 6, "partial": 1, "failed": 0, "not_run": 1})
+        self.assertEqual(record["cases"][3]["status"], "partial")
         for case in record["cases"][:-1]:
             self.assertTrue(case["checks"], case["id"])
         # G-04 states its known limit instead of claiming a code-level refusal.

@@ -58,7 +58,7 @@
    "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex decide --json '{"version":"<review-plan 的 version>","shown":[],"provisional":["<第 1 筆條目 id>"]}'
    ```
 
-- 確認後的層級是 `confirmed`：擁有者的規則，不代表方法已實證；要升 `verified` 只能靠實際使用的回饋。
+- 確認後的層級是 `confirmed`：擁有者的規則，不代表方法已實證；要升 `verified` 只能靠實際使用的結果：擁有者自己在終端機送的回饋，或驗證者收據；Agent 的回報不算。
 - 對卡片打「確認」、對條目打「核准」都回 `error`；條目在擁有者打字之後才改過時回 `stale`，重新顯示再問。
 - 你不能自己確認：`confirm` 只在擁有者的 PowerShell 區塊或 `decide` 裡出現。
 

@@ -92,9 +92,9 @@ class McpScopeTests(unittest.TestCase):
     def found(self, result):
         return sorted(r["id"] for r in json.loads(result["content"][0]["text"])["data"]["results"])
 
-    def test_feedback_tool_records_outcomes_in_the_resolved_scopes_and_verifies_on_evidence(self):
-        # 2026-12-07: hosts record how an entry worked out; two attributable passes with evidence from different
-        # contexts verify it. The project scope is resolved per call, as for propose.
+    def test_feedback_tool_records_outcomes_in_the_resolved_scopes_but_never_verifies(self):
+        # 2026-12-07: hosts record how an entry worked out. Review 2026-12-07: a host's own passes, even from two
+        # contexts, never verify (G-03); the record names its channel. The project scope is resolved per call.
         live, text = self.open()
         self.assertIn("feedback", text)
         version = repository.head(self.repo)
@@ -105,9 +105,10 @@ class McpScopeTests(unittest.TestCase):
             reply = self.call(live, "feedback", args, n + 10)
             return reply if reply["isError"] else json.loads(reply["content"][0]["text"])["data"]
         self.assertEqual(feedback(1, "artifact-1", "nightly delivery")["trust"], "provisional")
-        self.assertEqual(feedback(2, "artifact-1", "release delivery")["trust"], "verified")
+        self.assertEqual(feedback(2, "artifact-1", "release delivery")["trust"], "provisional")
         found = json.loads(self.call(live, "get", {"id": "artifact-1"}, 30)["content"][0]["text"])["data"]["entry"]
-        self.assertEqual((found["trust"], found["basis"]), ("verified", "observed"))
+        self.assertEqual((found["trust"], found["basis"]), ("provisional", "observed"))
+        self.assertEqual({r["channel"] for r in found["feedback"]}, {"mcp"})
         # Outside the project only global is visible; an unknown outcome is refused by the schema.
         self.env = {"CLAUDE_PROJECT_DIR": str(self.other)}
         self.assertTrue(feedback(3, "artifact-1", "elsewhere")["isError"])

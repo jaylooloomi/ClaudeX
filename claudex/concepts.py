@@ -26,12 +26,13 @@ GROUPS = {
     "run": "run runs ran running execute executes executed executing 跑 執行 执行 運行 运行",
     "edit": "edit edits edited editing change changes changed changing modify modifies modified modifying "
             "modification 修改 改動 改动 編輯 编辑 變更 变更 更改",
-    "done": "done finish finished finishing complete completed completion 完成 做完 結束 结束 收尾 完工",
+    "done": "done finish finished finishing complete completed completion deliver delivered delivery 完成 做完 結束 "
+            "结束 收尾 完工 交付",
     "report": "report reports reported reporting say says saying said tell tells telling told claim claims "
               "claimed claiming announce 回報 回报 報告 报告 宣稱 宣称 告訴 告诉 宣告",
-    "before": "before prior 之前 以前 前先 先 事前",
+    "before": "before prior 之前 以前 前先 事前",
     "after": "after afterwards 之後 之后 以後 以后 事後 事后",
-    "not": "not no never without 不要 不用 不必 不需要 不需 無需 无需 別 别 勿 不 沒有 没有 免",
+    "not": "not no never without unnecessary needless 不要 不用 不必 不需要 不需 無需 无需 別 别 勿 不 沒有 没有 免",
     "skip": "skip skips skipped skipping 跳過 跳过 略過 略过 省略",
     "commit": "commit commits committed committing 提交",
     "push": "push pushes pushed pushing 推送",
@@ -83,6 +84,17 @@ if but up out over again more most very own same such too yet still once one get
 与 時 时 一下 時候 时候 這 这 那 呢 嗎 吗 會 会 能 可以 該 该 次 個 个 之 嗎 吧 啊 喔 一次 這樣 这样""".split())
 # In an exclusion phrase, who states the condition is not the condition ("the owner says not to run tests").
 EXCLUDE_STOP = {"owner", "report", "ask", "explicit"}
+
+# Exclusion phrases (review 2026-12-07): a negation governs only the terms that follow it in its own clause. A
+# clause ends at punctuation or a subordinating word, so "don't commit until you run the tests" never reads as
+# "don't run tests"; a Chinese temporal clause (在…前／後) is set apart the same way.
+BREAK = frozenset({"|"})
+NEGATIONS = frozenset({PREFIX + "not", PREFIX + "skip"})
+LIGHT = frozenset({PREFIX + "run"})  # "no need for tests" means "not run tests": the light verb may be left out
+GAP = 2  # unmapped words allowed before each matched position
+_CLAUSE = re.compile(r"[,.;:!?()\[\]，。；：！？、（）\n]+|(?=\b(?:until|till|unless|before|after|then|when|whenever|"
+                     r"while|because|but|once|otherwise)\b)|(?=然後|然后|之前|之後|之后|直到|等到|除非|但是|因為|因为)")
+_TEMPORAL = re.compile(r"在[^，。；;,\n]{1,30}?(?:之前|以前|之後|之后|以後|以后|前|後|后)")
 
 _WORDS = {}
 for _concept, _words in GROUPS.items():
@@ -150,17 +162,24 @@ def _han(run):
 
 
 def positions(text):
-    """The text as an ordered list of positions; each is a set of concepts (prefixed) or raw Han bigrams."""
+    """The text as an ordered list of positions; each is a set of concepts (prefixed) or raw Han bigrams. BREAK marks
+    a clause boundary."""
     folded = unicodedata.normalize("NFKC", text).casefold()
     folded = re.sub(r"n['’]t\b", " not", folded.replace("cannot", "can not"))
+    folded = _TEMPORAL.sub("，", folded)
     out = []
-    for token in _TOKEN.findall(folded):
-        if _HAN.fullmatch(token):
-            out.extend(_han(token))
-        else:
-            found = _latin(token)
-            if found:
-                out.append(found)
+    for clause in _CLAUSE.split(folded):
+        if out and out[-1] != BREAK:
+            out.append(BREAK)
+        for token in _TOKEN.findall(clause):
+            if _HAN.fullmatch(token):
+                out.extend(_han(token))
+            else:
+                found = _latin(token)
+                if found:
+                    out.append(found)
+    while out and out[-1] == BREAK:
+        out.pop()
     return out
 
 
@@ -177,7 +196,7 @@ def phrases(excludes):
     """An exclusion text as phrases of two or more positions; one-word phrases stay with the literal match."""
     found = []
     for part in re.split(r"[,;，；、\n]+", excludes):
-        phrase = [p for p in positions(part) if not p <= {PREFIX + c for c in EXCLUDE_STOP}]
+        phrase = [p for p in positions(part) if p != BREAK and not p <= {PREFIX + c for c in EXCLUDE_STOP}]
         if len(phrase) >= 2:
             found.append(phrase)
     return found
@@ -192,9 +211,70 @@ def decode(text):
     return [[frozenset(p.split("|")) for p in line.split(" ")] for line in text.split("\n") if line]
 
 
+def _mapped(position):
+    """A position holding a work concept (GROUPS), as opposed to an unmapped word or Han bigram."""
+    return any(t[:1] == PREFIX and t[1:] in GROUPS for t in position)
+
+
+def _clauses(task):
+    clause = []
+    for position in task:
+        if position == BREAK:
+            yield clause
+            clause = []
+        else:
+            clause.append(position)
+    yield clause
+
+
+def _run(span, wanted, allowed):
+    """Match wanted (positions, in order) along span: each must come with at most GAP unmapped words before it; a
+    light verb or a position from allowed may sit between; any other work concept stops the match."""
+    at, gap = 0, 0
+    for position in span:
+        if at == len(wanted):
+            break
+        if position & wanted[at]:
+            at, gap = at + 1, 0
+        elif position & (LIGHT | allowed):
+            continue
+        elif _mapped(position) or gap == GAP:
+            return False
+        else:
+            gap += 1
+    return at == len(wanted)
+
+
 def follows(phrase, task):
-    """Each phrase position matches a later task position, in order, within a short window, so a negation or
-    qualifier elsewhere in the task does not exclude (guards against false exclusion)."""
+    """Does the task (positions) say what the exclusion phrase says?
+
+    A phrase without a negation must appear in order within one clause, within a short window. A negation phrase
+    ("not run tests", "skip tests") matches where the task's own negation governs the phrase's terms: they follow it
+    in its clause ("don't run the tests", "no need for tests"), or come first with the negation closing the clause
+    ("tests are unnecessary", "測試先不用跑"). A negation already negated in its clause ("never push without running
+    tests", "don't skip tests") states the opposite and never excludes. Guards against false exclusion."""
+    negation = next((n for n, p in enumerate(phrase) if p & NEGATIONS), None)
+    content = [p for n, p in enumerate(phrase) if n != negation]
+    wanted = [p for p in content if not p <= LIGHT] or content
+    allowed = frozenset().union(*content)
+    for clause in _clauses(task):
+        if negation is None:
+            if _ordered(phrase, clause):
+                return True
+            continue
+        for at, position in enumerate(clause):
+            if not position & phrase[negation] or any(p & NEGATIONS for p in clause[:at]):
+                continue
+            if _run(clause[at + 1:], wanted, allowed):
+                return True
+            if _run(clause[at - 1::-1] if at else [], wanted[::-1], allowed) and not any(
+                    _mapped(p) and not p & (LIGHT | allowed) for p in clause[at + 1:]):
+                return True
+    return False
+
+
+def _ordered(phrase, task):
+    """Each phrase position matches a later task position, in order, within a short window."""
     window = len(phrase) + 3
     for start, position in enumerate(task):
         if not position & phrase[0]:

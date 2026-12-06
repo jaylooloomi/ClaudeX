@@ -1,0 +1,514 @@
+{
+  "kind": "goal-acceptance",
+  "run_at": "2026-12-06T21:14:36Z",
+  "evidence_level": "synthetic",
+  "notice": "synthetic: simulated transcripts, a deterministic fake distiller, a simulated owner and a second MCP process on a disposable pool; not real-host, not a real-person test, not v1 completion",
+  "pool": "disposable pool, removed after the run",
+  "pool_head": "1276f02754153e6aa80b0963789474e63e4b6b71",
+  "real_host": false,
+  "v1_complete": false,
+  "summary": {
+    "passed": 6,
+    "partial": 1,
+    "failed": 0,
+    "not_run": 1
+  },
+  "cases": [
+    {
+      "id": "G-01",
+      "title": "成功經驗當次沉澱",
+      "matrix": "GOAL-01",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "stop gate g1 on a verified change",
+          "ok": true,
+          "detail": "g1"
+        },
+        {
+          "name": "applied at once on the hook channel",
+          "ok": true,
+          "detail": "approved"
+        },
+        {
+          "name": "written to Markdown and committed in the same run",
+          "ok": true,
+          "detail": "experiences/engineering/export.md"
+        },
+        {
+          "name": "fields complete",
+          "ok": true
+        },
+        {
+          "name": "basis observed with verification evidence",
+          "ok": true,
+          "detail": "Claude Code synthetic stop window; verification: unittest passed; files: C:/goal-acceptance/demo/export.py; note: The export tests passed after the change."
+        },
+        {
+          "name": "auto-applied entry is provisional",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true,
+      "note": "Real-host part: the owner finishes one real task in the Goal pool (docs/goal-acceptance.md)."
+    },
+    {
+      "id": "G-02",
+      "title": "失敗經驗沉澱",
+      "matrix": "GOAL-02",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "explicit failure passes the gate as g1f, not dropped as no-outcome",
+          "ok": true,
+          "detail": "g1f"
+        },
+        {
+          "name": "a window with no outcome is still dropped (CC-02)",
+          "ok": true
+        },
+        {
+          "name": "failure lesson applied",
+          "ok": true
+        },
+        {
+          "name": "type lesson, basis observed, outcome failed in evidence",
+          "ok": true,
+          "detail": "Claude Code synthetic stop window; verification: unittest failed; outcome: failed (verification-failed); files: C:/goal-acceptance/demo/export.py; note: The unit test for the Chinese header failed."
+        },
+        {
+          "name": "a failure job refuses an inference",
+          "ok": true,
+          "detail": [
+            {
+              "index": 0,
+              "fields": [
+                "basis"
+              ]
+            }
+          ]
+        }
+      ],
+      "real_host_pending": true,
+      "note": "Real-host part: the owner corrects the agent once in a real task (mapping §7 step 4)."
+    },
+    {
+      "id": "G-03",
+      "title": "AI 推論不誤升",
+      "matrix": "GOAL-03",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "inference applies only as provisional",
+          "ok": true,
+          "detail": "provisional"
+        },
+        {
+          "name": "owner rule is confirmed",
+          "ok": true
+        },
+        {
+          "name": "formal-rule lookup (min_trust confirmed) does not return it",
+          "ok": true,
+          "detail": [
+            "csv-rule"
+          ]
+        },
+        {
+          "name": "plain search does not rank it ahead of the owner rule",
+          "ok": true,
+          "detail": [
+            "csv-rule",
+            "csv-guess",
+            "export-encoding-556fe4",
+            "export-check-41206d"
+          ]
+        },
+        {
+          "name": "a proposer cannot set trust=verified",
+          "ok": true
+        },
+        {
+          "name": "a proposer cannot set trust=confirmed",
+          "ok": true
+        },
+        {
+          "name": "mcp cannot confirm it",
+          "ok": true
+        },
+        {
+          "name": "agent-cli cannot confirm it",
+          "ok": true
+        },
+        {
+          "name": "repeated passes from one context never promote",
+          "ok": true
+        },
+        {
+          "name": "agent passes from two contexts (agent-cli, mcp) never promote",
+          "ok": true,
+          "detail": "provisional"
+        },
+        {
+          "name": "formal-rule lookup still leaves it out",
+          "ok": true
+        },
+        {
+          "name": "agent errors only flag the owner rule; it stays confirmed and in formal lookups",
+          "ok": true,
+          "detail": "confirmed"
+        },
+        {
+          "name": "retrieval labels it",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true
+    },
+    {
+      "id": "G-04",
+      "title": "純知識不誤入",
+      "matrix": "GOAL-04",
+      "evidence_level": "synthetic",
+      "status": "partial",
+      "checks": [
+        {
+          "name": "a reading-only window yields no job (code gate)",
+          "ok": true,
+          "detail": "no-outcome"
+        },
+        {
+          "name": "the fake distiller answers none for a summary (prompt rule; real model untested)",
+          "ok": true
+        },
+        {
+          "name": "the refusal points at Second Brain (distiller prompt and remember.md)",
+          "ok": true
+        },
+        {
+          "name": "the distiller prompt carries the boundary",
+          "ok": true
+        },
+        {
+          "name": "an unpracticed external method is only a provisional candidate",
+          "ok": true
+        },
+        {
+          "name": "formal-rule lookup does not return it",
+          "ok": true
+        },
+        {
+          "name": "a directly proposed summary at least stays provisional",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true,
+      "known_limit": "A pure summary proposed directly through MCP/CLI is not refused by code; it is stored as provisional inference (left out of min_trust lookups). Refusal relies on the distiller prompt and remember.md.",
+      "note": "Partial: no code-level summary detector; real-model refusal is real-host work."
+    },
+    {
+      "id": "G-05",
+      "title": "下一個 Agent 不重教",
+      "matrix": "GOAL-05",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "agent A sediments through its own MCP session",
+          "ok": true,
+          "detail": {
+            "schema_version": 1,
+            "data": {
+              "event_id": "g05-a",
+              "id": "utf8-bom-export",
+              "status": "approved",
+              "version": "f197db82e3155693961638e14e17bf275f9fab8e"
+            }
+          }
+        },
+        {
+          "name": "agent B, a new process, finds it with a reworded Chinese query",
+          "ok": true,
+          "detail": [
+            "utf8-bom-export",
+            "export-encoding-556fe4",
+            "export-check-41206d",
+            "csv-rule",
+            "csv-guess"
+          ]
+        },
+        {
+          "name": "agent B reads the rule with its why, basis and trust",
+          "ok": true,
+          "detail": {
+            "basis": "observed",
+            "trust": "provisional"
+          }
+        },
+        {
+          "name": "the server tells agent B how to treat trust levels",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true,
+      "reteach_count": 0,
+      "note": "Synthetic second MCP client only; real hosts (Code tab, Codex) are real-host work."
+    },
+    {
+      "id": "G-06",
+      "title": "正例、反例與不適用",
+      "matrix": "GOAL-06",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "positive: plain",
+          "ok": true,
+          "detail": [
+            "verify-before-done",
+            "export-check-41206d",
+            "pytest-x"
+          ]
+        },
+        {
+          "name": "positive: paraphrase",
+          "ok": true,
+          "detail": [
+            "verify-before-done",
+            "export-check-41206d",
+            "export-encoding-556fe4"
+          ]
+        },
+        {
+          "name": "positive: cross-language",
+          "ok": true,
+          "detail": [
+            "verify-before-done",
+            "export-check-41206d",
+            "export-encoding-556fe4"
+          ]
+        },
+        {
+          "name": "negative: counter-example zh",
+          "ok": true,
+          "detail": [
+            "export-check-41206d",
+            "pytest-x",
+            "export-encoding-556fe4"
+          ]
+        },
+        {
+          "name": "negative: counter-example en",
+          "ok": true,
+          "detail": [
+            "export-check-41206d",
+            "pytest-x",
+            "csv-sniffer"
+          ]
+        },
+        {
+          "name": "not-applicable: other stack",
+          "ok": true,
+          "detail": [
+            "export-encoding-556fe4"
+          ]
+        },
+        {
+          "name": "get marks the reason it does not apply",
+          "ok": true,
+          "detail": [
+            "stack"
+          ]
+        }
+      ],
+      "real_host_pending": true,
+      "cases": [
+        {
+          "case": "plain",
+          "kind": "positive",
+          "ids": [
+            "verify-before-done",
+            "export-check-41206d",
+            "pytest-x"
+          ],
+          "ok": true
+        },
+        {
+          "case": "paraphrase",
+          "kind": "positive",
+          "ids": [
+            "verify-before-done",
+            "export-check-41206d",
+            "export-encoding-556fe4"
+          ],
+          "ok": true
+        },
+        {
+          "case": "cross-language",
+          "kind": "positive",
+          "ids": [
+            "verify-before-done",
+            "export-check-41206d",
+            "export-encoding-556fe4"
+          ],
+          "ok": true
+        },
+        {
+          "case": "counter-example zh",
+          "kind": "negative",
+          "ids": [
+            "export-check-41206d",
+            "pytest-x",
+            "export-encoding-556fe4"
+          ],
+          "ok": true,
+          "reason": "entry excludes 'not run tests'"
+        },
+        {
+          "case": "counter-example en",
+          "kind": "negative",
+          "ids": [
+            "export-check-41206d",
+            "pytest-x",
+            "csv-sniffer"
+          ],
+          "ok": true,
+          "reason": "entry excludes 'not run tests'"
+        },
+        {
+          "case": "other stack",
+          "kind": "not-applicable",
+          "ids": [
+            "export-encoding-556fe4"
+          ],
+          "ok": true,
+          "reason": "entry declares stack pytest"
+        }
+      ],
+      "note": "Full per-category set: tests/test_goal_retrieval.py (17/17, synthetic)."
+    },
+    {
+      "id": "G-07",
+      "title": "新證據修正可追溯",
+      "matrix": "GOAL-07",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "same ID updated with the new evidence",
+          "ok": true
+        },
+        {
+          "name": "the old why and evidence stay readable at the old version",
+          "ok": true
+        },
+        {
+          "name": "derived_from kept",
+          "ok": true
+        },
+        {
+          "name": "a revision cannot drop derived_from",
+          "ok": true
+        },
+        {
+          "name": "a rule change without evidence does not apply",
+          "ok": true,
+          "detail": [
+            "not approvable yet: verification required (fill evidence); revise it with rebase before approving"
+          ]
+        },
+        {
+          "name": "even the owner cannot approve it without evidence",
+          "ok": true
+        },
+        {
+          "name": "every change is a recorded commit",
+          "ok": true,
+          "detail": [
+            "auto-apply",
+            "auto-apply",
+            "auto-apply"
+          ]
+        }
+      ],
+      "real_host_pending": true
+    },
+    {
+      "id": "G-08",
+      "title": "有／無 CLAUDEX 對照",
+      "matrix": "GOAL-08",
+      "evidence_level": "not-tested",
+      "status": "not-run",
+      "checks": [],
+      "real_host_pending": true,
+      "note": "Needs the owner: paired real tasks, stopwatch, order swapped (07 §5). Protocol and minimal steps: docs/goal-acceptance.md. Nothing real was run."
+    }
+  ],
+  "conditions": [
+    {
+      "id": "C-3",
+      "title": "project-context／progress 只存引用",
+      "matrix": "GOALC-03",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "project-context without refs is refused",
+          "ok": true
+        },
+        {
+          "name": "project-context over 600 characters is refused",
+          "ok": true
+        },
+        {
+          "name": "project-context with refs and a short body applies",
+          "ok": true
+        },
+        {
+          "name": "its reusable lesson is a separate entry",
+          "ok": true
+        },
+        {
+          "name": "type progress is kept",
+          "ok": true
+        },
+        {
+          "name": "type project-context is kept",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true,
+      "note": "No second progress system: nothing here copies task lists; real use is not observed."
+    },
+    {
+      "id": "C-4",
+      "title": "獨立 Goal 驗收庫",
+      "matrix": "GOALC-04",
+      "evidence_level": "synthetic",
+      "status": "passed",
+      "checks": [
+        {
+          "name": "refuses ~/.claudex",
+          "ok": true
+        },
+        {
+          "name": "refuses ~/.claude",
+          "ok": true
+        },
+        {
+          "name": "refuses D:/claudex-m1",
+          "ok": true
+        },
+        {
+          "name": "refuses a used folder",
+          "ok": true
+        }
+      ],
+      "real_host_pending": true,
+      "note": "Real authorized cases in an owner-chosen Goal pool are real-host work."
+    }
+  ]
+}

@@ -43,8 +43,8 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
              # owner's, as do remote, identity, setup and verifier changes.
              "import", "sync", "settle", "revert", "disable", "undo",
-             # 2026-12-07 trust levels: the agent records task outcomes. Feedback never approves or confirms; an
-             # entry is verified only by attributable evidence from distinct contexts (docs/pool.md#trust).
+             # 2026-12-07 trust levels: the agent records task outcomes. Feedback never approves or confirms, and
+             # an agent-cli record never moves the level, only marks disputed (docs/pool.md#trust).
              "feedback",
              # Owner decision E: decide applies only the choices the owner typed in this session's prompt, which the
              # hook recorded; the agent passes the cards it showed, never a verdict.
@@ -118,8 +118,9 @@ HELP = {
                  "(2-100); or id with revoke: true.\nSee docs/pool.md#live-correction",
     "feedback": "Record a task outcome for an approved entry version.\n"
                 "JSON: event_id, id, version, context, outcome (pass, error, unknown, inapplicable), why, evidence, "
-                "attributable. Two attributable passes with evidence from different contexts verify the entry; two "
-                "such errors dispute it (docs/pool.md#trust).\nSee docs/pool.md#feedback",
+                "attributable. From your own terminal, two attributable passes with evidence from different contexts "
+                "verify the entry and two such errors demote it; inside Claude Code (agent-cli) the record only "
+                "marks the entry disputed (docs/pool.md#trust).\nSee docs/pool.md#feedback",
     "confirm": "Confirm a provisional or disputed entry as the owner's rule (confirmed is not verified by use).\n"
                "JSON: event_id, id, digest (from review-plan's provisional list), optional why.\n"
                "See docs/pool.md#trust",

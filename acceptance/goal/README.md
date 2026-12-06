@@ -9,7 +9,7 @@ python -B acceptance/goal/run.py
 ```
 
 - 預設在系統暫存資料夾建一個新的驗收庫，跑完即刪。要保留時加 `--pool <新的空資料夾> --keep`；資料夾必須是新的或空的，與正式庫或上述資料夾重疊時拒絕（結束碼 2）。
-- 紀錄存成 `runs/goal-<UTC 時間>.json`（`--record` 可改路徑），同時印在 stdout。全部執行的案例通過時結束碼 0。
+- 紀錄存成 `runs/goal-<UTC 時間>.json`（`--record` 可改路徑），同時印在 stdout。沒有案例失敗時結束碼 0。案例狀態有 `passed`、`partial`（檢查都過，但通過條件有一部分程式沒做到，例如 G-04 直接送出的摘要程式不擋；不算通過，`summary.partial` 另計）、`failed`、`not-run`。
 - 每案記錄檢查項目、結果與證據層級；另有條件 3、4 的檢查（`conditions`）。
 
 ## 證據層級

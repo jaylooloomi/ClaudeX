@@ -16,7 +16,7 @@
 | 自動沉澱做法 | 背景提煉：hooks 只記指標，背景程序負責門檻與語意提煉 |
 | 提煉模型 | Opus 5.5（`claude-opus-5-5`），低推理強度 |
 | 提煉身分 | ClaudeX 專用的 Claude Code 設定資料夾，擁有者登入一次 |
-| 依據與信任層級 | 2026-12-07 起（[擁有者決定 2026-12-07](owner-decisions-2026-12-07.md) 條件 1–3）：新條目必填 `basis`；自動生效一律暫定（`provisional`），擁有者核准或確認為已確認（`confirmed`，不等於已實證），實際使用的回饋（兩個不同情境、可歸因、附證據）才升已實證（`verified`）。純知識摘要不收；外部方法只當待實踐候選。見 [pool.md](pool.md#trust) |
+| 依據與信任層級 | 2026-12-07 起（[擁有者決定 2026-12-07](owner-decisions-2026-12-07.md) 條件 1–3）：新條目必填 `basis`；自動生效一律暫定（`provisional`），擁有者核准或確認為已確認（`confirmed`，不等於已實證），實際使用的回饋（擁有者自己送的，兩個不同情境、可歸因、附證據）或驗證者收據才升已實證（`verified`）；Agent 自報的回饋只能標有爭議。純知識摘要不收；外部方法只當待實踐候選。見 [pool.md](pool.md#trust) |
 
 ## 1. 範圍與里程碑
 
@@ -447,7 +447,7 @@ M1 分三段，依序施工：
 
 **誤操作防護與偵測**
 - 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
-- 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。
+- 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。2026-12-07 起 `feedback` 也不受防護：Agent 用過條目後回報結果（`agent-cli` 通道，或 MCP 的 `feedback` 工具）。Agent 自報的結果程式無法查證真假，所以這些紀錄帶通道名稱，只能把條目標為有爭議，不會讓條目升為已實證或降級；層級只隨擁有者自己的回饋或驗證者收據改變（[docs/pool.md](pool.md#trust)，2026-12-07 審查修正）。
 - 帶審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」）。UserPromptSubmit hook 只把整則訊息都是「編號加動作」的決定記成結構化資料（不存文字；問句不算），Agent 再執行不受防護的 `decide`，只帶它顯示的 `review-plan` 版本與卡片 `event_id`。`decide` 只用這個會話最新一句擁有者輸入的決定：要在 `choice_window`（預設 600 秒）內、未用過、這個會話的對話紀錄確認是人打的且文字解析出同樣的決定，卡片沒變也不比那句話新；第一次套用時固定每個編號對應的卡片；以 `owner-prompt` 通道套用，理由由系統寫入。細節見 [docs/pool.md](pool.md#owner-choices)。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
