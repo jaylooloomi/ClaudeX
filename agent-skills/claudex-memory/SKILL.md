@@ -5,7 +5,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 # ClaudeX 記憶
 
-使用者只會用平常的話說想做的事，不用知道指令、`--repo`、`--scope` 或 JSON。你能做的全部自己做；需要擁有者親手做的寫入（審查、手動同步、設遠端、還原、匯入；生效後的推送是自動的，失敗時你可以自己跑 `sync-due` 再推一次），你把值全部填好，交給擁有者**一行**可以直接貼的指令。
+使用者只會用平常的話說想做的事，不用知道指令、`--repo`、`--scope` 或 JSON，也不用開 PowerShell。查詢、送出、匯入、同步、推送、停用、撤銷、還原，都由你在 bash 執行（擁有者決定 E）。只有幾件事要擁有者親手做：決定待審的候選（審查）、設定遠端、安裝與設定。這些你把值全部填好，交給擁有者**一行**可以直接貼的指令。
 
 先看使用者要什麼，再讀對應的檔案照做：
 
@@ -22,10 +22,12 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 - 你只能執行這些 claudex 動作（與 `claudex/cli.py` 的 `UNGUARDED` 相同）：
   <!-- unguarded:start -->
-  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due
+  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due, import, sync, settle, revert, disable, undo
   <!-- unguarded:end -->
   以及 MCP 工具 `search`、`get`、`propose`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
-- `review`、`sync`、`import`、`remote-set`、`revert`、`approve`、`return`、`reject`、CLI 的 `propose`、`init`、`connect` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。
+- `import`、`sync`、`settle`、`revert`、`disable`、`undo` 你自己在 bash 執行，不交給擁有者。這些寫入都記成 `agent-cli` 通道，一樣要過審查關卡：命中的候選會待審，等擁有者決定。
+- `revert`（整個記憶庫回到某一版）一次會動很多條。先用白話說明會變什麼，擁有者在對話裡明確說好之後才執行。`disable`、`undo` 只動一條，照擁有者的話直接做，做完說怎麼復原。
+- `review`、`approve`、`return`、`reject`、`rebase`、`remote-set`、`authorize`、`feedback`、`feedback-revert`、CLI 的 `propose`、`init`、`connect`、`layout-migrate` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。
 - 不核准、不替擁有者編理由、不捏造擁有者說過的話。不清掉 `CLAUDECODE`，不改 `hooks.json` 或任何 `settings.json`，不執行你自己寫的 `.cmd`。
 - 不直接對記憶庫跑 `git commit` 或 `git push`；那會變成 `unlisted_commits`。
 - Codex 不會設定 `CLAUDECODE`，CLI 在那裡不會擋這些動作，所以**以這段文字為準**。
@@ -50,7 +52,7 @@ ClaudeX 在任何資料夾、任何對話都能用（包括以前開的對話視
 
 ## 自動取值
 
-要交指令給擁有者前，先取得需要的值（記憶庫和範圍來自第一個，遠端只有同步、審查加推送時才需要第二個）。交出去的那一行**不能留任何 `<…>` 佔位**，你填進去的記憶庫和檔案路徑一律用正斜線：
+自己執行或交指令給擁有者前，先取得需要的值（記憶庫和範圍來自第一個，遠端只有同步時才需要第二個）。指令裡**不能留任何 `<…>` 佔位**，你填進去的記憶庫和檔案路徑一律用正斜線：
 
 ```bash
 "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
@@ -60,7 +62,7 @@ ClaudeX 在任何資料夾、任何對話都能用（包括以前開的對話視
 - `hook-status`：`pool.path` 是記憶庫（`<pool>`），`allowlist[].scope` 是每個專案範圍（已是 `project:<名稱>`），`pending.total` 是待審數，`config.mode` 是模式。
 - `status`：`remote.remote` 與 `remote.branch` 是已核准的遠端；`remote` 為 `null` 表示還沒設遠端。
 
-**必帶範圍**：`review-plan`、`preview`、`pending`、`review`、`import` 一律帶 `--scope global`，再加每一個 `--scope <allowlist[].scope>`。新的經驗多半在 `global`，但專案特有的候選仍在專案範圍；少帶的話這些會看不到或被拒。`sync`、`remote-set`、`revert`、`health`、`status` 不帶範圍。
+**必帶範圍**：`review-plan`、`preview`、`pending`、`review`、`import`、`settle`、`disable`、`undo` 一律帶 `--scope global`，再加每一個 `--scope <allowlist[].scope>`。新的經驗多半在 `global`，但專案特有的候選仍在專案範圍；少帶的話這些會看不到或被拒。`sync`、`remote-set`、`revert`、`health`、`status` 不帶範圍。
 
 **寫入提醒**：`review-plan` 和 `pending` 會先收取記憶庫的 `inbox/`，屬於寫入；純看狀態時只跑 `hook-status`（它的 `pending.total` 不含還沒收取的 inbox 檔）。
 
@@ -71,7 +73,7 @@ ClaudeX 在任何資料夾、任何對話都能用（包括以前開的對話視
 3. 「應該會看到：…」
 4. 「好了跟我說」，之後你用唯讀指令確認結果，照實回報
 
-那一行如果會讀你寫的檔案（decisions、remote、revert、import、push、.cmd），先在聊天裡列出關鍵內容給擁有者看，再給那一行。
+那一行如果會讀你寫的檔案（decisions、remote、.cmd），先在聊天裡列出關鍵內容給擁有者看，再給那一行。
 
 ## 編碼與檔案
 

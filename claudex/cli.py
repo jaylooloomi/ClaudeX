@@ -17,7 +17,8 @@ COMMANDS = {
     "repository": ("init", "connect", "health", "status", "sync", "sync-due", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
-             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle"),
+             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle",
+             "disable", "undo"),
     "search": ("search", "get", "index", "export", "reindex"),
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
                 "distiller-check"),
@@ -36,6 +37,11 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # Owner decision E: the background push of commits already made. It takes no arguments and pushes
              # only to the remote the owner approved (remote-set stays guarded).
              "sync-due",
+             # Owner decision E ("the user need not know PowerShell"): the agent imports, syncs, settles, and turns
+             # back changes when the owner asks in chat. Every write still passes the review gates and is recorded
+             # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
+             # owner's, as do remote, identity, setup and verifier changes.
+             "import", "sync", "settle", "revert", "disable", "undo",
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
              # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
              # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
@@ -92,7 +98,8 @@ HELP = {
                "See docs/pool.md#candidates",
     "return": "Return a candidate for revision.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
     "reject": "Close a candidate.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
-    "import": "Submit a batch of distilled candidates.\nJSON: proposals (1-1000 objects in the propose format).\n"
+    "import": "Submit a batch of distilled candidates; each applies at once unless it hits a review gate, as with "
+              "propose.\nJSON: proposals (1-1000 objects in the propose format).\n"
               "See docs/pool.md#candidates",
     "rebase": "Move a candidate onto the current HEAD after reading the three-way diff.\n"
               "JSON: event_id, digest (from preview), optional entry (the revised full entry).\n"
@@ -107,6 +114,12 @@ HELP = {
                      "See docs/pool.md#feedback",
     "feedback-revert": "Remove the effect of one feedback event in a new commit.\nJSON: event_id, why.\n"
                        "See docs/pool.md#feedback",
+    "disable": "Turn one entry off in a new commit, at the owner's request; undo turns it back on.\n"
+               "JSON: event_id, id, why.\nSee docs/pool.md#disable-undo",
+    "undo": "Put one entry back as it was before a commit, in a new commit; undoing the commit that created an "
+            "entry removes it, and an undo can itself be undone.\n"
+            "JSON: commit (full SHA) or target_event (the event_id that made the commit), why.\n"
+            "See docs/pool.md#disable-undo",
     "review-plan": "List pending candidates grouped for batch review, each with its review_digest.\nJSON: none.\n"
                    "See docs/pool.md#batch-review",
     "settle": "Run the review gates on open candidates proposed before them, or whose apply failed; each one "
@@ -354,8 +367,8 @@ def main(argv=None):
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
         # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
         # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
-        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool or write the candidate to "
-                 "the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
+        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool, the import action, or write "
+                 "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
         print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
               f"run it from your own terminal{other}", file=sys.stderr)
         return 2
@@ -372,7 +385,8 @@ def main(argv=None):
     context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
                "scopes": scopes, "revisions": dict(opts.revision or [])}
     if context["actor"] == "owner":
-        context["channel"] = "owner-cli"
+        # Owner decision E: inside Claude Code the agent runs the CLI for the owner; its writes say so.
+        context["channel"] = "agent-cli" if "CLAUDECODE" in os.environ else "owner-cli"
     try:
         repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
         if opts.action == "mcp":

@@ -121,9 +121,14 @@ class AgentSkillTest(unittest.TestCase):
         self.assertGreater(checked, 0)
 
     def test_owner_blocks_cover_the_owner_actions(self):
-        owner = {action for path in skill_files()
-                 for lang, action, _, _ in commands(path.read_text(encoding="utf-8")) if lang in OWNER_BLOCKS}
-        self.assertTrue({"review", "sync", "remote-set", "import", "revert"} <= owner, owner)
+        found = [(lang, action) for path in skill_files()
+                 for lang, action, _, _ in commands(path.read_text(encoding="utf-8"))]
+        owner = {action for lang, action in found if lang in OWNER_BLOCKS}
+        agent = {action for lang, action in found if lang == "bash"}
+        self.assertTrue({"review", "remote-set"} <= owner, owner)
+        # Owner decision E: the agent runs these itself, so the owner needs no PowerShell for them.
+        self.assertTrue({"import", "sync", "revert", "disable", "undo", "sync-due"} <= agent, agent)
+        self.assertFalse({"import", "revert", "disable", "undo"} & owner, owner)
 
 
 class SessionsScriptTest(unittest.TestCase):
@@ -244,7 +249,14 @@ class SkillFlowTest(unittest.TestCase):
         # recall.md: the CLI fallback finds the approved entry with its commit.
         found = self.run_cli("--read-only", "search", "--json", '{"query":"windows"}', scopes=scopes)["results"]
         self.assertEqual(sorted(r["id"] for r in found), ["windows-paths", "windows-quoting-guide"])
-        # status.md section 4: revert-preview output saved as is, then revert.
+        # status.md sections 3 and 4: the agent disables an entry, then undoes that.
+        off = self.run_cli("disable", "--json", json.dumps({"event_id": "disable-20261206-windows-paths",
+                                                             "id": "windows-paths", "why": "owner asked"}),
+                           scopes=scopes)
+        self.assertEqual(off["status"], "approved")
+        self.assertEqual(self.run_cli("undo", "--json", json.dumps({"target_event": off["event_id"], "why": "back"}),
+                                      scopes=scopes)["status"], "approved")
+        # status.md section 5: revert-preview output saved as is, then revert.
         first = self.run_cli("--read-only", "status")["version"]
         history = subprocess.run(["git", "-C", str(self.pool), "rev-list", "--reverse", "HEAD"],
                                  capture_output=True, text=True, check=True, cwd=PRODUCT, env=ENV).stdout.split()

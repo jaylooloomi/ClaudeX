@@ -44,7 +44,9 @@ SECRET = re.compile("|".join(pattern for _, pattern in SECRET_KINDS))
 # Unicode line breaks that str.splitlines() honours; JSON escapes keep each entry on one line.
 LINE_BREAKS = str.maketrans({"\u2028": "\\u2028", "\u2029": "\\u2029", "\u0085": "\\u0085"})
 # Entry points set context["channel"] in-process; proposal arguments never can (design 2.11).
-CHANNELS = frozenset({"owner-cli", "mcp", "inbox", "claude-code-hook"})
+# agent-cli: the owner CLI run by an agent inside Claude Code (CLAUDECODE set); owner-prompt: a decision the owner
+# typed in a Claude Code prompt (owner decision E).
+CHANNELS = frozenset({"owner-cli", "agent-cli", "owner-prompt", "mcp", "inbox", "claude-code-hook"})
 # None: no write channel may use the prefix. feedback-revert derives its undo- key without this check.
 RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
 # Canonical JSON bytes of one stored entry, feedback log and system timestamps included.
@@ -275,7 +277,7 @@ def _event_id(value, context):
 def _admit(item, reviews, context):
     """Rules for text arriving through a write channel; committed topic files keep parsing as before."""
     require(not INVISIBLE.search(canonical([item, reviews])), "invisible or control character in candidate fields")
-    if _channel(context) in {"mcp", "inbox"}:
+    if _channel(context) in {"mcp", "inbox", "agent-cli"}:
         folded = [unicodedata.normalize("NFKC", text).casefold() for text in (item["source_ref"], *item["tags"])]
         require(not folded[0].startswith("claude-code:") and not {"claude-code", "auto-capture"} & set(folded[1:]),
                 "Claude Code provenance is reserved for its hooks")
@@ -474,15 +476,16 @@ def _apply_prepared(repo, row, context):
     # Decision E: a candidate that passed every review gate applies as auto-apply; auto-promotion is the kind
     # older pools logged for receipt-backed promotions and stays readable.
     kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
-        "auto-apply" if row.get("auto") else "approval")
+        "revert" if row["intent"] in {"disable", "undo"} else "auto-apply" if row.get("auto") else "approval")
+    detail = {"event_id": row["event_id"], "id": row["id"], **({"channel": row["channel"]} if row.get("channel") else {})}
     if current == row["base"]:
         require(gitstore.clean(repo), "working tree changed; preserve and review local edits")
-        gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
+        gitstore.record_commits(repo, [version], kind, **detail)
         gitstore.git(repo, "merge", "--ff-only", version)
     else:
         require(gitstore.git(repo, "merge-base", current, version) == version,
                 "approval interrupted and HEAD changed; review the candidate again")
-        gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
+        gitstore.record_commits(repo, [version], kind, **detail)
     row["version"] = version
     row["status"] = "approved"
     _save(_record(repo, row["event_id"]), row)
@@ -508,6 +511,8 @@ def _approve(repo, row, context, review_digest):
         require(digest(seen) != review_digest, HEAD_MOVED)
     require(view["digest"] == review_digest, "preview changed; review the current diff")
     require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
+    if row.get("remove"):
+        return _remove(repo, row, context, view, review_digest)
     if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"]):
         # CORE-5: nothing would change, so record the decision without an empty commit.
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
@@ -565,6 +570,25 @@ def _approve(repo, row, context, review_digest):
 HEAD_MOVED = "base changed (HEAD moved); rebase or use review, which rebases an unchanged entry for you"
 
 
+def _remove(repo, row, context, view, review_digest):
+    """An undo of the commit that created an entry: a commit without the entry, as it is at HEAD."""
+    require(view["base"] == view["current"], "base changed; undo again")
+    require(gitstore.clean(repo), "working tree or index changed; preserve local changes and retry")
+    found = _match(repo, view["base"], row["entry"], context)
+    require(found and _without_feedback(_content(found[1])) == _without_feedback(row["entry"]),
+            "the entry changed after that commit; undo the later change first")
+    remaining = [e for e in _entries(repo, view["base"], found[0]) if e["id"] != row["id"]]
+    changes = {found[0]: format_topic(remaining) if remaining else None}
+    changes["MEMORY.md"] = _index(repo, view["base"], changes)
+    for name in changes:
+        _target(repo, name)
+    tree = layout.build_tree(repo, view["base"], changes)
+    commit = gitstore.git(repo, "commit-tree", tree, "-p", view["base"], "-m", _subject(row))
+    row.update(status="prepared", prepared=commit, review_digest=review_digest)
+    _save(_record(repo, row["event_id"]), row)
+    return _apply_prepared(repo, row, context)
+
+
 def _head_moved(row, view):
     """HEAD moved past the candidate's base while its entry stayed as the candidate saw it."""
     return view["base"] != view["current"] and view["effective"] == row["original"] and not row.get("conflict")
@@ -576,6 +600,10 @@ def _subject(row):
         return f"Feedback {row['event_id']} on {row['id']}"
     if row["intent"] == "feedback-revert":
         return " ".join(["Revert feedback", *([row["reverts"]] if row.get("reverts") else []), "on", row["id"]])
+    if row["intent"] == "disable":
+        return "Disable " + row["id"]
+    if row["intent"] == "undo":
+        return f"Undo {row['undoes'][:12]} on {row['id']}"
     return "Review memory " + row["id"]
 
 
@@ -1058,6 +1086,105 @@ def _revoked_feedback(repo, context, args):
     return revoked
 
 
+def _resume(repo, row, context):
+    """Finish an owner-requested write (disable, undo) that an earlier call left prepared or pending."""
+    if row["status"] == "prepared":
+        return _apply_prepared(repo, row, context)
+    if row["status"] == "pending":
+        return _approve(repo, row, context, _preview(repo, row, context)["digest"])
+    return _public(row)
+
+
+def _disable(repo, context, args):
+    """Owner decision E: turn one entry off at the owner's request, in its own commit; undo turns it back on."""
+    require(isinstance(args, dict) and set(args) <= {"event_id", "id", "why"}, "disable takes event_id, id and why")
+    event = _event_id(args.get("event_id"), context)
+    entry_id = label(args.get("id"), "id")
+    why = string(args.get("why"), "why", maximum=2048)
+    fingerprint = digest(["disable", entry_id, why])
+    if _record(repo, event).exists():
+        row = _event(repo, event, context)
+        require(row.get("intent") == "disable" and row["fingerprint"] == fingerprint,
+                "event already used; use a new event ID")
+        return _resume(repo, row, context)
+    found = _find(repo, _version(repo), entry_id, "")
+    # CORE-9: an entry outside the caller's scopes reads as absent.
+    require(found and found[1]["scope"] in context.get("scopes", []), "entry not found in the allowed scopes")
+    original = _content(found[1])
+    require(original["status"] != "superseded", "the entry is superseded; disable the entry that replaced it")
+    return _reviewed_write(repo, context, event, original, dict(original, status="disabled"), "disable",
+                           fingerprint, revert_reason=why)
+
+
+def _changed(repo, parent, commit):
+    """[(id, before, after)] for every entry whose content differs between two commits."""
+    def entries(version):
+        found = {}
+        for _, text in _texts(repo, version, _files(repo, version)):
+            for item in parse_topic(text):
+                require(item["id"] not in found, "duplicate stable ID in committed data")
+                found[item["id"]] = _content(item)
+        return found
+    before, after = entries(parent), entries(commit)
+    return [(key, before.get(key), after.get(key)) for key in sorted({*before, *after})
+            if before.get(key) != after.get(key)]
+
+
+def _undo(repo, context, args):
+    """Owner decision E: put one entry back as it was before a commit, in a new commit; an undo can be undone.
+
+    The commit is named directly or by the event that made it. It must change exactly one entry, and that entry must
+    still be as the commit left it. Undoing the commit that created an entry removes the entry."""
+    require(isinstance(args, dict) and set(args) <= {"commit", "target_event", "why"}
+            and len({"commit", "target_event"} & set(args)) == 1, "undo takes commit or target_event, and why")
+    why = string(args.get("why"), "why", maximum=2048)
+    if "target_event" in args:
+        target = _event(repo, label(args["target_event"], "target_event"), context)
+        require(target.get("status") == "approved" and target.get("version"), "that event made no commit to undo")
+        commit = target["version"]
+    else:
+        commit = args["commit"]
+        require(isinstance(commit, str) and REVISION.fullmatch(commit), "a full commit ID is required")
+    key = _undo_key(["undo", commit])
+    if _record(repo, key).exists():
+        row = _event(repo, key, context)
+        require(row.get("intent") == "undo", "event collision")
+        return _resume(repo, row, context)
+    version = _version(repo)
+    try:
+        known = gitstore.git(repo, "rev-parse", "--verify", "--quiet", commit + "^{commit}") == commit
+    except ValueError:
+        known = False
+    require(known and gitstore.git(repo, "merge-base", version, commit) == commit,
+            "that commit is not in this memory history")
+    parents = gitstore.git(repo, "rev-list", "--parents", "-n", "1", commit).split()[1:]
+    require(len(parents) == 1, "undo needs a commit with one parent; use revert-preview to restore a whole snapshot")
+    scopes = context.get("scopes", [])
+    changed = _changed(repo, parents[0], commit)
+    require(changed, "that commit changes no entry")
+    require(len(changed) == 1, "that commit changes more than one entry; use revert-preview to restore a whole snapshot")
+    entry_id, before, after = changed[0]
+    require(all(e["scope"] in scopes for e in (before, after) if e), "entry not found in the allowed scopes")
+    require(not (before and after and _without_feedback(before) == _without_feedback(after)),
+            "that commit changed only feedback; use feedback-revert with the feedback event_id")
+    found = _find(repo, version, entry_id, "")
+    current = _content(found[1]) if found else None
+    require(not current or current["scope"] in scopes, "entry not found in the allowed scopes")
+    require((current is None) == (after is None)
+            and (after is None or _without_feedback(current) == _without_feedback(after)),
+            "the entry changed after that commit; undo the later change first")
+    fingerprint = digest(["undo", commit])
+    if before is None:
+        return _reviewed_write(repo, context, key, current, current, "undo", fingerprint,
+                               remove=True, undoes=commit, revert_reason=why)
+    item = dict(before)
+    if current is not None:
+        # Feedback recorded since is kept; feedback-revert removes a record.
+        item = _without_feedback(before) | ({"feedback": current["feedback"]} if current.get("feedback") else {})
+        item = _rotate(item, limit=ENTRY_LIMIT - SYSTEM_ROOM)
+    return _reviewed_write(repo, context, key, current, item, "undo", fingerprint, undoes=commit, revert_reason=why)
+
+
 def _listed(row, context):
     scopes = context.get("scopes", [])
     return row["entry"]["scope"] in scopes and (not row.get("original") or row["original"]["scope"] in scopes)
@@ -1261,6 +1388,10 @@ def _dispatch(action, repo, context, args):
         return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
     if action == "feedback":
         return _feedback(repo, context, args)
+    if action == "disable":
+        return _disable(repo, context, args)
+    if action == "undo":
+        return _undo(repo, context, args)
     if action == "feedback-revert":
         return _undo_feedback(repo, context, args)
     if action == "feedback-list":

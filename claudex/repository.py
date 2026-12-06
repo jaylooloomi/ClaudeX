@@ -791,6 +791,6 @@ def dispatch(action, repo, context, args):
         # The subsequent fast-forward uses Git's working tree/index safety checks.
         commit = git(repo, "commit-tree", reviewed["version"] + "^{tree}",
                      "-p", reviewed["expected_head"], "-m", "Restore memory snapshot " + reviewed["version"])
-        record_commits(repo, [commit], "revert")
+        record_commits(repo, [commit], "revert", **({"channel": context["channel"]} if context.get("channel") else {}))
         git(repo, "merge", "--ff-only", commit)
         return {"version": head(repo), "changed": True, **({"push": "queued"} if queue_push(repo) else {})}

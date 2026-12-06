@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。擁有者的寫入指令（核准、退回、拒絕、`review`、`authorize`、`feedback`、`import` 等）請從一般終端機執行：在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`feedback` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -36,7 +36,9 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接
 | `approve` | 提供 `event_id` 與剛預覽的 `digest`。在乾淨且版本一致的記憶庫建立一筆本機 commit。重送同一份核准可恢復中斷的交易。候選的 base 必須等於目前 HEAD：同一 topic（或任何記憶檔）已有較新的 commit 時，例如剛核准同一主題的另一筆候選，單筆 `approve` 會回「base changed」，重新 `preview` 只會更新 `digest`、不會更新 base。條目本身沒變、只是 HEAD 移動時，訊息是「base changed (HEAD moved); rebase or use review …」；並行核准中落後的一方，若手上的 `digest` 是 HEAD 移動前預覽的、條目也沒變，第一次 `approve` 就直接回這句，不必先重新 `preview`；條目已被其他變更改動時則是「base changed; review three-way diff and explicitly rebase」，需先讀三方差異。這時先用 `rebase` 把候選移到目前 HEAD 再預覽與核准，或改用 `review` 批次審查，條目本身未變時它會自動 rebase。候選還不能核准時（例如仍是 `unclassified`），錯誤訊息與 `propose` 的 `warnings` 一樣，最後指向「revise it with rebase, then preview and approve again」。 |
 | `return`、`reject` | 提供 `event_id` 與 `why`，留下處置理由。退回後可修訂，拒絕會關閉候選。 |
 | `rebase` | 先讀 `preview` 的三方差異，送入 `event_id`、`digest`，可附修訂後的完整 `entry`。維持同一 ID。取得新預覽，再核准。 |
-| `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
+| `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。每筆和 `propose` 一樣：沒命中關卡就生效，命中就待審。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
+| `disable` | `{"event_id","id","why"}`：停用一條條目，自成一個 commit。見下方[停用與撤銷](#disable-undo)。 |
+| `undo` | `{"commit" 或 "target_event","why"}`：把一條條目放回某次變更之前的樣子。見下方[停用與撤銷](#disable-undo)。 |
 | `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。命中審查關卡的候選附 `gates`。另列未列管 commit、自動提升（`auto_promotions`）與最近 20 筆自動生效（`auto_applied`）。 |
 | `review` | `{"decisions":[{"event_id","decision","digest","why"}]}`，`decision` 為 `approve`、`return`、`reject` 或 `skip`，依序處理；`return` 與 `reject` 需附 `why`。見下方「批次審查」。 |
 
@@ -94,6 +96,22 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 <a id="batch-review"></a>
 
+<a id="disable-undo"></a>
+
+## 停用與撤銷
+
+擁有者用自然語言要求停用或復原時，由 Agent 執行（擁有者決定 E）。兩個都只動一條條目，各自成為一個 commit，commit 紀錄的種類是 `revert`。不經審查關卡：這是擁有者自己的要求，而且隨時能再撤銷。
+
+- `disable {event_id, id, why}`：把目前的條目改成 `status: "disabled"`，其餘照舊。commit 標題是 `Disable <id>`。已停用的回 `duplicate`；`superseded` 的條目不能停用，要停用取代它的那條。同一 `event_id` 重送得到同一結果，換內容會被拒。
+- `undo {commit 或 target_event, why}`：把一條條目放回那個 commit 之前的樣子。`target_event` 是做出那個 commit 的事件（`propose`、`disable`、`undo` 回的 `event_id`）；`commit` 是完整 SHA。
+  - 撤銷新增條目的 commit 時，條目會被移除。
+  - 之後加的回饋紀錄會保留；只改回饋的 commit 要用 `feedback-revert`。
+  - 撤銷本身也能撤銷：用 `undo` 回的 `event_id` 當 `target_event`。同一個 commit 只撤銷一次，重送回同一結果。
+  - 這些情況會被拒：commit 動到不只一條條目（改用 `revert-preview`／`revert` 整批回到某一版）、合併 commit 或第一個 commit、條目在那之後又改過（先撤銷較新的那次）、條目不在允許的範圍。
+- `why` 只存在本機的私有紀錄（`revert_reason`），不進條目。
+
+`revert`（整個記憶庫回到某一版）仍要先跑 `revert-preview`，再把同一份預覽交給 `revert`；中間有變動就回 `stale revert preview`。Agent 執行前要先用白話說明會變什麼，等擁有者在對話裡說好。
+
 ## 批次審查
 
 `review-plan` 列出待審候選；擁有者逐筆決定後，把決定與該筆的 `review_digest` 交給 `review`。`review_digest` 只涵蓋候選與當時顯示的有效條目，不含 HEAD，因此同一批次其他候選的核准不會讓後面的決定失效。
@@ -122,7 +140,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## 寫入通道與保留規則
 
-每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp` 與 `inbox` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
+每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 保留給擁有者在對話中親手輸入的決定。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
 ### 不可見字元的範圍
 
@@ -142,13 +160,13 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## Commit 紀錄
 
-ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、自動生效 `auto-apply`、回饋、回饋撤銷、舊版的自動提升 `auto-promotion`、回復、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`）、每一次舊版的自動提升（`auto_promotions`），以及自動生效（`auto_applied`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
+ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、自動生效 `auto-apply`、回饋、回饋撤銷、舊版的自動提升 `auto-promotion`、回復（`revert`，含 `disable` 與 `undo`）、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`）、每一次舊版的自動提升（`auto_promotions`），以及自動生效（`auto_applied`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
 
 <a id="live-correction"></a>
 
 ## 即時修正與證據
 
-宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時在同一 ID 提案 `status: "disabled"`，重新啟用時改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
+宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時用 `disable`（見[停用與撤銷](#disable-undo)），或在同一 ID 提案 `status: "disabled"`；重新啟用用 `undo`，或提案改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
 
 以下的 `authorize` 收據是決定 E 之前的自動提升條件。現在候選不需要收據就會生效（見[審查關卡](#review-gates)），收據只在符合時記錄在 `verification`。
 

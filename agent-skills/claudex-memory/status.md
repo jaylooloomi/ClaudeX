@@ -39,11 +39,36 @@
 
 ## 3. 停用一條記憶
 
-1. 用 MCP `get` 讀到完整條目，記下回傳的完整 commit。
-2. 用 MCP `propose` 送出：沿用同一個 `id`，11 個必填欄位照抄（有 `background`、`purpose`、`derived_from` 也照抄），加 `"status": "disabled"`；`why` 寫擁有者的原話；外層加 `"base": "<完整 40 碼 commit>"`，換一個新的 `event_id`（例如 `disable-<日期>-<id>`）。
-3. 告訴擁有者：「已送出停用，審查核准後生效。」接著照 review.md。
+1. 用 MCP `search` 或 `get` 找到那條的 `id`，跟擁有者確認是這條。
+2. 你自己停用（範圍照 SKILL.md 的「必帶範圍」填齊；`why` 寫擁有者的原話，含非 ASCII 時照 SKILL.md 寫成 UTF-8 檔改用 `--file`）：
 
-## 4. 回到某個舊版本
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> disable --json '{"event_id":"disable-<日期>-<id>","id":"<id>","why":"<擁有者的原話>"}'
+   ```
+
+   應該會看到：`"status": "approved"` 和新的 `version`。已經停用的回 `duplicate`。停用是一個新的 commit，會自動推上 GitHub。
+3. 告訴擁有者「已停用 <id> @<version 前 7 碼>」，並說想恢復時說一聲就好（第 4 節）。
+
+只想改寫或縮小適用範圍、不是整條停用時，照 [remember.md](remember.md) 送出同一個 `id` 的修改。
+
+## 4. 撤銷一次變更（復原、恢復）
+
+擁有者說「剛剛那條不要」「恢復剛剛停用的」「那條改回來」時，用 `undo` 把**一條**記憶放回那次變更之前的樣子：
+
+- 指定變更：知道是哪個 `event_id` 造成的（停用回報的、`propose` 回的、`hook-status` 的 `auto_applied.latest[].event_id`）就用 `target_event`；只知道 commit 時用 `commit`（完整 40 碼）。
+- 撤銷的是新增那條的變更時，那條會被移除。撤銷本身也能再撤銷：用回覆裡的 `event_id` 當 `target_event`。
+
+```bash
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> undo --json '{"target_event":"<event_id>","why":"<擁有者的原話>"}'
+```
+
+應該會看到：`"status": "approved"` 和新的 `version`。
+
+- `the entry changed after that commit`：那條之後又改過。先撤銷較新的那次。
+- `that commit changes more than one entry`：那是整批的變更，用第 5 節。
+- `that commit changed only feedback`：那是回饋紀錄，要用擁有者的 `feedback-revert`。
+
+## 5. 整個記憶庫回到某個舊版本
 
 1. 找到要回去的 commit（完整 40 碼）。預覽：
 
@@ -51,12 +76,12 @@
    "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> revert-preview --json '{"version":"<完整 SHA>"}'
    ```
 
-2. 把差異用白話摘要給擁有者看。用 Git Bash 重新導向把同一個指令的輸出原樣存成 `D:/claudex-install/revert.json`（不要用 PowerShell 的 `>`）。
-3. 擁有者同意後交給這一行：
+2. 把差異用白話摘要給擁有者看：哪些條目會消失、改回、恢復。用 Git Bash 重新導向把同一個指令的輸出原樣存成 `D:/claudex-install/revert.json`（不要用 PowerShell 的 `>`）。
+3. 問擁有者：「要整個回到這一版嗎？」擁有者在對話裡明確說好之後，你自己執行：
 
-   ```powershell
-   & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> revert --file D:/claudex-install/revert.json
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> revert --file D:/claudex-install/revert.json
    ```
 
-   應該會看到：新的 `version`。回 `stale revert preview` 表示中間又有變動，重做第 1、2 步。
-4. 還原是一個新的 commit，想推到 GitHub 時照 [sync.md](sync.md)。
+   應該會看到：新的 `version`。回 `stale revert preview` 表示中間又有變動，重做第 1、2、3 步。
+4. 還原是一個新的 commit，會自動推上 GitHub。要再回來，對還原前的 commit 再做一次本節。

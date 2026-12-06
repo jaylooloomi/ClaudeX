@@ -90,7 +90,7 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
    回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
 
 3. **提煉**：照第 2 節，從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）。
-   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍；在允許清單以外的資料夾只能送 `global`。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：把它們照第 6 節的格式另存成 `D:/claudex-install/later-<專案名>-<日期>.json`（scope 寫 `project:<那個專案名>`），告訴使用者「這幾筆屬於 X 專案，已另存，等 X 專案啟用 ClaudeX 後可以匯入」，不要現在交匯入指令。
+   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍；在允許清單以外的資料夾只能送 `global`。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：`scope` 寫 `project:<那個專案名>`，照第 6 節用 `import` 送出，指令裡多帶 `--scope project:<那個專案名>`。告訴使用者「這幾筆屬於 X 專案，只在 X 專案查得到」。
    - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
    - `entry.source_kind` 用 `agent`。
 
@@ -100,15 +100,15 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 
 ## 6. 沒有 `propose` 可用時
 
-MCP 回 `NOT_ENABLED`（無法讀取 ClaudeX 設定）、要送的範圍這個資料夾送不了（例如在允許清單以外送專案範圍）、MCP 是唯讀（工具清單裡沒有 `propose`，例如 Codex 唯讀接入），或根本沒有 ClaudeX MCP 時，不要叫使用者換地方重說：
+MCP 回 `NOT_ENABLED`（無法讀取 ClaudeX 設定）、要送的範圍這個資料夾送不了（例如在允許清單以外送專案範圍）、MCP 是唯讀（工具清單裡沒有 `propose`，例如 Codex 唯讀接入），或根本沒有 ClaudeX MCP 時，不要叫使用者換地方重說，也不要交給擁有者：你自己用 CLI 的 `import` 送出。能用 MCP `propose` 時仍先用 MCP。
 
-1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>-<主題或對話檔名前 8 碼>.json`（不要覆蓋已存在的檔案，那可能是還沒匯入的另一批）。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或使用者指定的已啟用專案範圍。匯入成功後這個檔案留著也沒關係，同一個 `event_id` 重送不會重複進待審。
-2. 在聊天列出每筆標題，交給擁有者這一行（範圍照 SKILL.md 的「必帶範圍」填齊）：
+1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>-<主題或對話檔名前 8 碼>.json`（不要覆蓋已存在的檔案，那可能是還沒匯入的另一批）。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或這筆所屬專案的 `project:<名稱>`。同一個 `event_id` 重送不會重複。
+2. 在聊天列出每筆標題，然後自己執行（範圍照 SKILL.md 的「必帶範圍」填齊，送別的專案範圍時也帶上它）：
 
-   ```powershell
-   & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
    ```
 
-   應該會看到：`"ok": true`，`results` 每筆是 `approved`、`pending`（附 `gates` 或 `incomplete`）或 `duplicate`。
-3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明。
-4. 擁有者說「好了」之後，依 `results` 照第 4 節回報；`hook-status` 的 `auto_applied.total` 會增加，待審的筆數在 `pending.gated`。
+   應該會看到：`"ok": true`，`results` 每筆是 `approved`、`pending`（附 `gates` 或 `incomplete`）或 `duplicate`。這些寫入記成 `agent-cli` 通道，審查關卡照常：像指令或密鑰的內容會停在待審。
+3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明，修好後用新的 `event_id` 再送那幾筆。
+4. 依 `results` 照第 4 節回報；`hook-status` 的 `auto_applied.total` 會增加，待審的筆數在 `pending.gated`。

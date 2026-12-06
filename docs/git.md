@@ -1,6 +1,6 @@
 # 個人 Git 記憶庫
 
-每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate`）請從一般終端機執行，`layout-migrate` 的預覽也一樣；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
+每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令 `init`、`connect`、`remote-set`、`layout-migrate` 請從一般終端機執行，`layout-migrate` 的預覽也一樣。Claude Code 啟動的程序（環境有 `CLAUDECODE`）可以執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作，以及 Agent 替擁有者做的 `sync`、`sync-due`、`revert`（擁有者決定 E，見[安裝與操作](usage.md#誤操作防護)）。
 
 <a id="git-init"></a>
 
@@ -60,7 +60,7 @@ python -m claudex --repo /absolute/path/second-pool health --json '{"remote":tru
 
 同一 topic 檔案兩端都變動時，CLI 保留兩版，回報 base、本機與遠端三個 commit 以及檔名。不同檔名中的相同穩定 ID、相同範圍與標題、交叉連結／取代關係也會停在審查；跨檔文字語意仍由擁有者判斷。查閱差異可在記憶庫執行 `git diff BASE LOCAL -- <path>` 和 `git diff BASE REMOTE -- <path>`。若擁有者確定如何整合，可用標準 Git 合併、解決差異、檢查與提交，回到乾淨的工作樹後重跑 `sync`。本機未提交變更會列出檔名，ClaudeX 不會代為丟棄。
 
-要將記憶內容回復為特定舊版本，先以 `revert-preview` 和完整 commit SHA 取得差異及待核准摘要，把回傳的 JSON 供 `revert` 使用。
+要將記憶內容回復為特定舊版本，先以 `revert-preview` 和完整 commit SHA 取得差異及待核准摘要，把回傳的 JSON 供 `revert` 使用。只要復原一條條目時，用 `undo` 比較單純，見[停用與撤銷](pool.md#disable-undo)。
 
 ```sh
 python -m claudex --repo /absolute/path/personal-pool revert-preview --json '{"version":"FULL_COMMIT_SHA"}'

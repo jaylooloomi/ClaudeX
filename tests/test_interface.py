@@ -265,27 +265,62 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
         # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
         # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30), and
-        # sync-due, the background push of commits already made to the approved remote (owner decision E).
+        # owner decision E's agent-run writes: the background push, import, sync, settle, revert, disable and undo.
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
-                                         "hook-status", "distill-next", "distill-submit", "mcp", "sync-due"})
+                                         "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
+                                         "import", "sync", "settle", "revert", "disable", "undo"})
+        # Deciding a gated candidate stays the owner's own.
+        self.assertTrue({"approve", "return", "reject", "review", "rebase", "authorize", "remote-set", "init",
+                         "connect", "feedback", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
         self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
 
+    def test_agent_runs_import_disable_undo_and_revert_on_the_agent_cli_channel(self):
+        # Owner decision E: inside Claude Code the agent runs these for the owner; its writes are marked agent-cli.
+        guarded = dict(ENV, CLAUDECODE="1")
+        repo = ["--repo", str(self.repo)]
+
+        def run(action, args, code=0):
+            done = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
+            self.assertEqual(done.returncode, code, (action, done.stderr))
+            return json.loads(done.stdout) if code == 0 else done.stderr
+
+        start = repository.head(self.repo)
+        imported = run("import", {"proposals": [{"event_id": "agent-note", "entry": ENTRY}]})
+        self.assertEqual(imported["results"][0]["status"], "approved")
+        row = json.loads((self.repo / ".git/claudex/pool/event-agent-note.json").read_text(encoding="utf-8"))
+        self.assertEqual(row["channel"], "agent-cli")
+        self.assertEqual(run("settle", {})["results"], [])
+        off = run("disable", {"event_id": "agent-off", "id": ENTRY["id"], "why": "the owner asked"})
+        self.assertEqual(off["status"], "approved")
+        back = run("undo", {"target_event": "agent-off", "why": "the owner changed their mind"})
+        self.assertEqual(back["status"], "approved")
+        self.assertEqual([r["channel"] for r in repository.commit_log(self.repo)[-3:]], ["agent-cli"] * 3)
+        # A whole-snapshot revert still needs the current preview.
+        self.assertIn("stale revert preview", run("revert", {"version": start, "review": "0" * 64,
+                                                             "expected_head": repository.head(self.repo)}, code=1))
+        preview = run("revert-preview", {"version": start})
+        reverted = run("revert", {k: preview[k] for k in ("version", "review", "expected_head")})
+        self.assertTrue(reverted["changed"])
+        self.assertEqual(repository.commit_log(self.repo)[-1], {**repository.commit_log(self.repo)[-1],
+                                                                "kind": "revert", "channel": "agent-cli"})
+        self.assertIn("approve is refused", run("approve", {"event_id": "agent-note", "digest": "x"}, code=2))
+
     def test_claudecode_guard_checks_presence_and_prints_one_line(self):
         # FU-33: the guard applies whenever CLAUDECODE is present (as hook.py and the docs say), empty included,
         # and the refusal is a single error line instead of the whole argparse usage block.
         for value in ("", "1"):
-            refused = self.claudex("--repo", str(self.repo), "sync", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
+            refused = self.claudex("--repo", str(self.repo), "approve", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
             self.assertEqual(refused.returncode, 2, value)
             self.assertEqual(refused.stdout, "")
             lines = refused.stderr.splitlines()
             self.assertEqual(len(lines), 1, refused.stderr)
-            self.assertTrue(lines[0].startswith("claudex: error: sync is refused inside Claude Code"), lines)
+            self.assertTrue(lines[0].startswith("claudex: error: approve is refused inside Claude Code"), lines)
             self.assertNotIn("usage:", refused.stderr)
         allowed = self.claudex("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
