@@ -123,7 +123,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 1. 在 Code 分頁開一個**新**會話，資料夾選允許清單裡的專案（hooks 在會話開始時讀取設定，已開著的會話不會生效）。
 2. 隨便問一句話，等回答完，再關掉會話。
-3. 執行 `& $py -I -m claudex hook-status`，`events` 底下的 `SessionStart`、`UserPromptSubmit`、`Stop` 都要有剛才時間的紀錄，`status` 為 `ok`。時間是 UTC（結尾有 `Z`），台灣時間要減 8 小時。
+3. 執行 `& $py -I -m claudex hook-status`，`events` 底下的 `SessionStart`、`UserPromptSubmit`、`Stop` 都要有剛才時間的紀錄，`status` 為 `ok`。時間是 UTC（結尾有 `Z`），加 8 小時就是台灣時間。
 
 確認後，用記事本打開 `%USERPROFILE%\.claudex\claude-code\hooks.json`，把最外層的 `"mode": "probe"` 改成 `"mode": "capture"` 並存檔（`distiller` 裡的 `"mode": "scheduled"` 不要動），然後用第 5 步同一份 JSON 再跑一次 `adapter-plan`，把新的 `plan_id` 換進 JSON，再跑 `adapter-apply`。計畫會保留你改好的模式：重新計畫時各項目顯示 `satisfied`、`hooks-json` 的 `mode` 為 `capture`，套用回傳 `installed: []`，這是正常的。ClaudeX 每次事件都會重讀 `hooks.json`，改成 capture 後不必重開會話。
 

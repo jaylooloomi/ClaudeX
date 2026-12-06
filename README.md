@@ -9,7 +9,25 @@
 ## 快速開始
 
 - **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的指令由你在一般 PowerShell 執行。
-- **已經安裝好**：看下方的[試用教學](#trial)。
+- **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。
+
+### 三步上手
+
+以下 `<pool>` 是你的記憶庫資料夾，`<名稱>` 是允許清單裡的專案範圍名稱。
+
+1. **正常工作**：在 Code 分頁開新會話，資料夾選允許清單裡的專案，像平常一樣親自打字請 Claude 做事。改了檔案又跑測試通過、交代「以後都要…」的長期規則、糾正 Claude 或交接進度時，ClaudeX 會記下來。
+2. **等提煉**：排程任務每小時把值得記的工作整理成待審候選。不想等就在排程任務頁對「ClaudeX 排程提煉」按「立即執行」。
+3. **審查**：從開始功能表開 PowerShell，執行下面這行，每筆按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束。核准後，這個專案之後的會話就會自動查到這些經驗。
+
+```powershell
+& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
+```
+
+卡住時執行下面這行看狀態，各欄位的意思見[試用教學第 7 步](#trial)：
+
+```powershell
+& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
+```
 
 <a id="trial"></a>
 
