@@ -22,6 +22,7 @@ ENTRY = {
     "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
     "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
     "evidence": "synthetic output existence check",
+    "background": "A synthetic delivery run", "purpose": "Catch missing artifacts before delivery",
 }
 
 
@@ -80,12 +81,14 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(frames[2]["result"]["protocolVersion"], "2025-11-25")
         self.assertEqual({t["name"] for t in frames[3]["result"]["tools"]}, {"search", "get", "propose"})
         self.assertFalse(frames[4]["result"]["isError"])
-        self.assertEqual(json.loads(frames[5]["result"]["content"][0]["text"])["data"]["results"], [])
+        # Decision E: the proposal hits no review gate, so it applied at once and the next search finds it.
+        approved = json.loads(frames[4]["result"]["content"][0]["text"])["data"]
+        self.assertEqual(approved["status"], "approved")
+        found = json.loads(frames[5]["result"]["content"][0]["text"])["data"]["results"]
+        self.assertEqual([row["id"] for row in found], [ENTRY["id"]])
         self.assertEqual(frames[6]["error"]["code"], -32602)
         self.assertTrue(frames[7]["result"]["isError"])
         self.assertTrue(frames[8]["result"]["isError"])
-        preview = self.cli("preview", {"event_id": proposal["event_id"]})
-        approved = self.cli("approve", {"event_id": proposal["event_id"], "digest": preview["digest"]})
         restarted = self.wire([initialize(), READY, request(2, "tools/list", {}),
                                call(3, "get", {"id": ENTRY["id"]}),
                                call(4, "propose", proposal)], "--read-only")
@@ -118,8 +121,11 @@ class InterfaceTests(unittest.TestCase):
                         proposed = await client.call_tool("propose", {"event_id": event_id,
                                                           "entry": {**ENTRY, "body": body}})
                         self.assertFalse(proposed.isError, proposed.content)
-                        review = self.cli("preview", {"event_id": event_id})
-                        self.cli("approve", {"event_id": event_id, "digest": review["digest"]})
+                        # Decision E: the new entry applies at once; the body change waits behind the conflict
+                        # gate until the owner approves it.
+                        if json.loads(proposed.content[0].text)["data"]["status"] == "pending":
+                            review = self.cli("preview", {"event_id": event_id})
+                            self.cli("approve", {"event_id": event_id, "digest": review["digest"]})
                         latest = await client.call_tool("get", {"id": ENTRY["id"]})
                         self.assertFalse(latest.isError)
                         data = json.loads(latest.content[0].text)["data"]
@@ -129,12 +135,11 @@ class InterfaceTests(unittest.TestCase):
 
         asyncio.run(asyncio.wait_for(run(), timeout=45))
 
-    def test_hidden_and_absent_ids_get_identical_replies(self):
-        # CORE-9: a host cannot tell that an ID exists in a scope it was not granted.
+    def test_hidden_ids_reply_only_the_conflict_gate(self):
+        # CORE-9 as amended by decision E: a host learns only that the ID is taken, never what holds it.
         seeded = {**ENTRY, "scope": "project:demo"}
-        self.cli("propose", {"event_id": "seed", "entry": seeded}, "--scope", "project:demo")
-        review = self.cli("preview", {"event_id": "seed"}, "--scope", "project:demo")
-        self.cli("approve", {"event_id": "seed", "digest": review["digest"]}, "--scope", "project:demo")
+        self.assertEqual(self.cli("propose", {"event_id": "seed", "entry": seeded}, "--scope", "project:demo")["status"],
+                         "approved")
         empty = self.repo.parent / "empty-pool"
         subprocess.run([sys.executable, "-m", "claudex", "--repo", str(empty), "init", "--json", "{}"],
                        cwd=PRODUCT, env=ENV, check=True, capture_output=True)
@@ -145,8 +150,9 @@ class InterfaceTests(unittest.TestCase):
             run = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(repo), "mcp"], input=frames,
                                  cwd=PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
             replies.append(run.stdout.splitlines()[1])
-        self.assertEqual(replies[0], replies[1])
-        self.assertEqual(json.loads(json.loads(replies[0])["result"]["content"][0]["text"])["data"]["status"], "pending")
+        hidden, absent = (json.loads(json.loads(reply)["result"]["content"][0]["text"])["data"] for reply in replies)
+        self.assertEqual(hidden, {"event_id": "probe", "id": ENTRY["id"], "status": "pending", "gates": ["conflict"]})
+        self.assertEqual((absent["status"], set(absent)), ("approved", {"event_id", "id", "status", "version"}))
 
     def test_server_survives_out_of_range_timestamp(self):
         frames = self.wire([initialize(), READY, request(2, "tools/call", {"name": "search", "arguments": {
@@ -258,27 +264,65 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual("MCP" in refused.stderr, action == "propose", action)
             self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
         # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
-        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30).
+        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30), and
+        # owner decision E's agent-run writes: the background push, import, sync, settle, revert, disable and undo,
+        # and decide, which applies only the choices the owner typed in this session's prompt.
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
-                                         "hook-status", "distill-next", "distill-submit", "mcp"})
+                                         "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
+                                         "import", "sync", "settle", "revert", "disable", "undo", "decide"})
+        # Deciding a gated candidate stays the owner's own.
+        self.assertTrue({"approve", "return", "reject", "review", "rebase", "authorize", "remote-set", "init",
+                         "connect", "feedback", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
         self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
 
+    def test_agent_runs_import_disable_undo_and_revert_on_the_agent_cli_channel(self):
+        # Owner decision E: inside Claude Code the agent runs these for the owner; its writes are marked agent-cli.
+        guarded = dict(ENV, CLAUDECODE="1")
+        repo = ["--repo", str(self.repo)]
+
+        def run(action, args, code=0):
+            done = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
+            self.assertEqual(done.returncode, code, (action, done.stderr))
+            return json.loads(done.stdout) if code == 0 else done.stderr
+
+        start = repository.head(self.repo)
+        imported = run("import", {"proposals": [{"event_id": "agent-note", "entry": ENTRY}]})
+        self.assertEqual(imported["results"][0]["status"], "approved")
+        row = json.loads((self.repo / ".git/claudex/pool/event-agent-note.json").read_text(encoding="utf-8"))
+        self.assertEqual(row["channel"], "agent-cli")
+        self.assertEqual(run("settle", {})["results"], [])
+        off = run("disable", {"event_id": "agent-off", "id": ENTRY["id"], "why": "the owner asked"})
+        self.assertEqual(off["status"], "approved")
+        back = run("undo", {"target_event": "agent-off", "why": "the owner changed their mind"})
+        self.assertEqual(back["status"], "approved")
+        self.assertEqual([r["channel"] for r in repository.commit_log(self.repo)[-3:]], ["agent-cli"] * 3)
+        # A whole-snapshot revert still needs the current preview.
+        self.assertIn("stale revert preview", run("revert", {"version": start, "review": "0" * 64,
+                                                             "expected_head": repository.head(self.repo)}, code=1))
+        preview = run("revert-preview", {"version": start})
+        reverted = run("revert", {k: preview[k] for k in ("version", "review", "expected_head")})
+        self.assertTrue(reverted["changed"])
+        self.assertEqual(repository.commit_log(self.repo)[-1], {**repository.commit_log(self.repo)[-1],
+                                                                "kind": "revert", "channel": "agent-cli"})
+        self.assertIn("approve is refused", run("approve", {"event_id": "agent-note", "digest": "x"}, code=2))
+
     def test_claudecode_guard_checks_presence_and_prints_one_line(self):
         # FU-33: the guard applies whenever CLAUDECODE is present (as hook.py and the docs say), empty included,
         # and the refusal is a single error line instead of the whole argparse usage block.
         for value in ("", "1"):
-            refused = self.claudex("--repo", str(self.repo), "sync", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
+            refused = self.claudex("--repo", str(self.repo), "approve", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
             self.assertEqual(refused.returncode, 2, value)
             self.assertEqual(refused.stdout, "")
             lines = refused.stderr.splitlines()
             self.assertEqual(len(lines), 1, refused.stderr)
-            self.assertTrue(lines[0].startswith("claudex: error: sync is refused inside Claude Code"), lines)
+            self.assertTrue(lines[0].startswith("claudex: error: approve is refused inside Claude Code"), lines)
+            self.assertIn("run decide", lines[0])  # owner decision E: the in-session route for a gated decision
             self.assertNotIn("usage:", refused.stderr)
         allowed = self.claudex("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
@@ -419,8 +463,12 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(decided["inbox"]["errors"][0]["file"], "broken.md")
 
     def test_review_asks_on_a_terminal(self):
+        # Outside sources wait behind the external review gate (decision E), so both reach the review.
+        external = dict(ENTRY, source_kind="external", source_url="https://example.org/synthetic-guide",
+                        source_version="2026-01", license="CC0-1.0")
         for name in ("verify-output", "verify-type"):
-            self.cli("propose", {"event_id": name, "entry": dict(ENTRY, id=name, topic=name)})
+            self.assertEqual(self.cli("propose", {"event_id": name, "entry": dict(external, id=name, topic=name)})["gates"],
+                             ["external"])
         answers = iter(["x", "a", "j", "duplicate of verify-output"])
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         environ = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}

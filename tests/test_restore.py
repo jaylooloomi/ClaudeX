@@ -503,5 +503,21 @@ class PathAndPlatformTests(unittest.TestCase):
                                  (machine, listed))
 
 
+class AllowlistTests(unittest.TestCase):
+    def test_an_allowlist_item_may_carry_its_own_candidate_scope(self):
+        from claudex import restore
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "demo"
+            root.mkdir()
+            guarded = (Path(temp).resolve() / "pool",)
+            item = {"root": str(root), "scope": "project:demo"}
+            self.assertEqual(restore._allowlist([item], guarded), [item])
+            self.assertEqual(restore._allowlist([dict(item, candidate_scope="project")], guarded),
+                             [dict(item, candidate_scope="project")])
+            for bad in (dict(item, candidate_scope="all"), dict(item, extra=1)):
+                with self.assertRaises(ValueError):
+                    restore._allowlist([bad], guarded)
+
+
 if __name__ == "__main__":
     unittest.main()

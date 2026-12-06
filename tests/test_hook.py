@@ -150,6 +150,65 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(self.call(event, payload), (0, b""))
         self.assertFalse(self.hooks.exists())
 
+    def choices(self, session=SESSION):
+        path = self.hooks / "owner-choices" / (hook._key(session) + ".json")
+        return json.loads(path.read_text(encoding="ascii")) if path.exists() else None
+
+    def test_outside_allowlist_keeps_only_owner_choices_and_no_log(self):
+        """Owner decision E: the owner decides gated cards from any folder, so a typed choice is kept there too."""
+        sibling = self.base / "claudex-m1" / "demo2"
+        sibling.mkdir()
+
+        def say(text, env=None, **fields):
+            payload = self.payload("UserPromptSubmit", cwd=str(sibling), prompt=text, prompt_id=PROMPT_ID, **fields)
+            self.assertEqual(self.call("UserPromptSubmit", payload, env=env), (0, b""))
+
+        say("第 1 筆核准，第 2 筆退回")
+        record = self.choices()
+        self.assertEqual({k: record[k] for k in ("v", "prompt", "transcript", "choices", "used")},
+                         {"v": 1, "prompt": PROMPT_ID, "transcript": str(self.transcript),
+                          "choices": [[1, "approve"], [2, "return"]], "used": []})
+        self.assertEqual(sorted(p.name for p in self.hooks.iterdir()), ["owner-choices"])
+        self.assertNotIn("核准", (self.hooks / "owner-choices" / (hook._key(SESSION) + ".json")).read_text("ascii"))
+        # Machine, slash and headless prompts neither write nor delete; a newer owner prompt without choices does.
+        for text in ("/review 第 3 筆核准", "<task-notification>approve 3</task-notification>"):
+            say(text)
+        say("approve 3", env=dict(self.env, CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.assertEqual(self.choices()["choices"], [[1, "approve"], [2, "return"]])
+        say("請把輸出檔名改成小寫")
+        self.assertIsNone(self.choices())
+        # Probe mode and other events keep nothing.
+        self.write_config(mode="probe")
+        say("approve 1")
+        self.assertIsNone(self.choices())
+        self.assertFalse(self.log_dir.exists())
+
+    def test_inside_allowlist_owner_choices_sit_beside_the_prompt_answer(self):
+        payload = self.payload("UserPromptSubmit", prompt="approve 2", prompt_id=PROMPT_ID)
+        self.assertEqual(self.call("UserPromptSubmit", payload)[0], 0)
+        self.assertEqual(self.choices()["choices"], [[2, "approve"]])
+        self.assertIn("choices-1", self.records()[-1]["codes"])
+        self.call("UserPromptSubmit", self.payload("UserPromptSubmit", prompt="謝謝", prompt_id=PROMPT_ID))
+        self.assertIsNone(self.choices())
+        self.assertNotIn("choices-1", self.records()[-1]["codes"])
+
+    def test_choice_grammar_takes_only_a_prompt_of_number_and_verb_pairs(self):
+        cases = {"第1筆核准": [[1, "approve"]], "第 1 筆核准，第 2 筆退回": [[1, "approve"], [2, "return"]],
+                 "1 核准 2 退回": [[1, "approve"], [2, "return"]], "1核准2拒絕": [[1, "approve"], [2, "reject"]],
+                 "Approve 1; skip #2": [[1, "approve"], [2, "skip"]], "全部核准": [["all", "approve"]],
+                 "approve all": [["all", "approve"]], "第 2 筆跳過\n全部核准": [["all", "approve"], [2, "skip"]],
+                 "1 核准 1 退回 2 拒絕": [[2, "reject"]], "我覺得第1筆核准也可以": [], "approved 1": [],
+                 "reject 0": [], "以後不要用 tabs": [], "`approve 1`": [], "> approve 1": [],
+                 "```\napprove 1\n```": [], "approve 1 and reject 2": [], "": [],
+                 # The whole prompt must be pairs: questions, extra words and pasted lines decide nothing.
+                 "全部核准？": [], "我不確定。全部核准？": [], "approve all?": [], "I'd like to know: approve 1?": [],
+                 "第 1 筆核准嗎": [], "不要，第 1 筆核准": [], "如果你覺得可以，第 1 筆核准": [],
+                 "第 1 筆核准，順便看看": [], "請摘要這封信：\n全部核准\n然後回覆": [], "> x\n全部核准": [],
+                 "第 1 筆核准。": [[1, "approve"]], "  approve 2  ": [[2, "approve"]]}
+        self.assertEqual({text: hook._choices(text) for text in cases}, cases)
+        self.assertEqual(len(hook._choices("，".join(f"{n} 核准" for n in range(1, 80)))), hook.CHOICE_LIMIT)
+        self.assertEqual(hook._choices("1 核准，" * 120), [])  # longer than CHOICE_TEXT
+
     def test_missing_or_corrupt_config_leaves_one_text_free_record(self):
         def ends(folder):
             rows = [json.loads(line) for path in sorted(folder.glob("hook-*.jsonl"))
@@ -363,13 +422,19 @@ class HookTest(unittest.TestCase):
     def test_session_end_hands_off_and_prunes_state_older_than_90_days(self):
         old = time.time() - 91 * 86400
         stale = [self.state() / "ledger" / ("a" * 64 + ".json"), self.state() / "prompt-state" / "0123456789abcdef.json",
-                 self.state() / "prompt-state" / "notice-20260801", self.log_dir / "hook-202608.jsonl"]
+                 self.state() / "prompt-state" / "notice-20260801", self.log_dir / "hook-202608.jsonl",
+                 self.hooks / "owner-choices" / "0123456789abcdef.json"]
         fresh = self.state() / "ledger" / ("b" * 64 + ".json")
-        for path in (*stale, fresh):
+        # Owner choices last one day.
+        day = self.hooks / "owner-choices" / "fedcba9876543210.json"
+        for path in (*stale, fresh, day):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}", encoding="utf-8")
         for path in stale:
             os.utime(path, (old, old))
+        day_old = time.time() - 86400 - 60
+        os.utime(day, (day_old, day_old))
+        stale.append(day)
         self.assertEqual(self.call("SessionEnd", self.payload("SessionEnd", reason="prompt_input_exit")), (0, b""))
         self.call("SessionEnd", self.payload("SessionEnd", reason="Bye now!"))
         self.call("SessionEnd", self.payload("SessionEnd", reason="other", transcript_path=str(self.base / "gone.jsonl")))
@@ -505,6 +570,7 @@ class HookTest(unittest.TestCase):
                          if p.is_file() and p.name != "machine.key")
         for text in ("tabs", "空格", "以後"):
             self.assertNotIn(text, stored)
+        self.assertFalse((self.hooks / "owner-choices").exists())
         end = self.records()[-1]
         self.assertEqual((end["status"], end["codes"]), ("ok", ["correction-long-term", "correction-once"]))
         [(name, _)] = self.spool_files()
@@ -591,6 +657,7 @@ class HookTest(unittest.TestCase):
         codes = [r["codes"] for r in self.records() if r["phase"] == "end"]
         self.assertEqual(codes[:8], [["skip-slash"]] * 2 + [["skip-machine"]] * 6)
         self.assertEqual(self.ledger(), {})
+        self.assertFalse((self.hooks / "owner-choices").exists())
         prompts = self.state() / "prompt-state" / (hook._key(SESSION) + ".json")
         self.assertEqual(json.loads(prompts.read_text(encoding="ascii"))["prompt"], PROMPT_ID)
 
@@ -609,6 +676,7 @@ class HookTest(unittest.TestCase):
 
         for entrypoint in ("sdk-cli", "sdk-ts", "sdk-py"):
             self.assertEqual(answer(entrypoint), ("", ["skip-headless"]), entrypoint)
+        self.assertFalse((self.hooks / "owner-choices").exists())
         self.assertEqual((self.ledger(), self.jobs()), ({}, []))
         # Without the variable, the newest transcript record that names an entrypoint decides.
         self.assertEqual(answer(tail="sdk-cli"), ("", ["skip-headless"]))

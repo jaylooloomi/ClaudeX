@@ -14,16 +14,18 @@ from .pool import SCOPE
 
 COMMANDS = {
     "history": ("distill",),
-    "repository": ("init", "connect", "health", "status", "sync", "remote-preview",
+    "repository": ("init", "connect", "health", "status", "sync", "sync-due", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
-             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review"),
+             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle",
+             "disable", "undo"),
     "search": ("search", "get", "index", "export", "reindex"),
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
                 "distiller-check"),
     "migrate": ("layout-migrate",),
     "runtime": ("runtime-plan", "runtime-apply"),
     "worker": ("hook-status", "distill-next", "distill-submit"),
+    "owner": ("decide",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
 READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
@@ -33,6 +35,17 @@ ACTIONS = {action: module for module, actions in COMMANDS.items() for action in 
 UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
              "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
              "runtime-plan", "review-plan", "hook-status", "mcp",
+             # Owner decision E: the background push of commits already made. It takes no arguments and pushes
+             # only to the remote the owner approved (remote-set stays guarded).
+             "sync-due",
+             # Owner decision E ("the user need not know PowerShell"): the agent imports, syncs, settles, and turns
+             # back changes when the owner asks in chat. Every write still passes the review gates and is recorded
+             # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
+             # owner's, as do remote, identity, setup and verifier changes.
+             "import", "sync", "settle", "revert", "disable", "undo",
+             # Owner decision E: decide applies only the choices the owner typed in this session's prompt, which the
+             # hook recorded; the agent passes the cards it showed, never a verdict.
+             "decide",
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
              # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
              # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
@@ -44,9 +57,10 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit"}
+CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide"}
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
-REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "hosts", "distiller-login", "distiller-check"}
+REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
+                      "distiller-check"}
 # Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
@@ -63,6 +77,9 @@ HELP = {
     "sync": "Fetch and fast-forward or merge from the remote; push only when asked.\n"
             "JSON: optional push: true with expected_remote (the configured remote again).\n"
             "See docs/git.md#git-sync",
+    "sync-due": "Push commits waiting for the background push (owner decision E) to the approved remote.\n"
+                "JSON: none. A failure keeps the commits and the push-due marker with a code; a merge refusal waits "
+                "for a manual sync.\nSee docs/pool.md#auto-push",
     "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main).\n"
                       "See docs/git.md#git-sync",
     "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, expected_head and expected_old from "
@@ -71,9 +88,11 @@ HELP = {
                       "See docs/git.md#git-revert",
     "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
               "expected_head).\nSee docs/git.md#git-revert",
-    "propose": "Submit a candidate entry for review; approval is a separate step.\n"
+    "propose": "Submit a candidate entry; it applies at once unless it hits a review gate (sensitive, conflict, "
+               "external), and then waits for the owner's decision.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
-               "evidence; optional status, domains, tags, links, code_ref, method, supersedes, source_kind, "
+               "evidence, background and purpose (required for a new id); optional status, domains, tags, links, "
+               "code_ref, method, supersedes, derived_from, source_kind, "
                "source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
                "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
     "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"
@@ -84,7 +103,8 @@ HELP = {
                "See docs/pool.md#candidates",
     "return": "Return a candidate for revision.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
     "reject": "Close a candidate.\nJSON: event_id, why.\nSee docs/pool.md#candidates",
-    "import": "Submit a batch of distilled candidates.\nJSON: proposals (1-1000 objects in the propose format).\n"
+    "import": "Submit a batch of distilled candidates; each applies at once unless it hits a review gate, as with "
+              "propose.\nJSON: proposals (1-1000 objects in the propose format).\n"
               "See docs/pool.md#candidates",
     "rebase": "Move a candidate onto the current HEAD after reading the three-way diff.\n"
               "JSON: event_id, digest (from preview), optional entry (the revised full entry).\n"
@@ -99,8 +119,21 @@ HELP = {
                      "See docs/pool.md#feedback",
     "feedback-revert": "Remove the effect of one feedback event in a new commit.\nJSON: event_id, why.\n"
                        "See docs/pool.md#feedback",
+    "disable": "Turn one entry off in a new commit, at the owner's request; undo turns it back on.\n"
+               "JSON: event_id, id, why.\nSee docs/pool.md#disable-undo",
+    "undo": "Put one entry back as it was before a commit, in a new commit; undoing the commit that created an "
+            "entry removes it, and an undo can itself be undone.\n"
+            "JSON: commit (full SHA) or target_event (the event_id that made the commit), why.\n"
+            "See docs/pool.md#disable-undo",
     "review-plan": "List pending candidates grouped for batch review, each with its review_digest.\nJSON: none.\n"
                    "See docs/pool.md#batch-review",
+    "settle": "Run the review gates on open candidates proposed before them, or whose apply failed; each one "
+              "applies or shows its gates.\nJSON: none.\nSee docs/pool.md#review-gates",
+    "decide": "Apply the choices the owner typed in this session's latest prompt (第 1 筆核准, approve 2, 全部核准) "
+              "to the gated cards shown, numbered from 1 in review-plan order (owner decision E).\n"
+              "JSON: version (from review-plan), shown (the gated cards' event IDs in the order shown). The agent "
+              "gives no verdict or why; a choice older than choice_window (600 s) or already used is refused.\n"
+              "See docs/pool.md#owner-choices",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
@@ -311,7 +344,8 @@ def main(argv=None):
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
-                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-* and hook-status)")
+                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-*, hook-status "
+                             "and decide)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -328,7 +362,7 @@ def main(argv=None):
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
                                        "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
-    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit: "
+    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit, decide: "
                                                     "the Claude Code hooks.json")
     argv = sys.argv[1:] if argv is None else list(argv)
     action = _help_action(argv)
@@ -344,8 +378,11 @@ def main(argv=None):
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
         # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
         # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
-        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool or write the candidate to "
-                 "the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
+        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool, the import action, or write "
+                 "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else (
+            "; inside a Claude Code session, show the gated cards, let the owner type the choice (approve 1) "
+            "and run decide (docs/pool.md#owner-choices)") if opts.action in {"approve", "return", "reject",
+                                                                            "review"} else ""
         print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
               f"run it from your own terminal{other}", file=sys.stderr)
         return 2
@@ -362,7 +399,8 @@ def main(argv=None):
     context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
                "scopes": scopes, "revisions": dict(opts.revision or [])}
     if context["actor"] == "owner":
-        context["channel"] = "owner-cli"
+        # Owner decision E: inside Claude Code the agent runs the CLI for the owner; its writes say so.
+        context["channel"] = "agent-cli" if "CLAUDECODE" in os.environ else "owner-cli"
     try:
         repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
         if opts.action == "mcp":
@@ -389,6 +427,15 @@ def main(argv=None):
             result = dispatch(opts.action, repo, context, args)
         if report is not None:
             result["inbox"] = report
+        if isinstance(result, dict) and result.get("push") == "queued" and repo is not None:
+            # Owner decision E: push the new commit now that the action has released the writer lock. A failure
+            # keeps the commit and the push-due marker for the worker or sync-due; only the status is shown.
+            # Actions without --repo (decide, distill-submit) push themselves through worker.push.
+            from .repository import push_due
+            try:
+                result["push"] = push_due(repo)["status"]
+            except (ValueError, OSError, TypeError, KeyError):
+                pass
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:
             output = result["markdown"]

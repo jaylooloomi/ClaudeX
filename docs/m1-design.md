@@ -7,8 +7,8 @@
 | 項目 | 決定 |
 |---|---|
 | 沉澱積極度 | 只在有價值時提煉：先用便宜的規則門檻過濾，通過才做語意提煉 |
-| 新條目核准 | 首版每條人工核准；審查可批次進行。自動提升維持現有的窄範圍（`authorize` 加獨立驗證收據） |
-| 安裝範圍 | 先只對測試專案生效，驗收後再擴大到所有專案 |
+| 新條目核准 | 2026-12-06 起改為預設直接生效，只有三種情況待擁有者決定（[擁有者決定 E](owner-decisions-2026-12-06.md)，[審查關卡](pool.md#review-gates)）。原決定是「首版每條人工核准；自動提升只限 `authorize` 加獨立驗證收據」 |
+| 安裝範圍 | 先只對測試專案生效，驗收後再擴大到所有專案。2026-12-06 起（[擁有者決定 D](owner-decisions-2026-12-06.md)）MCP 預設登記給整個帳號，任何資料夾都能查詢與送出 `global`；自動擷取仍只在允許清單 |
 | ADDITION-DIFF | 01–04 全部併入 M1；新目錄結構在 M1 一起完成 |
 | 沒有 MCP 的寫入 | 收件匣：Agent 把候選寫成 Markdown 放進 `inbox/`，ClaudeX 以相同檢查收進待審 |
 | experiences 粒度 | 領域資料夾加主題檔：`experiences/<領域>/<主題>.md` |
@@ -71,7 +71,7 @@ M1 分三段，依序施工：
   3. 寫入：一律寫成收件匣候選（格式見 2.5），先寫 `*.tmp` 再改名為 `*.md`，不直接修改正式檔。沒有寫入權限時只能讀取，不得宣稱已更新。
   4. 更新與去重：沿用穩定 ID 表示修正；以 `supersedes` 取代舊條目；相同內容不重送。
   5. 沉澱與分類：只記可重複使用的經驗，附來源、理由、適用與不適用情境、證據；不記原始對話、個資、密鑰或任務進度（專案進度以專案自己的 TASKS.md、PROGRESS.md 為準）。分類依 `drafts/memory-classification/SKILL.md`：類型、主領域與關聯領域、範圍三個維度分開；證據不足時標為 unclassified；抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則。
-  6. 審查：正式記憶只經擁有者核准；沒有核准前不得宣稱已更新。
+  6. 審查：候選預設直接生效，只有命中審查關卡（像密鑰、個資或指令；和既有衝突；外部來源）的待擁有者決定；待審時不得宣稱已更新。（2026-12-06 依擁有者決定 E 修訂；原文為「正式記憶只經擁有者核准」。）
 - `RULES.md` 由 ClaudeX 產生並納入版控；規範與程式檢查一致，程式是最終裁判。
 
 ### 2.4 MEMORY.md
@@ -101,7 +101,7 @@ M1 分三段，依序施工：
   - 成功：刪除該檔。
   - 格式、編碼、檢查錯誤，或範圍不在 `inbox_scopes`：檔案留在原處，`pending`、`review`、`hook-status` 列出檔名與錯誤欄位。
   - 含密鑰樣式：移到記憶庫私有目錄的隔離區（7 天後清除），只回報檔名與原因類別。
-- 收件匣候選一律人工核准，不走自動提升。
+- 收件匣候選一律算外部來源，停在待審由擁有者決定，不會直接生效（決定 E 的 external 關卡）。
 
 ### 2.6 遷移與相容
 
@@ -126,7 +126,7 @@ M1 分三段，依序施工：
 ### 2.8 權限限制
 
 - 透過 ClaudeX 的正式查詢（`search`／`get`）照舊依範圍隔離，範圍外命中為 0。
-- 直接讀檔的 Agent 看得到整個記憶庫，範圍只能靠 `RULES.md` 約束。需要硬性隔離的權限邊界（例如公司與個人）使用不同的記憶庫。
+- 直接讀檔的 Agent 看得到整個記憶庫，範圍只能靠 `RULES.md` 約束。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）；只有真的需要硬性隔離時才另開一個庫，這不是預設。
 
 ### 2.9 程式改動
 
@@ -155,8 +155,8 @@ M1 分三段，依序施工：
 | CORE-4 | 主題與領域拒絕 Windows 保留名（CON、PRN、AUX、NUL、COM0–9、LPT0–9） |
 | CORE-5 | 相同內容不論 base 都歸為重複；與 HEAD 相同則回傳 duplicate；無變更的核准不建 commit |
 | CORE-6 | 寫入鎖改為有上限的等待與重試（預設 10 秒、最長 30 秒） |
-| CORE-9 | 送件的 ID 只存在於呼叫者範圍外時，回應與 ID 不存在時完全相同；候選照常存為待審並帶私有衝突標記，只在審查畫面顯示，核准前必須 rebase 成新 ID |
-| CORE-10 | 自動提升失敗時回傳已儲存的待審狀態並附「提升失敗」說明，不拋出錯誤 |
+| CORE-9 | 送件的 ID 只存在於呼叫者範圍外時，候選存為待審並帶私有衝突標記，不顯示那筆條目；核准前必須 rebase 成新 ID。2026-12-06 起回應帶 `gates: ["conflict"]`，只透露「這個 ID 已被用掉」（決定 E） |
+| CORE-10 | 自動生效失敗時（例如工作樹有本機修改）回傳已儲存的待審狀態並附「提升失敗」與 `apply_error`，不拋出錯誤；`settle` 之後會再試 |
 | CORE-12 | 保留 `undo-` 事件 ID 前綴給擁有者（2.11） |
 | CJK-1 | 查詢詞數上限改為依字元類別計算，超過時截斷並說明 |
 | SRCH-1 | `since`／`until` 溢位回傳錯誤，不讓 MCP 伺服器退出 |
@@ -173,7 +173,7 @@ M1 分三段，依序施工：
   - `undo-`：只有擁有者的回饋復原可用。
   - `ib-`：只有收件匣程序產生。
 - `mcp` 與 `inbox` 通道拒絕以 `claude-code:` 開頭的 `source_ref`，以及標籤 `claude-code`、`auto-capture`。
-- 所有通道的候選欄位拒絕 U+0080–U+009F、U+200B–U+200F、U+202A–U+202E、U+2066–U+2069；審查畫面以跳脫形式顯示任何不可見字元。
+- 所有通道的候選欄位拒絕 DEL 與 C1 控制字元、所有 Unicode 格式字元（Cf，含軟連字號、零寬字元、雙向控制、BOM 與 U+E0000–U+E007F 標籤字元）、U+034F 與韓文填充字元；審查畫面以跳脫形式顯示任何不可見字元。範圍見 [pool.md](pool.md)。
 - `inbox` 通道的候選不呼叫自動提升。
 - 待審累積暫停（3.6）只計算 `claude-code-hook` 通道。
 
@@ -220,7 +220,7 @@ M1 分三段，依序施工：
 
 | 事件 | 執行方式 | 行為 |
 |---|---|---|
-| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
+| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status`。擁有者親手輸入的「第 1 筆核准」這類決定記到 `owner-choices/`，只存編號與動作，允許清單外也記（4.5） |
 | Stop | 非同步，逾時 30 秒，看門狗 10 秒 | 在該會話的 spool 寫入一個新的事件檔（prompt ID、紀錄檔目前大小）。到期時間為 45 秒後，隨新動作延後，最晚為第一個未評估輪次後 10 分鐘；`background_tasks` 不為空時暫不到期。背景程序未執行時啟動它。ralph-loop 或 night shift 造成的續答只會多一個事件檔，由背景程序合併。沒有輸出 |
 | PreCompact（手動與自動） | 同步，不設 matcher，逾時 10 秒，看門狗 5 秒 | 寫入交接事件檔（觸發方式、是否有自訂指示、紀錄檔目前大小、紀錄檔前段的 sha256，見 3.12）與一個「立即到期」標記檔，啟動背景程序。不讀自訂指示的文字。輸出永遠為空，不影響壓縮摘要 |
 | SessionEnd | 同步，逾時 5 秒（寫在 settings.json 以提高共用預算），看門狗 3 秒 | 寫入交接事件檔（結束原因、紀錄檔位置），啟動背景程序，會話結束後仍能完成。沒有輸出 |
@@ -314,7 +314,7 @@ M1 分三段，依序施工：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
   - Python 算出的事實（已遮蔽）：檔案、驗證樣式與結束狀態、觸發方式、Claude Code 版本。
   - 最多 5 條相關的已核准條目，只從 global 加該工作的專案範圍中搜尋；最多 20 個主題，只取在這些範圍中有 active 條目的主題；本會話已送出的 ID 與標題。
-- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, method 或 null, related_ids}`；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
+- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids}`；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
 - 類型白名單：
   - Stop：lesson、method、template、acceptance、decision。
   - 交接：decision、project-context、lesson、method、template。
@@ -324,16 +324,17 @@ M1 分三段，依序施工：
 - 驗證：
   - 禁止照抄：每個文字欄位（含 method 各欄位）都與整份節錄比對；連續 12 個以上英文詞或 24 個以上中日韓字元相同即拒絕。反引號內也適用，只有與 Python 事實中的指令或路徑完全相同的片段除外。拒絕 40 個字元以上的 base64 或十六進位字串。
   - 移除 U+2028、U+2029、U+0085，正規化換行；主題與領域拒絕保留名與 `cc-` 開頭；套用 3.6 的遮蔽函式。
-  - `target_id` 必須存在於 HEAD 且在擷取範圍內；`related_ids` 不在所提供的條目中者直接丟棄，其餘轉為 `links`。
+  - `target_id` 必須存在於 HEAD，且在 global 或擷取範圍內（`candidate_scope` 為 `project` 時只限擷取範圍）；`related_ids` 不在所提供的條目中者直接丟棄，其餘轉為 `links`。
   - 最後通過 `pool.validate`、`promotable` 與 `mcp.validate_args`。
   - 範圍、ID、事件 ID、`source_ref`、`source_kind`、證據（Python 事實加上 `evidence_note`），以及標籤 `claude-code`、`auto-capture` 由 Python 設定。
+  - 範圍（[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)，取代原本「一律放擷取範圍」）：修訂沿用目標條目自己的範圍；`project-context`、`reach` 為 `project`，或 `hooks.json` 的 `candidate_scope`（允許清單項目可各自覆蓋）為 `project` 時放擷取範圍；其餘放 `global`。糾正的事件 ID 與每日候選上限仍以擷取範圍計算。
 - 每次執行後刪除 `distiller/tmp/<執行 ID>` 與提煉設定資料夾中該工作目錄的專案紀錄（只刪這些確切路徑）。若這些位置或 `%TEMP%/claude/<提煉工作目錄編碼>` 出現新檔，記錄 `persistence-leak`（驗收要求為 0）。記錄模型、token 與 `total_cost_usd`。
 
 ### 3.8 送件與重試
 
 - 每個候選各有一個事件 ID（3.9），參數先寫入 `<記憶庫>/.git/claudex/hooks/outbox/<event_id>.json`。
-- 若 `event-<event_id>.json` 已存在：只有當其儲存的指紋與待送參數的指紋相同、且範圍等於擷取範圍時才採用其狀態；否則寫入不含文字的 `event-conflict` 失敗紀錄並在 `hook-status` 顯示。
-- 否則以 `cli.dispatch('propose', repo, {actor: host, channel: claude-code-hook, scopes: [擷取範圍], read_only: false, revisions: {}, lock_wait: 30}, args)` 送件。
+- 若 `event-<event_id>.json` 已存在：只有當其儲存的指紋與待送參數的指紋相同、且範圍等於待送檔記下的範圍（候選條目的範圍）時才採用其狀態；否則寫入不含文字的 `event-conflict` 失敗紀錄並在 `hook-status` 顯示。
+- 否則以 `cli.dispatch('propose', repo, {actor: host, channel: claude-code-hook, scopes: [global, 條目範圍]（去重）, read_only: false, revisions: {}, lock_wait: 30}, args)` 送件。
 - 得到確定狀態（含 CORE-10 的「已存但提升失敗」）後刪除待送檔、前進游標、更新帳本。
 - 重試分兩類：
   - 送件階段（鎖被佔用、Git 逾時、OSError）：依 1 分、5 分、30 分、2 小時、12 小時退避重放待送檔，最多 6 次或 48 小時，不呼叫模型。
@@ -357,13 +358,13 @@ M1 分三段，依序施工：
 - 每次呼叫重新判斷目前專案，依序：
   1. 以 `CLAUDE_CODE_SESSION_ID` 在 `~/.claude/sessions/*.json` 中找 `sessionId` 相同的紀錄，使用其 `cwd`。
   2. 找不到時，以 Toolhelp32 快照（ctypes、只用標準函式庫）從父程序往上找，略過 python.exe／pythonw.exe 轉址程式，直到某個程序有對應的 sessions 檔；並比對程序啟動時間，排除 PID 重複使用。
-  3. 都沒有時才用 `CLAUDE_PROJECT_DIR`；位於 `~/.claude/spares/` 底下的路徑視為未判定，回答未啟用並在下一次呼叫重新判斷。
+  3. 都沒有時才用 `CLAUDE_PROJECT_DIR`；位於 `~/.claude/spares/` 底下的路徑視為未判定，只看得到 global，並在下一次呼叫重新判斷。
   4. 不讀相鄰的 `.key` 檔。
-- 在允許清單內，可見範圍為 global 加對應的專案範圍；清單外一律回覆「此專案未啟用 ClaudeX」且不回資料。工具清單始終列出。
+- 在允許清單內，可見範圍為 global 加對應的專案範圍；清單外（含未判定）只有 global，可查詢也可送出 global（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）。設定無法讀取或指向其他記憶庫時回覆「無法讀取 ClaudeX 設定」且不回資料。工具清單始終列出。
 - 說明文字依範圍與模式決定：
-  - 擷取模式且未受阻：任務開始時先搜尋；完成、壓縮、結束與長期糾正會自動擷取，不要自己送；只有擁有者要求時才 `propose`；永不核准；收到 ClaudeX 變更通知後依注入的版本行事。
-  - 探測模式或受阻：改用一般說明（完成時送出提煉後的候選）；受阻時另在搜尋結果附一行「自動擷取目前未啟用」。
-  - 使用者範圍登記時：說明只在已啟用的專案適用；收到「未啟用」就當作此處沒有 ClaudeX，不要重試或提起。
+  - 擷取模式、未受阻且位於已啟用的專案：任務開始時先搜尋；完成、壓縮、結束與長期糾正會自動擷取，不要自己送；只有擁有者要求時才 `propose`；永不核准；收到 ClaudeX 變更通知後依注入的版本行事。
+  - 其他資料夾、探測模式或受阻：改用一般說明（完成時送出提煉後的候選）；在已啟用的專案受阻時，另在搜尋結果附一行「自動擷取目前未啟用」。
+  - 使用者範圍登記時：每個資料夾（含舊對話）都能查詢 global，專案範圍與自動擷取只在已啟用的專案；可寫時另說明擁有者要求記下或沉澱時，提煉成 global 經驗送出、不貼原始對話；收到「無法讀取 ClaudeX 設定」就不要重試或提起。
 - 登記方式見 4.2。
 
 ### 3.11 隱私
@@ -407,7 +408,7 @@ M1 分三段，依序施工：
   - 計畫記錄：Desktop 內建 `claude.exe` 的路徑、版本與 sha256；登記範圍；專案本機範圍時的工作目錄（允許清單的根目錄）；預期的項目 JSON；以唯讀方式從 `~/.claude.json` 讀出的現有 claudex 項目摘要。
   - 套用：重新核對執行檔 sha256 與該項目摘要，在指定工作目錄執行 `mcp add-json --scope <範圍> claudex '<json>'`，再只讀回該項目驗證。
   - 收據只存項目摘要與先前的 claudex 項目；從不複製 `~/.claude.json`。回復時執行 `mcp remove --scope <範圍> claudex`，再以先前的項目 `add-json`。
-  - 登記範圍由探測結果決定：專案本機範圍能在搬移後的預備會話載入就用它；否則用使用者範圍加上 3.10 的逐次判斷。
+  - 登記範圍預設為使用者範圍加上 3.10 的逐次判斷，任何資料夾都能用（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）；`mcp_scope: "local"` 仍可只登記在允許清單的專案。從專案本機改成使用者範圍時，收據記錄過的專案本機項目在使用者範圍項目裝好後移除，避免舊項目優先載入。
 - **專案指引區塊**（2.3）：寫入允許清單專案的 `CLAUDE.md`，並把該專案範圍加入記憶庫的 `inbox_scopes`。
 - **設定檔** `hooks.json`：第一次套用時 `mode` 為 `probe`。
 - `hosts` 補上 Claude Code 偵測，含 Desktop 的 MSIX 安裝與 `Claude-Data` 內建執行檔；不執行目前目錄中的程式。
@@ -439,6 +440,8 @@ M1 分三段，依序施工：
 
 **誤操作防護與偵測**
 - 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
+- 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。
+- 帶審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」）。UserPromptSubmit hook 只把整則訊息都是「編號加動作」的決定記成結構化資料（不存文字；問句不算），Agent 再執行不受防護的 `decide`，只帶它顯示的 `review-plan` 版本與卡片 `event_id`。`decide` 只用這個會話最新一句擁有者輸入的決定：要在 `choice_window`（預設 600 秒）內、未用過、這個會話的對話紀錄確認是人打的且文字解析出同樣的決定，卡片沒變也不比那句話新；第一次套用時固定每個編號對應的卡片；以 `owner-prompt` 通道套用，理由由系統寫入。細節見 [docs/pool.md](pool.md#owner-choices)。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
 
@@ -525,6 +528,7 @@ M1 分三段，依序施工：
 - 提煉會把節錄再送一次給 Anthropic，並消耗方案用量；以門檻、預算與單次費用上限控制。
 - 直接讀檔的 Agent 不受範圍隔離（2.8）。
 - 誤操作防護不是硬性邊界：在略過權限模式下，模型可以繞過它；ClaudeX 以未列管 commit 偵測補強，但無法事前阻止。
+- 對話中的決定（`decide`）讓冒充留下痕跡，但不是無法偽造：Agent 能讀寫 hook 狀態資料夾與對話紀錄。hook 紀錄、對話紀錄的人類判斷、10 分鐘時限、只用一次與卡片綁定，只讓偽造容易被發現。
 - 新鮮度通知在下一個訊息才送達；回合進行中的核准要等下一個訊息才生效。
 - 背景程序沒有常駐：重試與逾期工作要等下一個 hook 觸發才處理。
 - Desktop 內建版本更新時需重跑探測清單。
@@ -544,8 +548,8 @@ M1 分三段，依序施工：
 | 6 單一來源 | `domains` 第一個為主領域、其餘為關聯領域，條目只存一份 | 符合 |
 | 7 沉澱與分類分離、抽象化 | 提煉指示要求分開思考並保留來源、適用條件，區分觀察、推論與原則 | 符合 |
 | 8 彈性與 RSI | 不限領域與檔案數；遷移保留 ID、內容與歷史；RSI 為願景，以實際成果衡量 | 符合 |
-| 9 架構圖 | 流程一致：hook → 提煉（摘要與分類）→ 程式檢查 → 待審 → Markdown → Git。差異：圖上 MCP 為「唯讀查詢」，原規格與 07 要求宿主能送候選，因此 M1 的 MCP 保留 `propose`（只建候選、不寫正式記憶、沒有核准） | 差異已列 |
-| 9 圖例：審閱節點 | 審閱是例外分支；首版新條目人工核准是擁有者 2026-11-29 的決定（沿用既有實作規則），已授權的修正仍可走既有的授權與收據路徑 | 符合 |
+| 9 架構圖 | 流程一致：hook → 提煉（摘要與分類）→ 程式檢查 → 待審 → Markdown → Git。差異：圖上 MCP 為「唯讀查詢」，原規格與 07 要求宿主能送候選，因此 M1 的 MCP 保留 `propose`（2026-12-06 起送出的候選照審查關卡直接生效或待審；宿主不能決定待審的候選） | 差異已列 |
+| 9 圖例：審閱節點 | 審閱是例外分支。2026-11-29 決定首版新條目人工核准；2026-12-06 擁有者決定 E 改為預設直接生效，只有三種審查關卡進待審，與圖上「審閱是例外分支」更一致 | 符合 |
 | 10 驗收對照 | 驗收報告逐項列出符合、不符合、待驗證，以及依據、差異與限制（5 節） | 符合 |
 | 11 Seed 與跨領域 | 不新增逐筆人工分類程序；領域不取代 scope | 符合 |
 | 12 首次使用與舊對話 | 新建或連接後即可工作；手動整理與事件擷取格式一致（5.2 S1.0、S1.3） | 符合 |

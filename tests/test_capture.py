@@ -120,10 +120,15 @@ class CaptureTest(unittest.TestCase):
         context = {"actor": "owner", "scopes": ["global", SCOPE]}
         return cli.dispatch("pending", self.repo, context, {})["candidates"]
 
+    def captured(self):
+        """Every hook candidate's record, applied or pending (decision E applies one unless a gate holds it)."""
+        folder = self.repo / ".git" / "claudex" / "pool"
+        return [self.stored(p.name[len("event-"):-len(".json")]) for p in sorted(folder.glob("event-cc-*.json"))]
+
     def stored(self, event):
         return json.loads((self.repo / ".git" / "claudex" / "pool" / f"event-{event}.json").read_text(encoding="utf-8"))
 
-    def test_hook_events_become_pending_candidates_and_a_resent_correction_adds_none(self):
+    def test_hook_events_become_candidates_and_a_resent_correction_adds_none(self):
         self.add(*self.verified("p1", "Please repair the export column"))
         self.assertEqual(self.hook("UserPromptSubmit", prompt="Please repair the export column", prompt_id="p1"), "")
         self.hook("Stop", stop_hook_active=False)
@@ -135,13 +140,18 @@ class CaptureTest(unittest.TestCase):
         self.assertTrue(self.spawn.called)
         self.assertEqual(self.run_worker(), "idle")
         self.assertEqual(sorted(self.calls.read_text(encoding="utf-8").split()), ["correction", "handoff", "stop"])
-        rows = self.pending()
+        rows = self.captured()
         self.assertEqual(len(rows), 3)
-        stored = {self.stored(r["event_id"])["entry"]["type"]: self.stored(r["event_id"]) for r in rows}
+        # Decision E: each applied at once, or waits behind a review gate.
+        self.assertTrue(all(r["status"] == "approved" or r.get("gates") for r in rows), rows)
+        waiting = sum(r["status"] == "pending" for r in rows)
+        self.assertEqual(len(self.pending()), waiting)
+        stored = {r["entry"]["type"]: r for r in rows}
         self.assertEqual(set(stored), {"lesson", "decision", "preference"})
         for record in stored.values():
             self.assertTrue(record["event_id"].startswith("cc-"))
-            self.assertEqual((record["channel"], record["entry"]["scope"]), ("claude-code-hook", SCOPE))
+            # Owner decision A: captured candidates are global; the correction's event ID keeps the capture scope.
+            self.assertEqual((record["channel"], record["entry"]["scope"]), ("claude-code-hook", "global"))
             self.assertEqual(record["entry"]["tags"], ["claude-code", "auto-capture"])
         self.assertIn(":done:", stored["lesson"]["entry"]["source_ref"])
         self.assertIn(":ho:", stored["decision"]["entry"]["source_ref"])
@@ -160,9 +170,12 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(list((state / "spool").glob("*/*.json")), [])
         self.assertEqual(self.run_worker(), "idle")
         self.assertEqual(len(self.calls.read_text(encoding="utf-8").split()), 3)
-        self.assertEqual(len(self.pending()), 3)
+        self.assertEqual(len(self.captured()), 3)
+        self.assertEqual(len(self.pending()), waiting)
         report = worker.hook_status(self.config)
-        self.assertEqual(report["pending"], {"total": 3, "claude-code-hook": 3})
+        self.assertEqual(report["pending"], {"total": waiting, "claude-code-hook": waiting, "gated": waiting,
+                                             "incomplete": 0, "apply_failed": 0})
+        self.assertEqual(report["auto_applied"]["total"], 3 - waiting)
         self.assertEqual((report["work"]["blocked"], report["work"]["failures"], report["work"]["outbox"]), (None, 0, 0))
         self.assertEqual(report["ledger"], {"candidate": 1})
         self.assertEqual(report["unlisted_commits"], [])

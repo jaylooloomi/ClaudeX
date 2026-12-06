@@ -37,15 +37,22 @@ def watched(root):
 
 
 def seed(repo):
-    """Approve every owner rule and distractor through the same propose, preview and approve path a host uses."""
+    """Seed every owner rule and distractor through the same propose path a host uses.
+
+    Decision E (2026-12-06): a candidate applies at once unless a review gate holds it; a held one is approved
+    here through preview and approve, as the owner would."""
     every = scopes()
     cli(repo, "init", {}, every)
     entries = [rule["entry"] for rule in KIT["rules"]] + KIT["distractors"]
     for entry in entries:
+        # kit.json stays frozen (README); decision B provenance for the seeded rules is filled in here.
+        entry = {"background": "M4 驗收套件的合成擁有者規則", "purpose": "讓 M4 驗收任務照這條規則交付", **entry}
         event = {"event_id": "m4-" + entry["id"]}
         submitted = cli(repo, "propose", {**event, "entry": entry}, every)
-        if submitted.get("status") != "pending":
-            raise RuntimeError(f"{entry['id']} was not held for review: {submitted}")
+        if submitted.get("status") == "approved":
+            continue
+        if submitted.get("status") != "pending" or not submitted.get("gates"):
+            raise RuntimeError(f"{entry['id']} neither applied nor waits behind a review gate: {submitted}")
         digest = cli(repo, "preview", event, every)["digest"]
         cli(repo, "approve", {**event, "digest": digest}, every)
     return len(entries)

@@ -30,7 +30,7 @@ class ScheduledBase(SessionBase):
         return sorted((self.state / "queue").glob("*.json"))
 
     def pending(self):
-        return worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["project:m1-demo"]},
+        return worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["global", "project:m1-demo"]},
                                    {})["candidates"]
 
     def status(self):
@@ -98,7 +98,8 @@ class ParkTest(ScheduledBase):
         self.assertEqual(result["status"], "submitted")
         ledger = json.loads((self.state / "ledger" / ("a" * 64 + ".json")).read_text("utf-8"))
         self.assertEqual(ledger["state"], "candidate:" + result["candidates"][0])
-        self.assertEqual(self.pending()[0]["event_id"], result["candidates"][0])
+        # Decision E: the correction applied at once.
+        self.assertEqual(self.record(result["candidates"][0])["status"], "approved")
 
 
 class NextTest(ScheduledBase):
@@ -167,19 +168,21 @@ class NextTest(ScheduledBase):
 
 
 class SubmitTest(ScheduledBase):
-    def test_a_valid_answer_becomes_one_pending_hook_candidate_once(self):
+    def test_a_valid_answer_becomes_one_hook_candidate_once(self):
         self.park_stop()
         (path,) = self.queue()
         job = path.stem
         answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
         result = worker.distill_submit(self.config, job, answer, now=300.0)
         self.assertEqual((result["status"], result["rejected"]), ("submitted", []))
+        self.assertNotIn("push", result)  # no approved remote: the commit stays local-only
         (event,) = result["candidates"]
         self.assertTrue(event.startswith("cc-"))
-        rows = self.pending()
-        self.assertEqual([r["event_id"] for r in rows], [event])
+        # Decision E: the candidate hits no review gate, so it applied at once in its own commit.
+        self.assertEqual(self.pending(), [])
         stored = self.record(event)
-        self.assertEqual((stored["channel"], stored["entry"]["scope"]), ("claude-code-hook", "project:m1-demo"))
+        self.assertEqual((stored["channel"], stored["entry"]["scope"], stored["status"]),
+                         ("claude-code-hook", "global", "approved"))
         self.assertTrue(stored["entry"]["source_ref"].startswith("claude-code:3f2a1b2c1d2e:done:"))
         self.assertEqual(self.queue(), [])
         self.assertEqual(list(self.box.glob("*.json")), [])
@@ -192,8 +195,34 @@ class SubmitTest(ScheduledBase):
                                                   "last": self.records[-1]["uuid"]}, 0, "project:m1-demo"))
         again = worker.distill_submit(self.config, job, answer, now=400.0)
         self.assertEqual((again["repeat"], again["candidates"]), (True, [event]))
-        self.assertEqual(len(self.pending()), 1)
+        self.assertEqual(self.pending(), [])
+        self.assertEqual([r["event_id"] for r in repository.commit_log(self.repo) if r["kind"] == "auto-apply"], [event])
         self.assert_text_free(self.state)
+
+    def test_a_submitted_answer_is_pushed_after_the_propose(self):
+        # Decision E: distill-submit pushes what it applied, after the propose released the pool lock.
+        remote = str(self.root / "remote.git")
+        repository.git(self.root, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, {"actor": "owner"}, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, {"actor": "owner"}, dict(preview, private_confirmed=True))
+        self.park_stop()
+        (path,) = self.queue()
+        answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
+        result = worker.distill_submit(self.config, path.stem, answer, now=300.0)
+        self.assertEqual((result["status"], result["push"]), ("submitted", "synchronized"))
+        self.assertEqual(repository.git(self.root, "--git-dir=" + remote, "rev-parse", "main"),
+                         repository.head(self.repo))
+        self.assertIsNone(repository.push_marker(self.repo))
+        # Offline: the commit and the marker stay, and the receipt says so.
+        Path(remote).rename(self.root / "offline.git")
+        self.park_stop("p2", at=1000.0)
+        (path,) = self.queue()
+        answer = {"decision": "propose", "reason": "r",
+                  "candidates": [test_distill.candidate(slug="import-check", topic="imports", title="Check imports",
+                                                            body="Run the import check before reporting.")]}
+        result = worker.distill_submit(self.config, path.stem, answer, now=1300.0)
+        self.assertEqual(result["push"], "offline")
+        self.assertEqual(repository.push_marker(self.repo)["head"], repository.head(self.repo))
 
     def test_a_job_parked_during_a_submission_never_moves_the_cursor_back(self):
         self.park_stop("p1", at=100.0)
@@ -254,10 +283,8 @@ class SubmitTest(ScheduledBase):
         first, second = sorted(self.queue(), key=lambda p: json.loads(p.read_text("utf-8"))["queued_at"])
         answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
         (event,) = worker.distill_submit(self.config, first.stem, answer, now=1200.0)["candidates"]
-        # The owner approves it after the second job was parked, as claude -p would have seen at call time.
-        owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:m1-demo"]}
-        digest = worker.pool.dispatch("preview", self.repo, owner, {"event_id": event})["digest"]
-        worker.pool.dispatch("approve", self.repo, owner, {"event_id": event, "digest": digest})
+        # It applied (decision E) after the second job was parked, as claude -p would have seen at call time.
+        self.assertEqual(self.record(event)["status"], "approved")
         head, entry = repository.head(self.repo), self.record(event)["entry"]["id"]
         (job,) = worker.distill_next(self.config, config_path=self.config_path, now=1300.0)["jobs"]
         related = next(line for line in job["prompt"].splitlines() if line.startswith("Related approved entries: "))
@@ -343,7 +370,7 @@ class CliTest(ScheduledBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertEqual(len(result["candidates"]), 1)
-        self.assertEqual(self.pending()[0]["event_id"], result["candidates"][0])
+        self.assertEqual(self.record(result["candidates"][0])["status"], "approved")
         proc = self.claudex("distill-next", "--json", '{"limit": 0}')
         self.assertEqual(proc.returncode, 1)
         self.assertIn("limit", proc.stderr)

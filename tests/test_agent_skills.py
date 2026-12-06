@@ -19,8 +19,9 @@ FENCE = re.compile(r"^[ \t]*```(\w*)[ \t]*\n(.*?)^[ \t]*```", re.M | re.S)
 FLAGS_WITH_VALUE = {"--repo", "--scope", "--json", "--file", "--config", "--revision", "--digest", "--commit",
                     "--checkout", "--root", "--plan-id"}
 FLAGS_ALONE = {"--read-only"}
-# These read or write candidates in the allowed scopes, so an example that omits the project scope shows nothing.
-SCOPED = {"review-plan", "preview", "pending", "review", "import"}
+# These read or write candidates in the allowed scopes. Decision A puts most entries in global, and outside the
+# allowlist global is the only scope, so every example must carry global; project scopes are added when there are any.
+SCOPED = {"review-plan", "preview", "pending", "review", "import", "settle", "disable", "undo"}
 # Agent-run examples are bash blocks; blocks the owner pastes are powershell or bat.
 OWNER_BLOCKS = {"powershell", "bat"}
 
@@ -96,7 +97,6 @@ class AgentSkillTest(unittest.TestCase):
                     self.assertIn("--repo", values, where)
                 if action in SCOPED:
                     self.assertIn("global", values.get("--scope", []), where)
-                    self.assertTrue(any(s.startswith("project:") for s in values["--scope"]), where)
                 for raw in values.get("--json", []):
                     self.assertIsInstance(json.loads(raw), dict, where)
                 if "--read-only" in values:
@@ -121,9 +121,17 @@ class AgentSkillTest(unittest.TestCase):
         self.assertGreater(checked, 0)
 
     def test_owner_blocks_cover_the_owner_actions(self):
-        owner = {action for path in skill_files()
-                 for lang, action, _, _ in commands(path.read_text(encoding="utf-8")) if lang in OWNER_BLOCKS}
-        self.assertTrue({"review", "sync", "remote-set", "import", "revert"} <= owner, owner)
+        found = [(lang, action) for path in skill_files()
+                 for lang, action, _, _ in commands(path.read_text(encoding="utf-8"))]
+        owner = {action for lang, action in found if lang in OWNER_BLOCKS}
+        agent = {action for lang, action in found if lang == "bash"}
+        # Owner decision E: the owner pastes PowerShell only to set the remote the first time (with its first push),
+        # or for the terminal review kept as a fallback when decide cannot be used.
+        self.assertIn("remote-set", owner)
+        self.assertLessEqual(owner, {"remote-set", "sync", "review"})
+        # Everything else the agent runs itself, gated candidates included through decide.
+        self.assertTrue({"import", "sync", "settle", "revert", "disable", "undo", "sync-due", "decide",
+                         "review-plan"} <= agent, agent)
 
 
 class SessionsScriptTest(unittest.TestCase):
@@ -218,15 +226,24 @@ class SkillFlowTest(unittest.TestCase):
                  "title": "Windows 路徑在指令中一律用正斜線", "body": "寫 Windows 路徑時用 C:/Users/...。",
                  "why": "反斜線要跳脫，漏掉時找不到檔案。", "applies": "在 Windows 上寫指令或 JSON",
                  "excludes": "", "source_ref": "conversation-2026-12-06", "evidence": "改成正斜線後指令成功",
-                 "domains": ["engineering"], "source_kind": "agent"}
+                 "domains": ["engineering"], "source_kind": "agent",
+                 "background": "在 Windows 上用 Git Bash 執行含路徑的指令", "purpose": "讓指令在各種殼層都找得到檔案"}
+        # Decision E: the conversation's lesson applies at once; a web page's advice waits behind the external gate.
+        guide = dict(entry, id="windows-quoting-guide", topic="windows-quoting", title="引號包住含空白的路徑",
+                     body="含空白的路徑要用引號包起來。", source_kind="external", source_ref="public-shell-guide",
+                     source_url="https://example.org/shell-guide", source_version="2026-01", license="CC0-1.0")
         batch = self.write("import.json", {"proposals": [
-            {"event_id": "remember-20261206-windows-paths", "intent": "candidate", "ambiguous": False, "entry": entry}]})
+            {"event_id": "remember-20261206-windows-paths", "intent": "candidate", "ambiguous": False, "entry": entry},
+            {"event_id": "remember-20261206-quoting-guide", "intent": "candidate", "ambiguous": False, "entry": guide}]})
         imported = self.run_cli("import", "--file", batch, scopes=scopes)
         self.assertTrue(imported["ok"], imported)
-        self.assertEqual(self.run_cli("search", "--json", '{"query":"windows"}', scopes=scopes)["results"], [])
+        self.assertEqual([(r["status"], r.get("gates")) for r in imported["results"]],
+                         [("approved", None), ("pending", ["external"])])
+        self.assertEqual([r["id"] for r in self.run_cli("search", "--json", '{"query":"windows"}', scopes=scopes)["results"]],
+                         ["windows-paths"])
         # review.md: review-plan cards, decisions.json with review_digest, then review --file and push.
         cards = [c for g in self.run_cli("review-plan", scopes=scopes)["groups"] for c in g["candidates"]]
-        self.assertEqual([c["event_id"] for c in cards], ["remember-20261206-windows-paths"])
+        self.assertEqual([(c["event_id"], c["gates"]) for c in cards], [("remember-20261206-quoting-guide", ["external"])])
         decisions = self.write("decisions.json", {"decisions": [
             {"event_id": cards[0]["event_id"], "decision": "approve", "digest": cards[0]["review_digest"]}]})
         self.assertTrue(self.run_cli("review", "--file", decisions, scopes=scopes)["ok"])
@@ -234,8 +251,15 @@ class SkillFlowTest(unittest.TestCase):
         self.assertEqual(self.run_cli("health", "--json", '{"remote":true}')["remote_check"], "matching commit")
         # recall.md: the CLI fallback finds the approved entry with its commit.
         found = self.run_cli("--read-only", "search", "--json", '{"query":"windows"}', scopes=scopes)["results"]
-        self.assertEqual([r["id"] for r in found], ["windows-paths"])
-        # status.md section 4: revert-preview output saved as is, then revert.
+        self.assertEqual(sorted(r["id"] for r in found), ["windows-paths", "windows-quoting-guide"])
+        # status.md sections 3 and 4: the agent disables an entry, then undoes that.
+        off = self.run_cli("disable", "--json", json.dumps({"event_id": "disable-20261206-windows-paths",
+                                                             "id": "windows-paths", "why": "owner asked"}),
+                           scopes=scopes)
+        self.assertEqual(off["status"], "approved")
+        self.assertEqual(self.run_cli("undo", "--json", json.dumps({"target_event": off["event_id"], "why": "back"}),
+                                      scopes=scopes)["status"], "approved")
+        # status.md section 5: revert-preview output saved as is, then revert.
         first = self.run_cli("--read-only", "status")["version"]
         history = subprocess.run(["git", "-C", str(self.pool), "rev-list", "--reverse", "HEAD"],
                                  capture_output=True, text=True, check=True, cwd=PRODUCT, env=ENV).stdout.split()

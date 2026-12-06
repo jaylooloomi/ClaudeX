@@ -8,6 +8,8 @@
     "title": "Verify the clickable prototype",
     "body": "Carry forward the chosen layout and test both state transitions through a real button.",
     "why": "Static previews do not exercise the user's action.",
+    "background": "A clickable prototype review where a static preview hid a broken action.",
+    "purpose": "Prototype reviews exercise the user's real action.",
     "source_ref": "synthetic-prototype-rubric",
     "applies": "prototype design",
     "excludes": "cost estimation",

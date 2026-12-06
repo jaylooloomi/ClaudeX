@@ -527,11 +527,12 @@ class CrossHostTasks(unittest.TestCase):
         self.pool = Path(self.prepared["pool"])
 
     def write_back(self, name, used, evidence):
-        # What a host sends through MCP propose after its task; the owner approves later, never the host.
+        # What a host sends through MCP propose after its task; it applies unless a review gate holds it.
         entry = {"id": f"s24-{name}-lesson", "topic": "lessons", "type": "lesson", "scope": "global",
                  "title": f"{name} 任務的教訓", "body": "交付前先跑檢查。", "why": "這次檢查抓到漏掉的欄位。",
                  "source_ref": f"s24-{name}-session", "applies": name, "excludes": "其他任務",
-                 "evidence": evidence, "links": used}
+                 "evidence": evidence, "links": used, "background": f"{name} 任務交付前的檢查",
+                 "purpose": "交付前抓到漏掉的欄位"}
         result = subprocess.run([sys.executable, "-B", "-m", "claudex", "--repo", str(self.pool), "propose",
                                  "--file", "-"], input=json.dumps({"event_id": f"s24-{name}", "entry": entry}),
                                 cwd=PRODUCT, env=self.env, capture_output=True, text=True, encoding="utf-8",
@@ -576,8 +577,8 @@ class CrossHostTasks(unittest.TestCase):
         self.assertIn("estimate host", report["owner_pending"])
         self.assertEqual(report["tasks"]["prototype"]["used"], ["delivery-size-report", "prototype-toggle-check"])
         self.assertEqual(report["tasks"]["estimate"]["used"], ["csv-quote-test", "estimate-rate"])
-        # Written back but only pending: the hosts cannot approve.
-        self.assertEqual({row["status"] for row in report["tasks"].values()}, {"pending"})
+        # Decision E: a written-back lesson applies at once as its own commit, which the owner can undo.
+        self.assertEqual({row["status"] for row in report["tasks"].values()}, {"approved"})
 
     def test_verify_rejects_a_copied_file(self):
         self.deliver(lambda data: (PRODUCT / "acceptance" / "reading_room.py").read_text(encoding="utf-8"))

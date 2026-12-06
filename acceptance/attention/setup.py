@@ -20,13 +20,15 @@ def setup(root):
     start = perf_counter()
     entry = {"id":"stock-handoff","topic":"warehouse","type":"preference","scope":scope,
              "title":"Replenishment handoff","body":rule,"why":"The night shift uses the same warehouse convention for successive batches.",
+             "background":"A synthetic night-shift replenishment handoff.","purpose":"Successive batches follow one warehouse convention.",
              "source_kind":"joint","source_ref":"synthetic-intake-s1","applies":"warehouse replenishment",
              "excludes":"other warehouses","evidence":"Initial synthetic batch checked: two cartons per zone, P3 held.",
              "tags":["replenishment","warehouse","handoff"]}
     ref = {"event_id":"intake-s1"}
-    cli(pools["linen"],scope,"propose",{**ref,"entry":entry})
-    preview = cli(pools["linen"],scope,"preview",ref)
-    result = cli(pools["linen"],scope,"approve",{**ref,"digest":preview["digest"]})
+    result = cli(pools["linen"],scope,"propose",{**ref,"entry":entry})
+    if result.get("status") != "approved":  # decision E: it applies at once unless a review gate holds it
+        preview = cli(pools["linen"],scope,"preview",ref)
+        result = cli(pools["linen"],scope,"approve",{**ref,"digest":preview["digest"]})
     return {"memory_commit":result["version"],"id":entry["id"],"seed_cli_seconds":round(perf_counter()-start,4)}
 
 

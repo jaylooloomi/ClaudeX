@@ -4,7 +4,7 @@ _TOPIC_EXAMPLE = """---
 schema_version: 1
 topic: "windows-paths"
 entries:
-  - {"applies":"在 Windows 上執行 Bash、PowerShell 指令或寫入 JSON 設定","approved_at":"2026-11-29T00:00:00.000000+00:00","domains":["engineering","operations"],"evidence":"合成測試中兩種寫法都讀回同一個檔案","excludes":"只接受反斜線的舊版 Windows 工具","id":"windows-paths","links":[],"proposed_at":"2026-11-29T00:00:00.000000+00:00","scope":"global","source_kind":"joint","source_ref":"synthetic-example-01","status":"active","tags":[],"title":"Windows 路徑在指令中一律用正斜線","topic":"windows-paths","type":"lesson","why":"反斜線在 Bash 與 JSON 中都需要跳脫，漏掉時指令會找不到檔案。"}
+  - {"applies":"在 Windows 上執行 Bash、PowerShell 指令或寫入 JSON 設定","approved_at":"2026-11-29T00:00:00.000000+00:00","background":"在 Windows 上用 Git Bash 跑腳本時，含反斜線的路徑讓指令找不到檔案","domains":["engineering","operations"],"evidence":"合成測試中兩種寫法都讀回同一個檔案","excludes":"只接受反斜線的舊版 Windows 工具","id":"windows-paths","links":[],"proposed_at":"2026-11-29T00:00:00.000000+00:00","purpose":"讓同一條指令在 Bash、PowerShell 與 JSON 設定中都能直接使用","scope":"global","source_kind":"joint","source_ref":"synthetic-example-01","status":"active","tags":[],"title":"Windows 路徑在指令中一律用正斜線","topic":"windows-paths","type":"lesson","why":"反斜線在 Bash 與 JSON 中都需要跳脫，漏掉時指令會找不到檔案。"}
 ---
 
 <!-- claudex-entry:windows-paths -->
@@ -12,14 +12,14 @@ entries:
 """
 
 _INBOX_EXAMPLE = """---
-{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
+{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "background": "交付 CSV 匯出時，曾發現少了規格中的欄位", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "purpose": "在交付前抓到漏掉的欄位", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
 ---
 匯出 CSV 前，先比對輸出的欄數與規格列出的欄位數；不同時停下來檢查，不要直接交付。
 """
 
 _ENTRY = """# ClaudeX 記憶庫
 
-這是 ClaudeX 管理的個人記憶庫：擁有者核准過的偏好、規則、工作方法與經驗，以 Markdown 存在 Git 中。新建或連接後即可直接使用，不需要匯入歷史對話或種子資料。
+這是 ClaudeX 管理的個人記憶庫：擁有者的偏好、規則、工作方法與經驗，以 Markdown 存在 Git 中。新建或連接後即可直接使用，不需要匯入歷史對話或種子資料。
 
 開始工作前：
 
@@ -31,7 +31,7 @@ _ENTRY = """# ClaudeX 記憶庫
 
 - 只採用專案指引區塊列出的範圍加上 `global`；忽略 `status` 不是 `active` 的條目。
 - 不讀 `inbox/` 與 `.git/claudex/`。
-- 不直接修改正式檔；新知識寫成候選（MCP 的 `propose`，或 `inbox/` 中的候選檔），由擁有者核准。
+- 不直接修改正式檔；新知識寫成候選（MCP 的 `propose`，或 `inbox/` 中的候選檔），由 ClaudeX 檢查後生效或交給擁有者決定。
 - 沒有寫入權限時只能讀取，不得宣稱已更新。
 
 `CLAUDE.md` 與 `AGENTS.md` 內容相同，由 ClaudeX 產生；手動修改會在下次產生時被覆蓋。
@@ -49,7 +49,7 @@ _RULES = """# RULES
 |---|---|
 | `CLAUDE.md`、`AGENTS.md` | 入口，兩檔內容相同 |
 | `RULES.md` | 本規範 |
-| `MEMORY.md` | 精簡索引：依目錄列出 active 條目的 ID、標題、範圍，有領域時加主領域；ClaudeX 在每次核准、遷移與同步合併時重新產生 |
+| `MEMORY.md` | 精簡索引：依目錄列出 active 條目的 ID、標題、範圍，有領域時加主領域；ClaudeX 在每次生效、核准、遷移與同步合併時重新產生 |
 | `preferences/<主題>.md` | `preference`（偏好）、`background`（個人背景） |
 | `rules/<主題>.md` | `collaboration-rule`（協作規則）、`judgment-principle`（判斷原則）、`acceptance`（驗收標準） |
 | `workflows/<主題>.md` | `method`（工作方法）、`template`（範本） |
@@ -65,7 +65,8 @@ _RULES = """# RULES
 """ + _TOPIC_EXAMPLE + """```
 
 - 必填欄位：`id`、`topic`、`type`、`scope`、`title`、`body`、`why`、`applies`、`excludes`、`evidence`、`source_ref`。其中 `excludes`、`evidence`、`source_ref` 可以是空字串，但沒有 `source_ref` 與 `evidence` 的候選不能核准。
-- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`method`、`code_ref`、`source_url`、`source_version`、`license`。
+- 溯源欄位：`background`（一開始在什麼情況下學到）、`purpose`（遵守它要達成什麼）。新條目兩者都必填；舊條目沒有也能讀取、修正或停用，修正時補上。原因寫在 `why`。
+- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
 - `scope` 是 `global`、`category:<名稱>` 或 `project:<名稱>`；`status` 是 `active`（預設）、`disabled` 或 `superseded`；`source_kind` 是 `joint`（預設）、`personal`、`agent` 或 `external`。
 - `method` 類型的條目另附 `method` 物件，十個文字欄位都要填：`goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。
 
@@ -92,18 +93,18 @@ _RULES = """# RULES
 - 不需要 `event_id`：ClaudeX 依檔案內容產生，同樣的內容重放不會重複。
 - `intent` 省略時等於 `candidate`；擁有者明確要求長期適用的修正用 `long-term`。單次例外只作用於當下任務，不寫入收件匣。
 - `scope` 只能是專案指引區塊列出的範圍或 `global`。
-- ClaudeX 以和 MCP 相同的檢查收件：通過的檔案收進待審後刪除；格式、編碼或檢查錯誤的檔案留在原處，ClaudeX 列出檔名與錯誤欄位；含密鑰樣式的檔案移到隔離區。收件匣的候選一律等擁有者核准。
+- ClaudeX 以和 MCP 相同的檢查收件：通過的檔案收進待審後刪除；格式、編碼或檢查錯誤的檔案留在原處，ClaudeX 列出檔名與錯誤欄位；含密鑰樣式的檔案移到隔離區。收件匣的候選一律算外部來源，等擁有者決定。
 - 沒有寫入權限（例如唯讀模式，或無法寫入 `inbox/`）時只能讀取，不得宣稱已更新或已保存。
 
 ## 4. 更新與去重
 
-- 修正既有條目時沿用同一個 `id`，送出修正後的完整條目，並在 `why` 說明理由。
+- 修正既有條目時沿用同一個 `id`，送出修正後的完整條目，並在 `why` 說明理由。保留原本的 `background`、`purpose` 與 `derived_from`，要改就改寫內容，不要刪掉。
 - 取代舊條目時，舊條目改為 `superseded`，新條目以 `supersedes` 指向舊 ID，兩者範圍相同。停用時以同一個 `id` 送出 `status: "disabled"`。
 - 相同內容不重送。送出前先查詢是否已有相同或相近的條目，有的話以修正取代新增；條件不同的相近內容用不同的 `id`，以 `applies` 與 `excludes` 寫清楚各自的適用情境。
 
 ## 5. 沉澱與分類
 
-- 只記可重複使用的經驗。可以用偏好、協作規則、工作流程、實戰經驗與重要決策作為檢查角度，但不要求每次都產生。每條附來源（`source_ref`）、理由（`why`）、適用情境（`applies`）、不適用情境（`excludes`）與證據（`evidence`）。
+- 只記可重複使用的經驗。可以用偏好、協作規則、工作流程、實戰經驗與重要決策作為檢查角度，但不要求每次都產生。每條附來源（`source_ref`）、背景（`background`）、原因（`why`）、目的（`purpose`）、適用情境（`applies`）、不適用情境（`excludes`）與證據（`evidence`）。
 - 不記原始對話、個人資料、密鑰或權杖，也不記任務進度；專案進度以專案自己的 `TASKS.md`、`PROGRESS.md` 為準，`progress` 條目只引用它們。
 - 沉澱與分類分開：先整理已完成工作中有價值的資訊，再判斷分類。分類有三個彼此獨立的維度：
   1. 類型（`type`）：第 1 節的十二種類型之一，決定目錄。
@@ -130,8 +131,9 @@ _RULES = """# RULES
 
 ## 6. 審查
 
-- 正式記憶只經擁有者核准才寫入；擁有者預先以 `authorize` 設定、並有獨立驗證收據的窄範圍修正除外。Agent 與宿主只能送候選，不能核准。
-- 候選在核准前不會出現在正式查詢中；沒有核准前不得宣稱記憶已更新。
+- 候選預設直接生效：ClaudeX 檢查通過就寫入一個 commit，之後可查看、撤銷或修改。
+- 只有三種情況停在待審，由擁有者決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的規則或經驗衝突；來源是外部網站、別人的內容或收件匣。Agent 與宿主不能替擁有者決定待審的候選。
+- 待審或還缺欄位的候選不會出現在正式查詢中；沒有生效前不得宣稱記憶已更新。
 - 擁有者可以檢視、修正、停用或還原任何條目；Git 保留每一個版本。
 """
 

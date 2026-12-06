@@ -17,7 +17,9 @@ def entry(**changes):
                      domains=["engineering"], title="Quote Windows paths in Git Bash",
                      why="Backslashes were consumed by the shell in a verified run.",
                      applies="Git Bash commands on Windows", excludes="PowerShell scripts",
-                     evidence="verification pattern matched; exit 0", source_ref="agent:demo-session"), **changes)
+                     evidence="verification pattern matched; exit 0", source_ref="agent:demo-session",
+                     background="A synthetic Git Bash session on Windows.",
+                     purpose="Keep Windows paths intact in shell commands."), **changes)
 
 
 def document(item=None, body="Pass Windows paths with forward slashes inside single quotes.", **front):
@@ -76,7 +78,9 @@ class InboxTest(unittest.TestCase):
         self.put("draft.md.tmp", document(item=entry(id="draft", topic="draft")))
         head = repository.head(self.repo)
         report = inbox.ingest(self.repo)
-        expected = {"file": "windows-paths.md", "event_id": event_of(data), "id": "windows-paths", "status": "pending"}
+        # Decision E: an inbox file is an outside source, so it waits behind the external review gate.
+        expected = {"file": "windows-paths.md", "event_id": event_of(data), "id": "windows-paths", "status": "pending",
+                    "gates": ["external"]}
         self.assertEqual((report["ingested"], report["errors"]), ([expected], []))
         self.assertEqual(sorted(p.name for p in self.inbox.iterdir()), ["draft.md.tmp"])
         row = self.record(event_of(data))
@@ -94,6 +98,18 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(review["channel"], "inbox")
         approved = pool.dispatch("approve", self.repo, self.owner, {"event_id": event_of(data), "digest": review["digest"]})
         self.assertNotEqual(approved["version"], head)
+
+    def test_new_entry_without_provenance_is_listed_by_field(self):
+        """Decision B: a new ID without background or purpose stays in the inbox, named by the missing field."""
+        for field in ("background", "purpose"):
+            item = entry(id="no-" + field)
+            del item[field]
+            self.put(f"no-{field}.md", document(item=item))
+        report = inbox.ingest(self.repo)
+        self.assertEqual(report["ingested"], [])
+        self.assertEqual({e["file"]: e["field"] for e in report["errors"]},
+                         {"no-background.md": "background", "no-purpose.md": "purpose"})
+        self.assertEqual(self.pending(), [])
 
     def test_bad_files_stay_in_place_and_are_listed_by_field(self):
         text = document().decode("utf-8")
@@ -146,21 +162,18 @@ class InboxTest(unittest.TestCase):
 
     def test_inbox_candidates_never_auto_promote(self):
         host = {"actor": "host", "channel": "mcp", "scopes": ["global"]}
-        pool.dispatch("propose", self.repo, host, {"event_id": "first", "entry": dict(entry(), body="Quote paths.")})
-        review = pool.dispatch("preview", self.repo, self.owner, {"event_id": "first"})
-        first = pool.dispatch("approve", self.repo, self.owner, {"event_id": "first", "digest": review["digest"]})["version"]
-        receipt = Path(self.temp.name) / "verified.json"
-        receipt.write_text("{}")
-        pool.dispatch("authorize", self.repo, self.owner, {"id": "windows-paths", "receipt_file": str(receipt)})
         body = "Pass Windows paths with forward slashes inside single quotes."
-        revised = dict(entry(), body=body)
-        receipt.write_text(json.dumps({"id": "windows-paths", "scope": "global", "base": first, "passed": True,
-                                       "entry_digest": pool.digest(pool.validate(revised)),
-                                       "evidence": "the quoted path ran"}))
-        self.put("revised.md", document(body=body, intent="long-term"))
+        first = pool.dispatch("propose", self.repo, host, {"event_id": "first", "entry": dict(entry(), body=body)})
+        self.assertEqual(first["status"], "approved")
+        # A why-only revision hits no other gate, but an inbox file is an outside source (decision E).
+        revised = dict(entry(), body=body, why="Unquoted paths broke twice.")
+        self.put("revised.md", document(body=body, intent="long-term", item=entry(why=revised["why"])))
         reply = inbox.ingest(self.repo)["ingested"][0]
-        self.assertEqual((reply["status"], repository.head(self.repo)), ("pending", first))
-        # Control: the same candidate and receipt promote automatically through another channel.
+        self.assertEqual((reply["status"], reply["gates"], repository.head(self.repo)),
+                         ("pending", ["external"], first["version"]))
+        # settle leaves it alone too.
+        self.assertEqual(pool.dispatch("settle", self.repo, host, {})["results"], [])
+        # Control: the same candidate applies at once through another channel.
         pool.dispatch("reject", self.repo, self.owner, {"event_id": reply["event_id"], "why": "control run"})
         control = pool.dispatch("propose", self.repo, host, {"event_id": "control", "entry": revised, "intent": "long-term"})
         self.assertEqual(control["status"], "approved")

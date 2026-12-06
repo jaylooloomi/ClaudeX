@@ -1,6 +1,6 @@
 # 個人 Git 記憶庫
 
-每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令（`init`、`connect`、`sync`、`remote-set`、`revert`、`layout-migrate`）請從一般終端機執行，`layout-migrate` 的預覽也一樣；Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作。
+每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令 `init`、`connect`、`remote-set`、`layout-migrate` 請從一般終端機執行，`layout-migrate` 的預覽也一樣。Claude Code 啟動的程序（環境有 `CLAUDECODE`）可以執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作，以及 Agent 替擁有者做的 `sync`、`sync-due`、`revert`（擁有者決定 E，見[安裝與操作](usage.md#誤操作防護)）。
 
 <a id="git-init"></a>
 
@@ -42,6 +42,8 @@ python -m claudex --repo /absolute/path/personal-pool sync \
 
 沒有遠端時，`sync` 只報告本機版本。有遠端時會 fetch，檢查識別碼及歷史，再快轉或合併可判斷為獨立的變更。合併不使用 `git merge`：以 `git merge-tree --write-tree` 計算合併樹，只有 `MEMORY.md` 是唯一衝突時才接受，再以合併後的主題檔重新產生 `MEMORY.md`，用 `commit-tree` 建立有兩個父版本的 commit 後快轉；失敗時工作目錄與 HEAD 都不變。取得與接受的樹只能含記憶庫的已知位置：入口與規範檔、`MEMORY.md`、`.gitignore`、`preferences/`、`rules/`、`workflows/`、`experiences/<領域>/` 的主題檔、舊的 `memory/` 與 `rules/` 底下的任何檔案，以及 `skills/`、`manifests/`、`adapters/`、`setup/`。推送會檢查送出的歷史版本是否含未核准的檔案位置。此限制無法辨認所有寫進合法 Markdown 或 Skill 的敏感資料，擁有者需在提交前審查內容。一般 push 完成後另讀遠端 SHA，只有與本機 SHA 相同才報告已同步。離線、遠端拒絕或新的競爭寫入都會保留本機 commit。恢復連線時可重跑同一批次。
 
+設好遠端之後，新的 commit 會自動推送（[擁有者決定 E](owner-decisions-2026-12-06.md)）：寫入動作只留下 `.git/claudex/push-due.json` 標記，之後由背景程序、MCP 另開的子程序或 `sync-due` 用同樣的 `sync` 規則推送。失敗時保留標記與本機 commit，只記代碼；合併被拒時不自動重試，等擁有者用 `sync` 處理，手動推送成功後標記也一併清掉。見[自動推送](pool.md#auto-push)。
+
 遠端必須是空的 repo，或已經是同一個記憶庫：在 GitHub、Forgejo 新建 repo 時不要勾 README、.gitignore 或 License。遠端分支沒有 `.claudex-memory` 時，`connect` 與 `sync` 會回報「the remote branch … is not a ClaudeX memory pool」並且不做任何變更。
 
 在另一台裝置上選擇一個新路徑以連接同一個庫。另可使用獲授權的 `ssh://`、SSH 的 `git@host:path` 或 `https://` 目的地。私有性是擁有者確認的前提，Git 傳輸本身無法證明主機權限或加密狀態。
@@ -58,7 +60,7 @@ python -m claudex --repo /absolute/path/second-pool health --json '{"remote":tru
 
 同一 topic 檔案兩端都變動時，CLI 保留兩版，回報 base、本機與遠端三個 commit 以及檔名。不同檔名中的相同穩定 ID、相同範圍與標題、交叉連結／取代關係也會停在審查；跨檔文字語意仍由擁有者判斷。查閱差異可在記憶庫執行 `git diff BASE LOCAL -- <path>` 和 `git diff BASE REMOTE -- <path>`。若擁有者確定如何整合，可用標準 Git 合併、解決差異、檢查與提交，回到乾淨的工作樹後重跑 `sync`。本機未提交變更會列出檔名，ClaudeX 不會代為丟棄。
 
-要將記憶內容回復為特定舊版本，先以 `revert-preview` 和完整 commit SHA 取得差異及待核准摘要，把回傳的 JSON 供 `revert` 使用。
+要將記憶內容回復為特定舊版本，先以 `revert-preview` 和完整 commit SHA 取得差異及待核准摘要，把回傳的 JSON 供 `revert` 使用。只要復原一條條目時，用 `undo` 比較單純，見[停用與撤銷](pool.md#disable-undo)。
 
 ```sh
 python -m claudex --repo /absolute/path/personal-pool revert-preview --json '{"version":"FULL_COMMIT_SHA"}'

@@ -69,6 +69,18 @@ def _state_dir(config):
     return config.get("state_dir") or str(runtime.default_root() / "hooks")
 
 
+# Owner decision A (2026-12-06): captured candidates are global unless hooks.json, or one allowlist item, sets
+# candidate_scope to "project", the earlier rule that kept every candidate in its capture scope.
+CANDIDATE_SCOPES = ("global", "project")
+
+
+def candidate_scope(config, item=None):
+    """The effective candidate_scope: the allowlist item's own value, then hooks.json's, then "global"."""
+    if isinstance(item, dict) and "candidate_scope" in item:
+        return item["candidate_scope"]
+    return config.get("candidate_scope", "global")
+
+
 def load(config_path):
     """hooks.json; without "state" the folder is Line 6a's <state_dir or <ClaudeX root>/hooks>/<repo key>."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
@@ -78,6 +90,10 @@ def load(config_path):
         repo = os.path.normcase(os.path.realpath(config["repo"]))
         config["state"] = os.path.join(root, hashlib.sha256(repo.encode("utf-8")).hexdigest()[:16])
     pool.require(isinstance(config["state"], str) and isinstance(config.get("runtime", ""), str), "invalid hooks config")
+    items = config.get("allowlist") if isinstance(config.get("allowlist"), list) else []
+    pool.require(config.get("candidate_scope", "global") in CANDIDATE_SCOPES and all(
+        item.get("candidate_scope", "global") in CANDIDATE_SCOPES for item in items if isinstance(item, dict)),
+        "invalid hooks config")
     return config
 
 
@@ -98,6 +114,52 @@ def spawn(config_path):
         return True
     except (OSError, ValueError):
         return False
+
+
+def spawn_push(repo, runtime_dir=None):
+    """Owner decision E: start a detached, windowless `claudex --repo <pool> sync-due`, so a request (an MCP
+    propose) never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
+    try:
+        exe = (Path(runtime_dir) / "Scripts" / "pythonw.exe" if runtime_dir
+               else Path(sys.executable).with_name("pythonw.exe"))
+        if not exe.is_file():
+            exe = Path(sys.executable)
+        options = ({"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                   else {"start_new_session": True})
+        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex", "--repo", str(repo), "sync-due"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         cwd=str(repo), env=environment(), close_fds=True, **options)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def push(config, now):
+    """Owner decision E: push the pool's due commits, with no pool lock held. Returns "synchronized", "local-only",
+    "queued" (not due yet, or a retry is scheduled), "offline" (this try failed to reach the remote), "held" (a
+    merge refusal or another code that waits for the owner), or None when nothing is due. Text-free."""
+    repo = Path(config["repo"])
+    try:
+        marker = repository.push_marker(repo)
+    except (OSError, ValueError):
+        return None
+    if marker is None:
+        return None
+    if marker.get("error") in repository.PUSH_HELD:
+        return "held"
+    if isinstance(marker.get("next_at"), (int, float)) and marker["next_at"] > now:
+        return "queued"
+    try:
+        result = repository.push_due(repo, now=now)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _note(config["state"], "errors", "push-" + type(exc).__name__, now)
+        return "queued"
+    status = result["status"]
+    if status in ("synchronized", "local-only", "held"):
+        return status
+    if status == "none":
+        return None
+    return "offline" if result.get("code") == "offline" else "queued"
 
 
 def _try_lock(stream):
@@ -300,8 +362,9 @@ def _outbox(config):
 
 
 def hook_context(scope):
-    return {"actor": "host", "channel": "claude-code-hook", "scopes": [scope], "read_only": False, "revisions": {},
-            "lock_wait": 30}
+    """Global plus the entry's scope, so the pool can see global entries beside a project-scoped candidate."""
+    return {"actor": "host", "channel": "claude-code-hook", "scopes": list(dict.fromkeys(["global", scope])),
+            "read_only": False, "revisions": {}, "lock_wait": 30}
 
 
 def enqueue(config, args, scope, now, ledger=None):
@@ -447,6 +510,19 @@ def _budget(state, now, change=None):
     return data
 
 
+def settle(config, now):
+    """Owner decision E: once per run, apply open candidates that predate the review gates or whose apply failed;
+    the rest show their gate. A failure is noted by name only and never stops the run."""
+    scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
+    context = {"actor": "host", "channel": "claude-code-hook", "scopes": list(dict.fromkeys(scopes)),
+               "read_only": False, "revisions": {}, "lock_wait": 30}
+    try:
+        return pool.dispatch("settle", Path(config["repo"]), context, {})
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        _note(config["state"], "errors", "settle-" + type(exc).__name__, now)
+        return None
+
+
 def _backlog(config):
     """Pending candidates from the claude-code-hook channel only: their event IDs start with cc-."""
     scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
@@ -476,6 +552,18 @@ def _related(entries, excerpt):
 def _allowed(config, root):
     """The deepest allowlist entry holding root (session.allowed), or None."""
     return session.allowed(root, config.get("allowlist", [])) if root else None
+
+
+def _target_scope(config, item, candidate, entries):
+    """Where one checked candidate goes (decision A): a revision keeps its target's scope; a project-context entry,
+    a candidate the distiller marked reach "project", or candidate_scope "project" stays in the capture scope;
+    everything else is global."""
+    if candidate["target_id"]:
+        return next(e["scope"] for e in entries if e["id"] == candidate["target_id"])
+    if (candidate_scope(config, item) == "project" or candidate["type"] == "project-context"
+            or candidate["reach"] == "project"):
+        return item["scope"]
+    return "global"
 
 
 def _prefix(path, size):
@@ -676,7 +764,10 @@ def _accept(config, key, job, picked, item, composed, output, room, now):
     state, event = Path(config["state"]), job["events"][-1]
     fingerprint = event.get("fingerprint") if job["kind"] == "correction" else None
     records, entries, related, facts = picked["records"], composed["entries"], composed["related"], composed["facts"]
-    known = {e["id"] for e in entries if e["scope"] == item["scope"]}  # design 3.7: a target stays in the capture scope
+    # A target is any entry the distiller could read: global or the capture scope. candidate_scope "project" keeps
+    # design 3.7's earlier rule, where a target stays in the capture scope.
+    legacy = candidate_scope(config, item) == "project"
+    known = {e["id"] for e in entries if e["scope"] == item["scope"] or not legacy}
     kept, rejected = distill.check(output, job["kind"], picked["code"], composed["excerpt"], facts, known,
                                    {e["id"] for e in related})
     for report in rejected:
@@ -687,12 +778,12 @@ def _accept(config, key, job, picked, item, composed, output, room, now):
     paths, events, submitted = [], [], []
     for n, candidate in enumerate(kept[:room]):
         try:
-            args = distill.proposal(candidate, info, n, item["scope"], facts,
-                                    composed["version"] if candidate["target_id"] else None)
+            args = distill.proposal(candidate, info, n, _target_scope(config, item, candidate, entries), facts,
+                                    composed["version"] if candidate["target_id"] else None, event_scope=item["scope"])
         except ValueError:
             _note(state, "rejected", "entry", now)
             continue
-        paths.append(enqueue(config, args, item["scope"], now, fingerprint))
+        paths.append(enqueue(config, args, args["entry"]["scope"], now, fingerprint))
         events.append(args["event_id"])
         submitted.append([args["entry"]["id"], args["entry"]["title"]])
     if fingerprint and not paths:
@@ -899,7 +990,9 @@ def distill_submit(config, name, output, now=None):
     _, report = _accept(config, record["session"], job, picked, item, composed, output, room, now)
     receipt = _receipt(state, name, {"status": "submitted", **report}, now)
     path.unlink(missing_ok=True)
-    return receipt
+    # Owner decision E: push what this answer applied, after the propose released the pool lock.
+    pushed = push(config, now)
+    return dict(receipt, push=pushed) if pushed else receipt
 
 
 def process(config, key, work, now, call=distill.call):
@@ -1012,6 +1105,8 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         _recover(state)
         intake(config, now())
         _expire(config, now())
+        settle(config, now())
+        push(config, now())
         start, idle, deferred = now(), None, set()
         while now() - start < LIFETIME:
             t = now()
@@ -1021,6 +1116,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
                 return "blocked"
             if results:
                 _note(state, "clear", "pool-unavailable", t)
+            push(config, t)  # a stat of the marker when nothing is due; the push runs with no pool lock held
             waits, busy = [], False
             for key in _sessions(state):
                 dues = _dues(state, key, state / "spool" / key)
@@ -1138,7 +1234,7 @@ def hook_status(config_path, now=None):
         ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
     report = {
         "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")},
-                   "headless_human": config.get("headless_human") is True},
+                   "headless_human": config.get("headless_human") is True, "candidate_scope": candidate_scope(config)},
         "allowlist": config.get("allowlist", []),
         "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},
         "pool": {"path": config["repo"], "available": False},
@@ -1157,11 +1253,24 @@ def hook_status(config_path, now=None):
         report["pool"].update(available=True, head=repository.head(repo))
         scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
         pending = pool.dispatch("pending", repo, {"actor": "owner", "scopes": scopes, "read_only": True}, {})
-        report["pending"] = {"total": len(pending["candidates"]),
-                             "claude-code-hook": sum(r["event_id"].startswith("cc-") for r in pending["candidates"])}
+        rows = pending["candidates"]
+        # Decision E: gated waits for the owner, incomplete for the agent to revise, failed for settle to retry.
+        report["pending"] = {"total": len(rows), "claude-code-hook": sum(r["event_id"].startswith("cc-") for r in rows),
+                             "gated": sum(bool(r.get("gates")) for r in rows),
+                             "incomplete": sum(bool(r.get("incomplete")) and not r.get("gates") for r in rows),
+                             "apply_failed": sum(bool(r.get("apply_error")) for r in rows)}
+        marker = repository.push_marker(repo)
+        # Owner decision E: commits waiting for the background push, since when, and the last failure's code.
+        report["push"] = {"due": marker is not None} | ({k: marker.get(k) for k in (
+            "at", "head", "attempts", "error", "next_at")} if marker else {})
         report["inbox"] = inbox.list_errors(repo)
         report["unlisted_commits"] = repository.unlisted_commits(repo)
-        report["auto_promotions"] = [row for row in repository.commit_log(repo) if row["kind"] == "auto-promotion"]
+        log = repository.commit_log(repo)
+        report["auto_promotions"] = [row for row in log if row["kind"] == "auto-promotion"]
+        applied = [row for row in log if row["kind"] == "auto-apply"]
+        day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(0, now - 86400)))
+        report["auto_applied"] = {"total": len(applied), "last_24h": sum(row.get("at", "") >= day for row in applied),
+                                  "latest": applied[-5:]}
     except ValueError as exc:
         report["pool"]["error"] = str(exc).split("\n")[0]
     return report

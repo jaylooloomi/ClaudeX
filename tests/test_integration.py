@@ -14,7 +14,8 @@ def entry(ident, kind, topic, domains, **changes):
     return dict(dict(id=ident, topic=topic, type=kind, scope="global", domains=domains,
                      title="Synthetic " + ident, body="Synthetic body for " + ident + " deliveries.",
                      source_ref="fixture", why="cross-line check", applies="synthetic pools", excludes="",
-                     evidence="fixture run"), **changes)
+                     evidence="fixture run", background="synthetic pool setup", purpose="cross-line delivery"),
+                **changes)
 
 
 class IntegrationTest(unittest.TestCase):
@@ -30,9 +31,11 @@ class IntegrationTest(unittest.TestCase):
         return repository.dispatch(action, repo, OWNER, args)
 
     def approve(self, repo, item):
-        pool.dispatch("propose", repo, dict(OWNER, actor="host", channel="mcp"), {"event_id": item["id"], "entry": item})
-        review = pool.dispatch("preview", repo, OWNER, {"event_id": item["id"]})
-        return pool.dispatch("approve", repo, OWNER, {"event_id": item["id"], "digest": review["digest"]})
+        # Decision E: a host candidate that hits no review gate applies at once.
+        result = pool.dispatch("propose", repo, dict(OWNER, actor="host", channel="mcp"),
+                               {"event_id": item["id"], "entry": item})
+        self.assertEqual(result["status"], "approved", result)
+        return result
 
     def found(self, repo, query, **args):
         return [row["id"] for row in search.dispatch("search", repo, OWNER, {"query": query, **args})["results"]]

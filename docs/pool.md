@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（核准、退回、拒絕、`review`、`authorize`、`feedback`、`import` 等）請從一般終端機執行：在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾，並按個人／公司權限分庫。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`feedback` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`，和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -14,6 +14,8 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
     "body": "在回報檔名之前，先檢查輸出存在且有內容。",
     "source_ref": "synthetic-run-01",
     "why": "合成輸入有可能產生空檔。",
+    "background": "交付合成匯出檔時，曾回報了一個空檔。",
+    "purpose": "回報的檔案都真的有內容。",
     "applies": "交付匯出檔",
     "excludes": "討論草案",
     "evidence": "合成匯出測試讀回 4 bytes"
@@ -27,21 +29,88 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
 
 | 操作 | 輸入及結果 |
 |---|---|
-| `propose` | 使用上方格式。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。內容與目前版本相同時回 `status: "duplicate"`、不進待審：同一 ID 內容未變，或同一 scope 已有內容完全相同、只是 ID 不同的條目（此時 `duplicate_of` 指出已有條目的 ID）；與另一筆仍在待審的候選完全相同時也回 `duplicate`，並以 `canonical_event` 指向那一筆。提案只收草稿、不檢查能否提升；候選目前無法核准時（例如類型為 `method` 卻沒有 `method` 物件，或仍是 `unclassified`），回覆另附 `warnings` 說明原因，候選仍會進入待審，可用 `rebase` 附修訂後的 `entry` 補齊再核准。仍是 `unclassified` 時，訊息會列出十二種類型名稱。文字欄位含 U+2028／U+2029 時，`warnings` 另有一句提醒，列出是哪些欄位（不回顯內容；也檢查 `method` 各欄，例如 `method.goal`、`tags`／`links` 的每一項與 `code_ref.symbol`）；這只是提醒，候選照常進入待審，見下方[不可見字元的範圍](#不可見字元的範圍)。 |
-| `pending` | 依授權 scope 回傳待處理候選清單。 |
+| `propose` | 使用上方格式。候選預設直接生效：回 `status: "approved"` 與新的 `version`；命中[審查關卡](#review-gates)時回 `status: "pending"` 與 `gates`，等擁有者決定。可加 `base` 完整 commit 指明宿主上次所讀的版本。相同事件重送得到原收件狀態。相同事件使用不同資料會被拒絕。內容與目前版本相同時回 `status: "duplicate"`、不進待審：同一 ID 內容未變，或同一 scope 已有內容完全相同、只是 ID 不同的條目（此時 `duplicate_of` 指出已有條目的 ID）；與另一筆仍在待審的候選完全相同時也回 `duplicate`，並以 `canonical_event` 指向那一筆。提案只收草稿；候選目前無法核准時（例如類型為 `method` 卻沒有 `method` 物件，或仍是 `unclassified`），回覆另附 `incomplete` 與 `warnings` 說明原因，候選停在待審但不算審查關卡，由送件的 Agent 用 `rebase` 附修訂後的 `entry` 補齊，再跑 `settle`。仍是 `unclassified` 時，訊息會列出十二種類型名稱。文字欄位含 U+2028／U+2029 時，`warnings` 另有一句提醒，列出是哪些欄位（不回顯內容；也檢查 `method` 各欄，例如 `method.goal`、`tags`／`links` 的每一項與 `code_ref.symbol`）；這只是提醒，候選照常進入待審，見下方[不可見字元的範圍](#不可見字元的範圍)。 |
+| `pending` | 依授權 scope 回傳待處理候選清單；待審的候選另附 `gates`（等擁有者決定）、`incomplete`（等 Agent 補齊）或 `apply_error`（生效失敗，等 `settle` 重試）。 |
+| `settle` | 不需參數。對還沒跑過審查關卡的舊待審候選（決定 E 之前送的），以及上次生效失敗的候選，重新跑一次：沒命中關卡就直接生效，命中就標上 `gates`。回覆列出每筆結果與 `counts`。Claude Code 背景程序每次啟動會跑一次。用 `no_auto` 留給擁有者的候選與已標關卡的候選不會動。 |
 | `preview` | 提供 `event_id`。輸出原版、現版、提議內容、來源、scope、差異、base/current commit 和 `digest`。`event_id` 沒有對應的候選時（打錯字，或還沒 `propose`），`preview`、`approve`、`return`、`reject`、`rebase` 都回「no candidate has this event_id; check the event_id with pending, or propose the candidate first」，不回顯該 ID；先用 `pending` 查正確的 `event_id`。 |
 | `approve` | 提供 `event_id` 與剛預覽的 `digest`。在乾淨且版本一致的記憶庫建立一筆本機 commit。重送同一份核准可恢復中斷的交易。候選的 base 必須等於目前 HEAD：同一 topic（或任何記憶檔）已有較新的 commit 時，例如剛核准同一主題的另一筆候選，單筆 `approve` 會回「base changed」，重新 `preview` 只會更新 `digest`、不會更新 base。條目本身沒變、只是 HEAD 移動時，訊息是「base changed (HEAD moved); rebase or use review …」；並行核准中落後的一方，若手上的 `digest` 是 HEAD 移動前預覽的、條目也沒變，第一次 `approve` 就直接回這句，不必先重新 `preview`；條目已被其他變更改動時則是「base changed; review three-way diff and explicitly rebase」，需先讀三方差異。這時先用 `rebase` 把候選移到目前 HEAD 再預覽與核准，或改用 `review` 批次審查，條目本身未變時它會自動 rebase。候選還不能核准時（例如仍是 `unclassified`），錯誤訊息與 `propose` 的 `warnings` 一樣，最後指向「revise it with rebase, then preview and approve again」。 |
 | `return`、`reject` | 提供 `event_id` 與 `why`，留下處置理由。退回後可修訂，拒絕會關閉候選。 |
 | `rebase` | 先讀 `preview` 的三方差異，送入 `event_id`、`digest`，可附修訂後的完整 `entry`。維持同一 ID。取得新預覽，再核准。 |
-| `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
-| `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。另列未列管 commit 與自動提升。 |
+| `import` | `{"proposals":[…]}` 批次匯入明確授權、已由宿主精煉的候選。每筆和 `propose` 一樣：沒命中關卡就生效，命中就待審。回傳每筆位置、結果或失敗原因，可修好失敗筆再重送。 |
+| `disable` | `{"event_id","id","why"}`：停用一條條目，自成一個 commit。見下方[停用與撤銷](#disable-undo)。 |
+| `undo` | `{"commit" 或 "target_event","why"}`：把一條條目放回某次變更之前的樣子。見下方[停用與撤銷](#disable-undo)。 |
+| `review-plan` | 批次審查的預覽：依會話、主題與條目分組列出待審候選，每筆附差異、`base_diff`、通道、scope、來源、證據、評審意見、條目是否已變（`entry_changed`）與 `review_digest`；候選目前無法核准時另附與 `propose` 相同的 `warnings`，審查別人送來的候選也能事先知道；不可見字元以 `\uXXXX` 顯示。命中審查關卡的候選附 `gates`。另列未列管 commit、自動提升（`auto_promotions`）與最近 20 筆自動生效（`auto_applied`）。 |
 | `review` | `{"decisions":[{"event_id","decision","digest","why"}]}`，`decision` 為 `approve`、`return`、`reject` 或 `skip`，依序處理；`return` 與 `reject` 需附 `why`。見下方「批次審查」。 |
 
 Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` 放偏好與個人背景；`rules/<topic>.md` 放協作規則、判斷原則及驗收標準；`workflows/<topic>.md` 放工作方法與範本；`experiences/<主領域>/<topic>.md` 放教訓、決策、專案脈絡、工作進度與環境資源，沒有 `domains` 時放 `experiences/general/`。同一目錄及主題共用一檔。每次核准都在同一個 commit 中重新產生 `MEMORY.md`（active 條目的精簡索引）；仍在舊 `memory/<topic>.md` 的條目會在下一次核准時移到新目錄，也可用 `layout-migrate` 一次搬完（見 [Git 流程](git.md#layout-migrate)）。YAML 1.2 front matter 中每個項目使用單行 JSON flow map，正文以穩定 ID 的 Markdown 註解標記定位。編輯時維持這個格式，檢查 diff 後再以 Git 提交。檢索讀取指定的已提交內容。申請、含原版的預覽、審查意見與本機政策存於 `.git/claudex/pool/`。clone 可還原正式條目，未核准的草稿留在原裝置。來源代號只放精煉引用，原始證據由使用者在授權邊界內另管。
 
 `scope` 支援 `global`、`category:<名稱>`、`project:<名稱>`。名稱、ID、topic 與 event ID 使用小寫英數、連字號及底線，首字元為英數，長度至多 80。選填的 `domains` 列 1–5 個領域名稱，第一個是主領域，決定 `experiences/` 底下的資料夾，其餘是關聯領域；新條目的領域名稱最長 32 個字元，不得是 Windows 保留名或以 `cc-` 開頭。偏好、個人背景與規則可以不給領域。類型為 `background`、`preference`、`collaboration-rule`、`judgment-principle`、`lesson`、`method`、`template`、`acceptance`、`project-context`、`decision`、`progress`、`resource`。宿主可以用 `unclassified` 送入分類不明的候選。只有完成分類並具來源、證據者可提升。`progress` 可放指向原專案進度的可攜引用；實際任務表由該專案維護。
 
+<a id="provenance"></a>
+
+每條新條目都要寫溯源（2026-12-06 擁有者決定 B）：`background` 是一開始在什麼情況下學到，`why` 是原因，`purpose` 是遵守它要達成什麼。三欄都用自己的話寫，換個專案也看得懂，`background` 與 `purpose` 各最多 2048 字元。新 ID 缺任一欄時，`propose` 回 `missing background` 或 `missing purpose`。修正既有條目時不能拿掉原本就有的 `background`、`purpose` 或 `derived_from`。決定前存下的舊條目沒有這兩欄也照常讀取、修正或停用；修正時回覆會在 `warnings` 提醒補上。
+
+`derived_from` 列出這條原則或流程是從哪些條目合併、提煉出來的（1–32 個 ID），供日後優化或合併時溯源。它和另外兩種連結不同：`links` 只是相關條目的參考，不檢查是否存在；`supersedes` 表示取代一條舊條目，舊條目必須先改為 `superseded`。`derived_from` 在核准時檢查每個 ID 都存在，且範圍是 `global` 或與本條相同；來源條目不必停用，可以繼續 active。
+
 工作方法另附 `method` 物件，十個文字欄位為 `goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。其他選填資料包括 `tags`、`links`、`code_ref`。程式引用含 `repo`、`path`、`revision` 與選填的 `symbol`，scope 必須與引用的專案一致。外部一般知識以 `source_kind: "external"` 提名，核准前須有可公開引用的 HTTPS `source_url`、`source_version`、`license` 與驗證證據。其他來源可用 `personal`、`joint` 或 `agent`。來源連結儲存為資料。系統不自動取回、安裝或執行它。
+
+<a id="review-gates"></a>
+
+## 自動生效與審查關卡
+
+2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)），候選預設直接生效：每一筆都是一個本機 commit，commit 紀錄的種類是 `auto-apply`，可隨時查看、撤銷或修改。所有通道都一樣，包括擁有者的 CLI。只有命中下列三種關卡時才停在待審，`gates` 依序列出命中的代碼：
+
+| 代碼 | 什麼時候命中 |
+|---|---|
+| `sensitive` | 文字疑似含密鑰、個資，或像是要 Agent 執行的指令：去識別後留下的 `[redacted]`、`[token]` 等標記；電話、身分證字號樣式；`password: …`、`api_key=…`、`the db password is …`、「密碼是…」這類密鑰名稱加值；「ignore previous instructions」「system prompt」「run the following」「curl … \| sh」「iwr … \| iex」「Invoke-Expression」「powershell -enc」「`<system>`」「忽略之前的指示」「請執行」等句型。檢查所有文字欄位，含 `method` 各欄與 `tags`。 |
+| `conflict` | 和既有內容衝突：修正時改了 `title`、`body`、`method`、`applies`、`excludes`、`scope`、`type` 或 `status`；另一條 active 條目標題相同（只比字母與數字，不分大小寫，標點和空白不算）。專案條目和同專案或 `global` 的條目比，`global` 條目和所有範圍的條目比；`supersedes` 指向仍是 active 的條目；ID 已在呼叫者看不到的範圍（CORE-9）；同一 ID 另有內容不同的待審候選；或條目在候選的 `base` 之後已被改動。 |
+| `external` | 來源不是擁有者和 Agent 的對話：`source_kind: "external"`，或從收件匣（`inbox` 通道）送來。 |
+
+- 修正時只改 `why`、`evidence`、`background`、`purpose`、`derived_from`、`tags` 等說明欄位，不算衝突，會直接生效。`method` 的步驟會改變做法，所以算衝突。
+- 標題不同但意思相反的規則（例如「Commit signing」和「Skip GPG」）認不出來。
+- `base` 落後於 HEAD 但條目本身沒變時，ClaudeX 自動 rebase（`rebases` 記 `by: "auto"`）再生效。
+- 含電子郵件、帶帳號的網址、GitHub／AWS／API 金鑰樣式與不可見字元的候選，照舊直接拒絕，不會進待審。新寫入另外拒絕 Stripe（`sk_live_`）、Slack（`xoxb-`、webhook 網址）、Google（`AIza…`）、GitLab、npm 金鑰和 JWT；已存的主題檔照常讀取。
+- `ambiguous` 與評審的反對票照樣記錄，但不再擋住生效。
+- 候選還不能核准（`incomplete`）不是關卡：它停在待審，由 Agent 補齊。
+- 工作樹有本機修改時無法生效：回覆附 `promotion: "failed"` 與 `apply_error`，候選保留在待審，清理後跑 `settle` 或重送同一事件即可。
+- 擁有者決定待審候選有兩種方式：在 Claude Code 的對話裡打字，由 Agent 執行 `decide`（見[在對話中決定](#owner-choices)）；或在終端機用 `preview` 加 `approve`，或 `review-plan` 加 `review`。核准的 commit 種類是 `approval`。
+- 已設定 `authorize` 收據的條目，收據若符合，會記在該筆的 `verification`；收據不再是生效的條件。
+- 宿主仍不能核准、退回或拒絕待審候選，只能送件（`propose`）與 `settle`。
+
+<a id="auto-push"></a>
+
+### 自動推送
+
+生效之後也會自動推上 GitHub（擁有者決定 E）。設定了私有遠端（`remote-set`）時才推；沒有遠端時 commit 只留在本機，什麼都不排。
+
+- 任何寫入動作只要產生新 commit（自動生效、核准、`settle`、`import`、收件匣、回饋、`revert`），ClaudeX 就在 `.git/claudex/push-due.json` 留一個標記（`head`、`at`、`attempts`），回覆多一個 `push: "queued"`。
+- 推送本身不在送件裡做：它要取同一把寫入鎖，也可能等網路好幾分鐘。真正推送的是之後的 `sync-due`：
+  - CLI 的寫入動作（例如 `propose`、`review`、`import`）放開鎖之後直接推一次，回覆的 `push` 改成推送結果（`synchronized`、`queued`、`held` 等）。
+  - MCP 的 `propose` 回覆後，另開一個背景子程序跑 `claudex --repo <pool> sync-due`。
+  - Claude Code 背景程序每輪都檢查標記；`distill-submit` 和 `decide` 不帶 `--repo`，送完由自己推一次（推到 `hooks.json` 的記憶庫），回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
+  - Agent 也可以自己跑 `sync-due`；它不帶參數，只推到已核准的遠端，所以在 Claude Code 裡也能執行。
+- 推送成功就刪掉標記。失敗時標記和本機 commit 都留著，只記代碼（`error`），不記 Git 的原文：
+  - `offline`、`push-failed`、`remote-moved`：依 1 分、5 分、30 分、2 小時、12 小時的間隔重試，`next_at` 是下一次的時間。
+  - `merge-conflict`（遠端有相關或同一主題的變更，例如「related entries require review」）、`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`：不自動重試，等擁有者處理。擁有者手動 `sync` 推送成功後，標記一併清掉。
+- `hook-status` 的 `push` 顯示 `due`（有沒有待推）、`at`（從何時開始待推）、`attempts`、`error` 和 `next_at`。
+- 本機 commit 不算已同步；只有 `sync` 或 `sync-due` 回 `synchronized` 才算。
+
+<a id="disable-undo"></a>
+
+## 停用與撤銷
+
+擁有者用自然語言要求停用或復原時，由 Agent 執行（擁有者決定 E）。兩個都只動一條條目，各自成為一個 commit，commit 紀錄的種類是 `revert`。不經審查關卡：這是擁有者自己的要求，而且隨時能再撤銷。
+
+- `disable {event_id, id, why}`：把目前的條目改成 `status: "disabled"`，其餘照舊。commit 標題是 `Disable <id>`。已停用的回 `duplicate`；`superseded` 的條目不能停用，要停用取代它的那條。同一 `event_id` 重送得到同一結果，換內容會被拒。
+- `undo {commit 或 target_event, why}`：把一條條目放回那個 commit 之前的樣子。`target_event` 是做出那個 commit 的事件（`propose`、`disable`、`undo` 回的 `event_id`）；`commit` 是完整 SHA。
+  - 撤銷新增條目的 commit 時，條目會被移除。
+  - 之後加的回饋紀錄會保留；只改回饋的 commit 要用 `feedback-revert`。
+  - 撤銷本身也能撤銷：用 `undo` 回的 `event_id` 當 `target_event`。同一個 commit 只撤銷一次，重送回同一結果。
+  - 那次撤銷之後條目又被改過（例如撤銷本身被撤銷），再撤銷同一個 commit 就是新的要求：照現在的條目重新檢查，會建新 commit 或被拒。
+  - 這些情況會被拒：commit 動到不只一條條目（改用 `revert-preview`／`revert` 整批回到某一版）、合併 commit 或第一個 commit、條目在那之後又改過（先撤銷較新的那次）、條目不在允許的範圍。
+- `why` 只存在本機的私有紀錄（`revert_reason`），不進條目。
+
+`revert`（整個記憶庫回到某一版）仍要先跑 `revert-preview`，再把同一份預覽交給 `revert`；中間有變動就回 `stale revert preview`。Agent 執行前要先用白話說明會變什麼，等擁有者在對話裡說好。
 
 <a id="batch-review"></a>
 
@@ -55,13 +124,38 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 重跑同一批決定是安全的：已經照該決定處理過的候選回 `status: "already-applied"`，`current` 是它目前的狀態（`approved`、`duplicate`、`rejected` 或 `returned`），核准過的另附 `version`；不會再建 commit，`ok` 維持 true。決定與目前狀態不同時（例如已拒絕的候選這次送 `approve`），該筆回 `error`，訊息寫明目前狀態，例如「candidate is not pending (it is rejected)」。
 - CLI 的 `review` 在真正的主控台上會逐筆顯示卡片並詢問 `a`（核准）、`r`（退回）、`j`（拒絕）、`s`（略過）、`q`（結束），最後一次送出。Git Bash／mintty 或管線不是主控台，需改用 `--file` 或 `--json`。
 
+<a id="owner-choices"></a>
+
+## 在對話中決定
+
+擁有者可以在 Claude Code 的對話裡決定待審候選，例如輸入「第 1 筆核准，第 2 筆退回」（擁有者決定 E）。系統只接受擁有者親手輸入的決定，Agent 不能替擁有者決定。
+
+1. Agent 跑 `review-plan`，只把帶 `gates` 的卡片依出現順序編號 1、2、3… 給擁有者看。
+2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整則訊息都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。多一個字就不算，例如「不要，第 1 筆核准」「第 1 筆核准，順便看看」。問句（含 `?`、`？` 或「嗎」）、引用或貼上的內容，以及超過 500 字的訊息也不算。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip）。同一編號給了兩種動作時，那一筆不算。
+3. 紀錄放在 `<state_dir>/owner-choices/<session 雜湊>.json`，只有提示 ID、對話紀錄路徑、時間和編號動作，不存提示文字。一天後清除。斜線指令、機器包裝的訊息和 `claude -p`／SDK 的提示不寫也不刪。擁有者下一句沒有決定的話會刪掉舊紀錄。允許清單外的資料夾也會記錄，但只記這個，不留其他紀錄。
+4. Agent 執行 `decide {version, shown}`。`version` 是 `review-plan` 的版本，`shown` 是給擁有者看的卡片 `event_id`，依編號順序。Agent 不帶任何決定或理由。
+
+`decide` 會檢查：
+
+- 這個會話（`CLAUDE_CODE_SESSION_ID`，沒有時從行程祖先找 Claude Code 的會話紀錄）有紀錄。不會借用其他會話的紀錄。
+- 紀錄不超過 `choice_window` 秒（`hooks.json`，預設 600），編號還沒用過。
+- 對話紀錄是這個會話自己的（檔名是 `<會話 ID>.jsonl`），裡面那個提示確實是人打的（與擷取的 G3 判斷相同），而且那則提示的文字解析出來的編號和動作與紀錄一樣。
+- 第一次 `decide` 時，每張卡片都比擁有者打字的時間早（送出或最後 rebase 的時間）。有較新的卡片就回 `stale`：編號可能已經不是擁有者看到的那筆。
+- 重新算出的 `review-plan` 版本與帶關卡的卡片，和 `version`、`shown` 一樣；不一樣回 `stale`，要重新顯示卡片再問一次。
+
+通過後以 `owner-prompt` 通道照 `review` 套用。理由由系統寫成「擁有者在對話中決定（prompt <雜湊>）」，私有紀錄另記 `review_channel: "owner-prompt"`。超出卡片數的編號回 `error`。套用過的編號記為已用，同一句話不能再用一次。
+
+第一次 `decide` 會把每個編號對應的 `event_id` 記進紀錄。之後重試只照這個對應：部分失敗後卡片往前移，編號也不會換到別張卡片。失敗的編號（例如 `error`）可以重試；那張卡片已不在待審時回 `error`。`全部核准` 有一筆失敗時，那筆也可以重試。
+
+這樣做讓冒充的決定留下痕跡，但不是無法偽造：Agent 能讀寫狀態資料夾和對話紀錄。見 [M1 設計](m1-design.md)。
+
 ## 收件匣
 
 沒有 MCP 的 Agent 把候選寫成記憶庫 `inbox/` 下的 `*.md`（先寫 `*.tmp` 再改名）。`inbox/` 列在 `.gitignore`，永不進 Git。格式為兩條 `---` 之間一行 JSON（選填 `intent`，以及 `body` 以外的條目欄位 `entry`），之後是 `body`：
 
 ```text
 ---
-{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
+{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "background": "…", "purpose": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
 ---
 條目內容
 ```
@@ -69,11 +163,11 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - `pending`、`review-plan`、`review` 與 Claude Code 背景程序每次都先跑同一個收件程序：以 `inbox` 通道、`ib-` 加檔案內容 sha256 的事件 ID 送件，同內容重放不會重複；成功後刪檔。可用範圍是 `.git/claudex/config.json` 的 `inbox_scopes`（`init` 預設 `global`，`claude-code` adapter 會加入允許清單的專案範圍）。
 - 上限：單檔 64 KiB、每次 20 個檔；收件匣來的待審候選達 20 筆時暫停收件；只收一般檔案。
 - 格式、編碼、檢查錯誤或範圍不在 `inbox_scopes` 時檔案留在原處，`pending`、`review-plan`、`review` 與 `hook-status` 的 `inbox` 欄位列出檔名與錯誤欄位。含密鑰樣式的檔案移到私有隔離區（7 天後清除），只回報檔名與原因類別。
-- 收件匣候選一律人工核准，不走自動提升。
+- 收件匣候選一律算外部來源（`external` 關卡），停在待審等擁有者決定。
 
 ## 寫入通道與保留規則
 
-每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp` 與 `inbox` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
+每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
 ### 不可見字元的範圍
 
@@ -82,30 +176,35 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 | 範圍 | 內容 |
 |---|---|
 | U+0000–U+001F（`\n`、`\t` 除外） | C0 控制字元，錯誤為「control character in <欄位>」 |
-| U+0080–U+009F | C1 控制字元，包括 U+0085（NEL） |
+| U+007F–U+009F | DEL 與 C1 控制字元，包括 U+0085（NEL） |
+| U+00AD、U+FEFF | 軟連字號、BOM（零寬不換行空格） |
 | U+200B–U+200F | 零寬空格、零寬非連接、零寬連接（ZWJ，U+200D）、LRM、RLM |
 | U+202A–U+202E | 雙向嵌入與覆寫 |
-| U+2066–U+2069 | 雙向隔離 |
+| U+2060–U+206F | 連接字元（word joiner）、不可見運算子、雙向隔離與其他格式字元 |
+| U+E0000–U+E007F | 標籤字元：看不見，但模型讀得到藏在裡面的英文 |
+| 其他 Unicode 格式字元（Cf） | 例如 U+061C、U+180E、U+FFF9–U+FFFB；另含 U+034F 與韓文填充字元 U+115F、U+1160、U+3164、U+FFA0 |
 
 - **ZWJ emoji 會被拒**：👩‍💻、👨‍👩‍👧 這類組合 emoji 以 U+200D 連接，因此整筆候選會被拒絕。請改用單一 emoji（例如 💻）或文字描述。單一碼位的 emoji 與一般中日韓文字不受影響。
 - **U+2028／U+2029 會被接受**：行分隔符與段落分隔符不在拒絕範圍內。主題檔 front matter 的條目行以 `\u2028`／`\u2029` 跳脫，讓每個條目維持單行；`review-plan` 也以 `\uXXXX` 顯示，審查者看得到它們。條目的 Markdown 正文（front matter 之後）保留原字元，`get` 也原樣取回，所以直接開啟 `.md` 檔時看到的是原字元。`propose` 遇到這兩個字元時會在 `warnings` 提醒是哪些欄位，若原本想要的是一般換行，請以 `rebase` 改掉；提醒不會阻擋候選。
-- 其他未列出的格式字元（例如 U+00AD 軟連字號、U+FEFF）不在拒絕範圍內，審查時請留意差異。
+- 這條規則只管新寫入；已存的主題檔照常讀取。
 
 ## Commit 紀錄
 
-ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、回饋、回饋撤銷、自動提升、回復、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`），以及每一次自動提升（`auto_promotions`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
+ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、自動生效 `auto-apply`、回饋、回饋撤銷、舊版的自動提升 `auto-promotion`、回復（`revert`，含 `disable` 與 `undo`）、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`）、每一次舊版的自動提升（`auto_promotions`），以及自動生效（`auto_applied`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
 
 <a id="live-correction"></a>
 
 ## 即時修正與證據
 
-宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時在同一 ID 提案 `status: "disabled"`，重新啟用時改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
+宿主依自然語言選擇 `intent`。「這次」用 `once`，傳回 `task-only`，僅在本任務沿用。「以後」用 `long-term`，在相同 ID 上提議完整的新內容。範圍含糊時用預設 `candidate` 或 `ambiguous: true`。涉及該記憶的下一步應重新 `get` 取得當前版本；各宿主須另外確認是否會自動呼叫。停用時用 `disable`（見[停用與撤銷](#disable-undo)），或在同一 ID 提案 `status: "disabled"`；重新啟用用 `undo`，或提案改為 `active`。取代可把舊條目改為 `superseded`，再在同 scope 新條目加 `supersedes`；中間若中斷可依核准紀錄接續。不同適用情境可用不同 ID，明列 `applies`／`excludes`。舊版本仍能透過 Git 查看及還原。
+
+以下的 `authorize` 收據是決定 E 之前的自動提升條件。現在候選不需要收據就會生效（見[審查關卡](#review-gates)），收據只在符合時記錄在 `verification`。
 
 客觀檢查可配合本機 `authorize`。擁有者選定某個已核准 ID 與獨立驗證流程會更新的固定 `receipt_file` 絕對路徑。檔案必須已存在並放在產品與記憶庫之外。這個來源應由獲授權的驗證者控制，宿主不能寫入或選擇其路徑。若驗證者與宿主擁有相同作業系統寫入權，擁有者應使用手動審查。需要依重複糾正提升時，可由擁有人在 `authorize` 明定 `repeat_threshold`（2–100）。獨立驗證者在通過的同版本收據中列出不同觀察的來源代號 `observations`。同一代號重送只計一次，單次例外及語意未明的候選保持原判斷。未設定門檻時，收據提升僅用於明確長期修正。撤銷可呼叫 `authorize {"id":"artifact-check","revoke":true}`。
 
-每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。沒有獨立收據時保持待審。
+每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。（決定 E 之前：沒有獨立收據時保持待審。）
 
-候選可在 `reviews` 中附最多五份獨立評審紀錄，含 `reviewer`、`specialty`、`vote`（support、oppose、abstain）、`why`、`evidence`、`counterevidence`。差異預覽保存分歧與反證。評審不能簽發收據，反對意見會暫停自動提升。測試使用合成評審資料；實際模型獨立性依宿主能力驗證。
+候選可在 `reviews` 中附最多五份獨立評審紀錄，含 `reviewer`、`specialty`、`vote`（support、oppose、abstain）、`why`、`evidence`、`counterevidence`。差異預覽保存分歧與反證。評審不能簽發收據；反對意見會記錄下來，但不再擋住生效。測試使用合成評審資料；實際模型獨立性依宿主能力驗證。
 
 <a id="feedback"></a>
 
@@ -128,4 +227,4 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 | `experience not available`、`experience changed; review applicability` | 指定版本或目前版本沒有這個 ID，或內容已變、需先審查適用性 |
 | `event already used`、`feedback event already has different evidence` | 同一 `event_id` 已用於其他資料 |
 
-自由文字仍需要人或獨立驗證者審查敏感性與真實性。來源不明的外部材料、自評和投票均無法自行核准條目。
+自由文字仍需要人或獨立驗證者審查敏感性與真實性。來源不明的外部材料一律停在 `external` 關卡；自評和投票均無法核准條目。

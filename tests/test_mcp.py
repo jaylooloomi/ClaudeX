@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import cli, mcp, session
+from claudex import cli, mcp, repository, session
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -21,7 +21,8 @@ OWNER = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project
 def entry(id, scope, **changes):
     return dict(dict(id=id, topic="delivery", type="acceptance", scope=scope, title=f"Check {id}",
                      body=f"Confirm the {id} artifact exists.", why="Catch missing files", source_ref="synthetic",
-                     applies="delivery", excludes="draft", evidence="synthetic check"), **changes)
+                     applies="delivery", excludes="draft", evidence="synthetic check",
+                     background="A synthetic delivery run", purpose="Catch missing artifacts"), **changes)
 
 
 def request(request_id, method, params):
@@ -47,9 +48,10 @@ class McpScopeTests(unittest.TestCase):
         cli.dispatch("init", self.repo, OWNER, {})
         for n, scope in enumerate(("global", "project:m1-demo", "project:other")):
             item = entry(f"artifact-{n}", scope)
-            cli.dispatch("propose", self.repo, OWNER, {"event_id": f"seed-{n}", "entry": item})
-            preview = cli.dispatch("preview", self.repo, OWNER, {"event_id": f"seed-{n}"})
-            cli.dispatch("approve", self.repo, OWNER, {"event_id": f"seed-{n}", "digest": preview["digest"]})
+            # Decision E: a seed applies at once unless a review gate holds it (the same title in another scope).
+            if cli.dispatch("propose", self.repo, OWNER, {"event_id": f"seed-{n}", "entry": item})["status"] == "pending":
+                preview = cli.dispatch("preview", self.repo, OWNER, {"event_id": f"seed-{n}"})
+                cli.dispatch("approve", self.repo, OWNER, {"event_id": f"seed-{n}", "digest": preview["digest"]})
         self.state = self.root / "hooks"
         self.config = self.root / "hooks.json"
         self.write_config()
@@ -90,32 +92,64 @@ class McpScopeTests(unittest.TestCase):
     def found(self, result):
         return sorted(r["id"] for r in json.loads(result["content"][0]["text"])["data"]["results"])
 
-    def test_each_call_resolves_the_project_and_outside_gets_no_data(self):
+    def test_each_call_resolves_the_project_and_outside_reads_global_only(self):
         live, _ = self.open()
         self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1"])
+        # Owner decision D: any other folder reads and proposes global only.
         self.env = {"CLAUDE_PROJECT_DIR": str(self.other)}  # a string prefix of the root is not inside it
+        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0"])
+        self.assertFalse(self.call(live, "get", {"id": "artifact-0"})["isError"])
+        self.assertTrue(self.call(live, "get", {"id": "artifact-1"})["isError"])
+        outside = self.call(live, "propose", {"event_id": "outside", "entry": entry("x", "global")})
+        self.assertFalse(outside["isError"], outside)
+        # Decision E: a global entry proposed from any folder applies at once and is read everywhere.
+        self.assertEqual(json.loads(outside["content"][0]["text"])["data"]["status"], "approved")
+        with patch.object(mcp, "dispatch") as dispatch:
+            refused = self.call(live, "propose", {"event_id": "outside-2", "entry": entry("x2", "project:m1-demo")})
+        dispatch.assert_not_called()
+        self.assertTrue(refused["isError"])
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.home / ".claude" / "spares" / "s1")}
+        (self.home / ".claude" / "spares" / "s1").mkdir(parents=True)
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
+        self.env = {}
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.demo / "src")}
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1", "x"])
+        self.assertFalse(self.call(live, "get", {"id": "artifact-1"})["isError"])
+        self.assertTrue(self.call(live, "get", {"id": "artifact-2"})["isError"])
+        # The allowlist is read again on every call: removing the project leaves global only at once.
+        self.write_config(allowlist=[])
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
+        # A configuration naming another pool, or one that cannot be read, still answers with no data.
+        self.write_config(repo=str(self.root / "another-pool"))
         with patch.object(mcp, "dispatch") as dispatch:
             replies = [self.call(live, "search", {"query": "artifact"}), self.call(live, "get", {"id": "artifact-0"}),
-                       self.call(live, "propose", {"event_id": "outside", "entry": entry("x", "global")})]
+                       self.call(live, "propose", {"event_id": "other-pool", "entry": entry("y", "global")})]
         dispatch.assert_not_called()
         for reply in replies:
             self.assertEqual(reply, {"content": [{"type": "text", "text": mcp.NOT_ENABLED}], "isError": False})
-        self.env = {"CLAUDE_PROJECT_DIR": str(self.home / ".claude" / "spares" / "s1")}
-        (self.home / ".claude" / "spares" / "s1").mkdir(parents=True)
-        self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
-        self.env = {"CLAUDE_PROJECT_DIR": str(self.demo / "src")}
-        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1"])
-        self.assertFalse(self.call(live, "get", {"id": "artifact-1"})["isError"])
-        self.assertTrue(self.call(live, "get", {"id": "artifact-2"})["isError"])
-        # The allowlist is read again on every call: removing the project disables it at once.
-        self.write_config(allowlist=[])
-        self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
-        self.write_config(repo=str(self.root / "another-pool"))
-        self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
         self.config.write_text("{broken", encoding="utf-8")
         self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
         self.assertEqual({t["name"] for t in live.receive(request(9, "tools/list", {}))["result"]["tools"]},
                          {"search", "get", "propose"})
+
+    def test_an_applied_proposal_is_pushed_by_a_detached_child_after_the_reply(self):
+        # Decision E: propose only queues the push; a detached sync-due child pushes after the request returns.
+        live, _ = self.open()
+        with patch("claudex.worker.spawn_push") as spawn:
+            self.assertFalse(self.call(live, "propose", {"event_id": "local", "entry": entry("local", "global")})["isError"])
+        spawn.assert_not_called()  # no approved remote: nothing to push
+        remote = str(self.root / "remote.git")
+        repository.git(self.root, "init", "--bare", "-b", "main", remote)
+        preview = cli.dispatch("remote-preview", self.repo, OWNER, {"remote": remote})
+        cli.dispatch("remote-set", self.repo, OWNER, dict(preview, private_confirmed=True))
+        with patch("claudex.worker.spawn_push") as spawn, \
+                patch.object(repository, "_sync", side_effect=AssertionError("no push inside the request")):
+            reply = self.call(live, "propose", {"event_id": "pushed", "entry": entry("pushed", "global")})
+        data = json.loads(reply["content"][0]["text"])["data"]
+        self.assertEqual((data["status"], data["push"]), ("approved", "queued"))
+        spawn.assert_called_once_with(self.repo, None)
+        self.assertEqual(repository.push_marker(self.repo)["head"], repository.head(self.repo))
 
     def test_proposals_use_the_resolved_scopes_and_the_mcp_channel(self):
         live, _ = self.open()
@@ -139,17 +173,27 @@ class McpScopeTests(unittest.TestCase):
         self.write_config(mode="probe")
         self.assertEqual(self.open()[1], mcp.INSTRUCTIONS)
         self.write_config(mode="capture", mcp_scope="user")
-        self.assertEqual(self.open()[1], mcp.CAPTURE_INSTRUCTIONS + " " + mcp.USER_SCOPE)
+        self.assertEqual(self.open()[1], " ".join((mcp.CAPTURE_INSTRUCTIONS, mcp.USER_SCOPE, mcp.USER_PROPOSE)))
+        # Capture runs only inside an enabled project, so any other folder gets the general text.
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.other)}
+        self.assertEqual(self.open()[1], " ".join((mcp.INSTRUCTIONS, mcp.USER_SCOPE, mcp.USER_PROPOSE)))
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.demo)}
         from claudex import worker
         state = Path(worker.load(self.config)["state"])
         state.mkdir(parents=True)
         (state / "status.json").write_text(json.dumps({"blocked": "not-logged-in"}), encoding="utf-8")
         live, text = self.open()
-        self.assertEqual(text, mcp.INSTRUCTIONS + " " + mcp.USER_SCOPE)
+        self.assertEqual(text, " ".join((mcp.INSTRUCTIONS, mcp.USER_SCOPE, mcp.USER_PROPOSE)))
         result = self.call(live, "search", {"query": "artifact"})
         self.assertEqual(result["content"][1], {"type": "text", "text": mcp.CAPTURE_OFF})
         self.assertEqual(self.found(result), ["artifact-0", "artifact-1"])
         self.assertEqual(len(self.call(live, "get", {"id": "artifact-0"})["content"]), 1)
+        # The capture notice is for enabled projects only.
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.other)}
+        self.assertEqual(len(self.call(live, "search", {"query": "artifact"})["content"]), 1)
+        # An unreadable configuration falls back to the general text.
+        self.config.write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.open()[1], mcp.INSTRUCTIONS)
         # Without a hooks configuration the launcher's scopes and the general text stay as before.
         plain = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}}, False)
         self.assertEqual(plain.receive(INITIALIZE)["result"]["instructions"], mcp.INSTRUCTIONS)
@@ -158,6 +202,7 @@ class McpScopeTests(unittest.TestCase):
 
     def test_read_only_instructions_never_ask_for_proposals(self):
         # MCP-3: a read-only server lists no propose tool, so its instructions must not ask for one.
+        self.assertNotIn("propos", mcp.USER_SCOPE.lower())
         for changes in ({}, {"mode": "probe"}, {"mcp_scope": "user"}):
             self.write_config(**changes)
             live, text = self.open(read_only=True)
@@ -170,6 +215,7 @@ class McpScopeTests(unittest.TestCase):
         self.assertEqual(plain.receive(INITIALIZE)["result"]["instructions"], mcp.READ_ONLY_INSTRUCTIONS)
         # A writable server keeps asking for distilled proposals.
         self.assertIn("propos", self.open()[1].lower())
+        self.assertTrue(self.open()[1].endswith(mcp.USER_PROPOSE))
 
     def test_batches_follow_the_negotiated_protocol_version(self):
         # MCP-2: 2025-03-26 requires JSON-RPC batches; later versions removed them, earlier ones never had them.
@@ -217,17 +263,15 @@ class McpScopeTests(unittest.TestCase):
             "name": "search", "arguments": {"query": "artifact"}})))
         command = [sys.executable, "-m", "claudex", "--repo", str(self.repo), "--config", str(self.config), "mcp"]
         # The temporary home keeps project resolution away from the real ~/.claude/sessions.
-        for folder, expected in ((self.demo, None), (self.other, mcp.NOT_ENABLED)):
+        for folder, instructions, expected in ((self.demo, mcp.CAPTURE_INSTRUCTIONS, ["artifact-0", "artifact-1"]),
+                                               (self.other, mcp.INSTRUCTIONS, ["artifact-0"])):
             env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), CLAUDE_PROJECT_DIR=str(folder))
             run = subprocess.run(command, input=frames, cwd=PRODUCT, env=env, capture_output=True, text=True,
                                  encoding="utf-8", timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
             init, reply = (json.loads(line) for line in run.stdout.splitlines())
-            self.assertEqual(init["result"]["instructions"], mcp.CAPTURE_INSTRUCTIONS)
-            if expected:
-                self.assertEqual(reply["result"]["content"][0]["text"], expected)
-            else:
-                self.assertEqual(self.found(reply["result"]), ["artifact-0", "artifact-1"])
+            self.assertEqual(init["result"]["instructions"], instructions)
+            self.assertEqual(self.found(reply["result"]), expected)
         run = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo), "--config", str(self.config),
                               "search", "--json", '{"query": "x"}'], cwd=PRODUCT, env=ENV, capture_output=True,
                              text=True, encoding="utf-8", timeout=30)
