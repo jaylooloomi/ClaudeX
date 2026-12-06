@@ -126,6 +126,55 @@ class AgentSkillTest(unittest.TestCase):
         self.assertTrue({"review", "sync", "remote-set", "import", "revert"} <= owner, owner)
 
 
+class SessionsScriptTest(unittest.TestCase):
+    """sessions.py lists and pages past conversations without tool output, meta turns or secrets."""
+
+    def run_script(self, home, *args):
+        env = {**ENV, "CLAUDE_CONFIG_DIR": str(home)}
+        result = subprocess.run([sys.executable, "-I", str(SKILLS / "claudex-memory" / "sessions.py"), *args],
+                                capture_output=True, cwd=PRODUCT, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        return json.loads(result.stdout.decode("utf-8"))
+
+    def test_list_and_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            project = home / "projects" / "D--work-app"
+            project.mkdir(parents=True)
+            rows = [
+                {"type": "custom-title", "customTitle": "麻將遊戲開發"},
+                {"type": "user", "cwd": "D:\\work\\app", "message": {"content": "幫我做一個麻將遊戲"}},
+                {"type": "assistant", "message": {"content": [
+                    {"type": "thinking", "thinking": "hidden"}, {"type": "text", "text": "好的，先建專案。"},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "secret output"}]}},
+                {"type": "user", "isMeta": True, "message": {"content": "meta note"}},
+                {"type": "user", "isSidechain": True, "message": {"content": "subagent prompt"}},
+                {"type": "user", "message": {"content": "token ghp_" + "a" * 36 + " 記得用 UTF-8"
+                                                        "<system-reminder>internal</system-reminder>"}},
+            ]
+            (project / "11111111-aaaa.jsonl").write_text(
+                "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nnot json\n", encoding="utf-8")
+            (project / "22222222-bbbb.jsonl").write_text(json.dumps(
+                {"type": "user", "message": {"content": "<scheduled-task name=\"claudex-distill\">x</scheduled-task>"
+                                                        " run"}}) + "\n", encoding="utf-8")
+            listed = self.run_script(home, "list")
+            self.assertEqual([s["title"] for s in listed["sessions"]], ["麻將遊戲開發"])
+            self.assertEqual(listed["sessions"][0]["turns"], 3)
+            self.assertEqual(self.run_script(home, "list", "--query", "nothing")["sessions"], [])
+            page = self.run_script(home, "read", listed["sessions"][0]["path"])
+            self.assertIn("【使用者】幫我做一個麻將遊戲", page["text"])
+            self.assertIn("[用了工具 Bash]", page["text"])
+            self.assertIn("[已遮蔽]", page["text"])
+            for hidden in ("secret output", "meta note", "subagent prompt", "hidden", "internal", "ghp_"):
+                self.assertNotIn(hidden, page["text"])
+            self.assertIsNone(page["next_offset"])
+            tail = self.run_script(home, "read", listed["sessions"][0]["path"], "--offset", "-1")
+            self.assertEqual(tail["offset"], 2)
+            first = self.run_script(home, "read", listed["sessions"][0]["path"], "--chars", "1000")
+            self.assertEqual(first["turns"], 3)
+
+
 class SkillFlowTest(unittest.TestCase):
     """The owner and agent steps the skill describes, run in order against a synthetic pool and bare remote."""
 

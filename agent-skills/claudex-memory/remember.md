@@ -63,20 +63,46 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 
 固定一句：「已送出 N 筆待審（還沒生效）：〈標題 1〉、〈標題 2〉。想審查時跟我說『審查』。」
 
-## 5. 舊對話
+## 5. 以前的對話視窗
 
-使用者指定一份舊對話檔時，只讀那個檔案（用 Read 分段讀），照第 2、3 節提煉送出，`source_ref` 寫檔名和日期。不要用 CLI 的 `distill`，那是擁有者動作。
+使用者說「把我以前的對話沉澱成經驗」「整理之前那個做麻將的對話」「把上週的會話記進記憶」時：
+
+1. **列出來讓使用者挑**（唯讀，只讀 `~/.claude/projects` 裡的對話紀錄）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" list --limit 15
+   ```
+
+   使用者有提到關鍵字就加 `--query <關鍵字>`。把結果整理成編號清單給使用者看：編號、標題（沒有標題就用 `first_prompt` 開頭）、日期、資料夾、訊息數。排程提煉的會話已自動排除。你現在這個會話也可能在清單裡，別選它。使用者已經講得很明確（例如「那個麻將的」只有一筆符合）就直接用，不必再問。
+
+2. **讀內容**（分頁，每頁約 12000 字）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" read "<path>" --offset 0
+   ```
+
+   回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
+
+3. **提煉**：照第 2 節，從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）。
+   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍。舊對話若是**別的專案**，通用的經驗用 `global`；不確定是否每個專案都適用時仍用 `global`，並在最外層加 `"ambiguous": true`，讓擁有者審查時決定。只屬於那個專案的知識不要硬塞進這個專案：把它們照第 6 節的格式另存成 `D:/claudex-install/later-<專案名>-<日期>.json`（scope 寫 `project:<那個專案名>`），告訴使用者「這幾筆屬於 X 專案，已另存，等 X 專案啟用 ClaudeX 後可以匯入」，不要現在交匯入指令。
+   - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
+   - `entry.source_kind` 用 `agent`。
+
+4. **送出與回報**：照第 3、4 節。清單裡每筆列一行標題，讓使用者知道整理出什麼。之後說「審查」就能核准並推上 GitHub。
+
+使用者給的是一個檔案路徑（匯出檔、筆記）而不是對話視窗時，直接用 Read 分段讀那個檔案，其餘相同。不要用 CLI 的 `distill`，那是擁有者動作。
 
 ## 6. 沒有 `propose` 可用時
 
 這個專案沒有啟用 ClaudeX（MCP 回 `NOT_ENABLED`）、MCP 是唯讀（工具清單裡沒有 `propose`，例如 Codex 唯讀接入），或根本沒有 ClaudeX MCP 時，不要叫使用者換地方重說：
 
-1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>.json`。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或使用者指定的已啟用專案範圍。匯入成功後這個檔案留著也沒關係，同一個 `event_id` 重送不會重複進待審。
+1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>-<主題或對話檔名前 8 碼>.json`（不要覆蓋已存在的檔案，那可能是還沒匯入的另一批）。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或使用者指定的已啟用專案範圍。匯入成功後這個檔案留著也沒關係，同一個 `event_id` 重送不會重複進待審。
 2. 在聊天列出每筆標題，交給擁有者這一行（範圍照 SKILL.md 的「必帶範圍」填齊）：
 
    ```powershell
-   & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>.json
+   & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
    ```
 
    應該會看到：`"ok": true`，`results` 每筆是 `pending`（或 `duplicate`）。
 3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明。
+4. 擁有者說「好了」之後，跑 `hook-status` 確認 `pending.total` 增加了，再說「已送出 N 筆待審」。

@@ -1,6 +1,6 @@
 ---
 name: claudex-memory
-description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「備份記憶」，或「記下來」「把這段對話記進記憶」「幫我沉澱」「這個踩雷記一下」，或「有什麼待審」「幫我審查」，或「上次怎麼做的」「記憶裡有沒有」，或「ClaudeX 有在跑嗎」「停用這條記憶」「回到上週那版」時使用。Also for sync memory, push memory to GitHub, remember this, save this conversation to memory, pending review, what did we do last time.
+description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「備份記憶」，或「記下來」「把這段對話記進記憶」「幫我沉澱」「這個踩雷記一下」「把以前的對話沉澱成經驗」「整理之前那個對話」，或「有什麼待審」「幫我審查」，或「上次怎麼做的」「記憶裡有沒有」，或「ClaudeX 有在跑嗎」「停用這條記憶」「回到上週那版」時使用。Also for sync memory, push memory to GitHub, remember this, save this conversation to memory, pending review, what did we do last time.
 ---
 
 # ClaudeX 記憶
@@ -12,7 +12,8 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 | 使用者說 | 讀 |
 | --- | --- |
 | 同步記憶、推到 GitHub、commit push、備份記憶、拉下來 | [sync.md](sync.md) |
-| 記下來、把這段對話記進記憶、這個做法記住、整理這份舊對話 | [remember.md](remember.md) |
+| 記下來、把這段對話記進記憶、這個做法記住 | [remember.md](remember.md) |
+| 把以前的對話（另一個對話視窗、上週的會話、某個專案的對話）沉澱成經驗 | [remember.md](remember.md) 第 5 節 |
 | 有什麼待審、幫我審查、1 核准 2 退回… | [review.md](review.md) |
 | 上次怎麼做的、記憶裡有沒有、這條規則從哪來；開新任務或任務轉向時也自己用 | [recall.md](recall.md) |
 | ClaudeX 有在跑嗎、怎麼沒有候選、修正記了嗎、停用這條、回到某一版 | [status.md](status.md) |
@@ -23,7 +24,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
   <!-- unguarded:start -->
   search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit
   <!-- unguarded:end -->
-  以及 MCP 工具 `search`、`get`、`propose`。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
+  以及 MCP 工具 `search`、`get`、`propose`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
 - `review`、`sync`、`import`、`remote-set`、`revert`、`approve`、`return`、`reject`、CLI 的 `propose`、`init`、`connect` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。
 - 不核准、不替擁有者編理由、不捏造擁有者說過的話。不清掉 `CLAUDECODE`，不改 `hooks.json` 或任何 `settings.json`，不執行你自己寫的 `.cmd`。
 - 不直接對記憶庫跑 `git commit` 或 `git push`；那會變成 `unlisted_commits`。
