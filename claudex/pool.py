@@ -26,7 +26,7 @@ REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
 METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
 OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains",
-            "background", "purpose", "derived_from", "basis", "refs"}
+            "background", "purpose", "derived_from", "basis", "refs", "context"}
 # Decision B (2026-12-06): where an entry was first learned and what following it achieves. Optional in the
 # schema so stored entries keep parsing; _submit requires both for a new ID.
 PROVENANCE = ("background", "purpose")
@@ -41,6 +41,10 @@ BASIS = layout.BASES
 CONTEXT_TYPES = frozenset({"project-context", "progress"})
 CONTEXT_BODY = 600
 MAX_REFS = 8
+# Owner condition 5 (2026-12-07, docs/pool.md#context): the work context an entry was learned in and holds for. A
+# search that passes its own context leaves out an entry whose declared field shares no value with it.
+CONTEXT_KEYS = ("stack", "language", "os", "project_kind", "task_kind")
+MAX_CONTEXT_VALUES = 8
 # Trust levels (owner decisions 2026-12-07, docs/pool.md#trust): provisional is a candidate, confirmed is the owner's
 # rule (not proof that it works), verified is proven by real use. trust and disputed are what readers use;
 # trust_base (the level the last approval gave), trust_prior (what a verified entry falls back to) and trust_after
@@ -118,7 +122,7 @@ AGENT_DIRECTIVE = re.compile(
 GATES = ("sensitive", "conflict", "external")
 # A revision that changes what the rule says or does goes to the owner (the title and a method's steps included);
 # why, evidence and provenance do not.
-RULE_FIELDS = ("title", "body", "method", "applies", "excludes", "scope", "type", "status")
+RULE_FIELDS = ("title", "body", "method", "applies", "excludes", "context", "scope", "type", "status")
 
 
 def require(ok, message):
@@ -232,6 +236,8 @@ def validate(entry, stored=False):
         require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS,
                 f"invalid refs; list 1-{MAX_REFS} authoritative documents (docs/pool.md#context-refs)")
         item["refs"] = list(dict.fromkeys(reference(x) for x in refs))
+    if "context" in item:
+        item["context"] = work_context(item["context"])
     if "method" in item:
         require(isinstance(item["method"], dict) and set(item["method"]) == METHOD, "incomplete method")
         item["method"] = {k: string(v, k) for k, v in item["method"].items()}
@@ -254,6 +260,21 @@ def validate(entry, stored=False):
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
     require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
+
+
+def work_context(value, keys=CONTEXT_KEYS):
+    """An entry's (or a search's) work context: some of keys, each 1-8 short labels such as pytest or windows."""
+    require(isinstance(value, dict) and value and set(value) <= set(keys),
+            "invalid context; use some of " + ", ".join(keys) + " (docs/pool.md#context)")
+    result = {}
+    for key in keys:
+        if key in value:
+            items = value[key]
+            require(isinstance(items, list) and 1 <= len(items) <= MAX_CONTEXT_VALUES,
+                    f"invalid context.{key}; list 1-{MAX_CONTEXT_VALUES} labels")
+            result[key] = list(dict.fromkeys(string(x, "context", maximum=60) for x in items))
+            require(not any(c in x for x in result[key] for c in "\n\t|"), f"invalid context.{key}")
+    return result
 
 
 def reference(value):
@@ -832,6 +853,7 @@ def _texts_of(item):
     texts = [item.get(k) for k in ("title", "body", "why", "applies", "excludes", "evidence", "background",
                                     "purpose", "source_ref")]
     texts += list((item.get("method") or {}).values()) + list(item.get("tags", []))
+    texts += [x for values in (item.get("context") or {}).values() for x in values]
     return [unicodedata.normalize("NFKC", t) for t in texts if isinstance(t, str) and t]
 
 

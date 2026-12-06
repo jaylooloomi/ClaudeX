@@ -315,7 +315,7 @@ M1 分三段，依序施工：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
   - Python 算出的事實（已遮蔽）：檔案、驗證樣式與結束狀態、觸發方式、Claude Code 版本。
   - 最多 5 條相關的已核准條目，只從 global 加該工作的專案範圍中搜尋；最多 20 個主題，只取在這些範圍中有 active 條目的主題；本會話已送出的 ID 與標題。
-- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids, basis, refs（最多 8 個）}`（`basis`、`refs` 為 2026-12-07 新增，見下方「沉澱邊界」）；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
+- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids, basis, refs（最多 8 個）, context, keywords（最多 8 個）}`（`basis`、`refs` 為 2026-12-07 新增，見下方「沉澱邊界」；`context` 含 `stack`、`language`、`os`、`project_kind`、`task_kind` 五個清單（各最多 4 個標籤，空清單表示不宣告），`keywords` 是中英雙語關鍵詞，併入條目的 `tags`，同為 2026-12-07 條件 5 新增，見 [pool.md 的情境檢索](pool.md#context)）；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
 - 類型白名單：
   - Stop：lesson、method、template、acceptance、decision。
   - 交接：decision、project-context、lesson、method、template。

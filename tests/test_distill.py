@@ -587,7 +587,8 @@ def candidate(**changes):
                      evidence_note="The check passed after the fix.",
                      background="A CSV export task with a written column spec.",
                      purpose="Report only exports that match the spec.", ambiguous=False, method=None, related_ids=[],
-                     reach="global", basis="observed", refs=[]),
+                     reach="global", basis="observed", refs=[],
+                     context={k: [] for k in distill.pool.CONTEXT_KEYS}, keywords=[]),
                 **changes)
 
 
@@ -701,6 +702,36 @@ class ValidateTest(unittest.TestCase):
             self.assertIn(text, distill.SYSTEM)
         self.assertEqual(distill.SCHEMA["properties"]["candidates"]["items"]["properties"]["basis"]["enum"],
                          list(distill.pool.BASIS))
+
+    def test_context_and_keywords(self):
+        """Owner condition 5 (2026-12-07): declared work context and bilingual keywords for retrieval."""
+        empty = {k: [] for k in distill.pool.CONTEXT_KEYS}
+        item = candidate(context=dict(empty, stack=[" pytest ", "pytest"], os=["Windows"]),
+                         keywords=["export check", "匯出檢查", "export check"])
+        kept, _ = self.check("stop", item)
+        self.assertEqual(kept[0]["context"], dict(empty, stack=["pytest"], os=["Windows"]))
+        self.assertEqual(kept[0]["keywords"], ["export check", "匯出檢查"])
+        for bad, fields in ((candidate(context={"stack": ["pytest"]}), ["context"]),
+                            (candidate(context=dict(empty, stack="pytest")), ["context"]),
+                            (candidate(context=dict(empty, stack=["a"] * 5)), ["context"]),
+                            (candidate(context=dict(empty, stack=["a|b"])), ["context"]),
+                            (candidate(context=dict(empty, os=["zero" + chr(0x200B)])), ["context"]),
+                            (candidate(keywords=["x" * 41]), ["keywords"]), (candidate(keywords="x"), ["keywords"]),
+                            (candidate(keywords=["k"] * 9), ["keywords"])):
+            self.assertEqual(self.check("stop", bad)[1], [{"index": 0, "fields": fields}], bad)
+        stop = {"kind": "stop", "session_id": SESSION, "first": "00000000-0000-4000-8000-0000000000a1",
+                "last": "abcdef12-0000-4000-8000-0000000000a9"}
+        entry = distill.proposal(kept[0], stop, 0, "global", self.facts)["entry"]
+        self.assertEqual(entry["context"], {"stack": ["pytest"], "os": ["Windows"]})
+        self.assertEqual(entry["tags"], ["claude-code", "auto-capture", "export check", "匯出檢查"])
+        plain = distill.proposal(candidate(), stop, 0, "global", self.facts)["entry"]
+        self.assertNotIn("context", plain)
+        self.assertEqual(plain["tags"], ["claude-code", "auto-capture"])
+        for text in ("Context and keywords", "both Chinese and English"):
+            self.assertIn(text, distill.SYSTEM)
+        schema = distill.SCHEMA["properties"]["candidates"]["items"]
+        self.assertEqual(schema["properties"]["context"]["required"], list(distill.pool.CONTEXT_KEYS))
+        self.assertIn("keywords", schema["required"])
 
     def test_failure_facts_and_evidence(self):
         found = {"files": ["C:/Users/User/proj/export.py"], "checks": [{"pattern": "unittest", "status": "failed"}],

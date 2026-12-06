@@ -114,6 +114,19 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - **讀取時**：`search`、`get`、`export`、`index` 與 MCP 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export`（CLI 與 MCP）可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選與有爭議的條目；值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，MCP 的說明也一樣：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
 - `hook-status` 的 `trust` 依層級計數，另列 `disputed`。commit 紀錄的種類多了 `confirm`、`verify`（回饋讓條目升為已實證）與 `demote`（回饋讓條目降級）。
 
+<a id="context"></a>
+
+### 情境檢索（context）
+
+2026-12-07 擁有者條件 5（C-11）：先用結構化情境檢索與過濾；正例、反例、跨語言或換說法的驗收失敗時，補足最小必要能力，不因語意搜尋原列後續（FUT-02）而跳過驗收。
+
+- **條目的 `context`（選填）**：記這條經驗依賴的工作情境，欄位為 `stack`（工具或框架，例如 `pytest`）、`language`（程式語言）、`os`、`project_kind`、`task_kind`，每欄 1–8 個簡短標籤（最多 60 字元，不可含換行、Tab 或 `|`）。只寫真的有依賴的欄位；沒寫的欄位不參與過濾。格式不對回 `invalid context; …`。改 `context` 等於改規則適用範圍，屬衝突關卡（同 `applies`、`excludes`）。
+- **查詢的 `context`**：`search`、`export`、`index`（CLI）與 `get` 可帶 `context`，欄位多一個 `project`（目前專案名稱），值可以是一個標籤或標籤清單。條目宣告的欄位與查詢沒有任何相同標籤時，`search`、`export`、`index` 把它排除；`get` 照常回傳，但標上 `not_applicable: [欄位]`。`project` 比對條目的 `project:<名稱>` scope，`global` 條目不受影響。比對不分大小寫，`win32`、`win` 視同 `windows`，`darwin`、`mac`、`osx` 視同 `macos`。
+- **排除（`excludes`）**：原本的字面比對保留。另外把每個以逗號、分號分隔的片語轉成正規化詞（見下一點），片語至少兩個詞、全部依序出現在任務（或查詢）中、彼此相距不遠時才排除；只有一個詞相同不會排除，任務與查詢分開比對，不會拼在一起湊成片語。例如 `not run tests` 會排除「這次不用跑測試」與 “don't run the tests this time”，但不排除 “run the tests, not the linter”。片語裡說明誰提出條件的詞（擁有者、說、要求、明確）不算在內。
+- **正規化詞（`claudex/concepts.py`）**：只用標準函式庫，不連網、不用嵌入服務。英文做輕度字尾還原（tests／testing → test，verifying／verified → verify）；內建一份常用工作詞的中英對照（測試／test、驗證／verify／check、修改／edit／change、完成／done、回報／report、提交／commit 等，繁簡皆收），讓中文查詢找得到英文條目、換說法也找得到同一個做法。對照表以外的詞靠條目的 `tags` 當雙語別名：Claude Code 背景提煉會以 `keywords` 同時寫出中英關鍵詞，併入 `tags`（搜尋權重與標題同級以上）。
+- **讀取時**：`search` 結果與 `export`（`Context: …`）列出條目的 `context`。索引檔改為 `search-v5.sqlite3`，舊的 v1–v4 不再開啟。
+- **驗收證據**：`tests/test_goal_retrieval.py` 是合成的驗收集（正例、反例、跨語言、換說法），2026-12-07 四類全數通過（17／17）；只用結構化過濾與字面比對時為 11／17，反例、跨語言與換說法未過，因此補上上述最小能力。這是單元／合成層級的證據，不是真人實測，也不代表 v1 完成；真實案例驗收見 Goal 驗收庫（I4）。
+
 `derived_from` 列出這條原則或流程是從哪些條目合併、提煉出來的（1–32 個 ID），供日後優化或合併時溯源。它和另外兩種連結不同：`links` 只是相關條目的參考，不檢查是否存在；`supersedes` 表示取代一條舊條目，舊條目必須先改為 `superseded`。`derived_from` 在核准時檢查每個 ID 都存在，且範圍是 `global` 或與本條相同；來源條目不必停用，可以繼續 active。
 
 工作方法另附 `method` 物件，十個文字欄位為 `goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。其他選填資料包括 `tags`、`links`、`code_ref`。程式引用含 `repo`、`path`、`revision` 與選填的 `symbol`，scope 必須與引用的專案一致。外部一般知識以 `source_kind: "external"` 提名，核准前須有可公開引用的 HTTPS `source_url`、`source_version`、`license` 與驗證證據。其他來源可用 `personal`、`joint` 或 `agent`。來源連結儲存為資料。系統不自動取回、安裝或執行它。

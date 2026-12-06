@@ -455,6 +455,7 @@ def _text(maximum):
     return {"type": "string", "maxLength": maximum}
 
 
+MAX_KEYWORDS = 8
 REACH = ("global", "project")  # owner decision A: global unless the knowledge means nothing outside this project
 METHOD_SCHEMA = {"type": "object", "properties": {k: _text(600) for k in sorted(pool.METHOD)},
                  "required": sorted(pool.METHOD), "additionalProperties": False}
@@ -473,6 +474,12 @@ CANDIDATE = {
         # project-context entry points at (empty for other types).
         "basis": {"type": "string", "enum": list(pool.BASIS)},
         "refs": {"type": "array", "items": {"type": "string", "maxLength": 512}, "maxItems": pool.MAX_REFS},
+        # Owner condition 5 (docs/pool.md#context): the work context the knowledge holds for (an empty list declares
+        # nothing), and keywords in both Chinese and English that become tags, so either language finds the entry.
+        "context": {"type": "object", "properties": {k: {"type": "array", "items": _text(60), "maxItems": 4}
+                                                     for k in pool.CONTEXT_KEYS},
+                    "required": list(pool.CONTEXT_KEYS), "additionalProperties": False},
+        "keywords": {"type": "array", "items": _text(40), "maxItems": MAX_KEYWORDS},
     },
     "additionalProperties": False,
 }
@@ -506,6 +513,8 @@ Reach (owner decision A). Entries are global by default: they are read in every 
 Distill, then classify. First decide what was actually learned, then classify it. Abstract enough to be reusable, but keep the source, the conditions where it applies, the exclusions and the counterexamples. Separate what was observed from what is inferred and from principles that still need confirmation; mark the uncertain parts as such in the body.
 
 Writing. Use the language the owner used in the session. Rewrite in your own words: do not copy sentences, code or long phrases from the excerpt, including inside backticks; only exact file paths or commands listed in the facts may be quoted. No names, e-mail addresses, credentials, keys, tokens, connection strings, private URLs or personal data. No base64 or hex blobs. Portable wording: name no project, repository or file unless it is the subject of the knowledge; applies names the situation that triggers the knowledge in general terms and is never empty; excludes names where it does not hold. Provenance (decision B), each in your own words and written so it still makes sense in another project: background is the situation the knowledge was first learned in, why is the cause, purpose is what following it achieves. When you revise a related entry, keep its background and add to it rather than replacing it. Title at most 80 characters; body at most 1500; why, background and purpose at most 300 each; applies and excludes at most 200; evidence_note at most 300 and limited to what the facts and excerpt show; each method field at most 600; a project-context body at most 600; refs at most 8 items.
+
+Context and keywords (owner condition 5). In context, declare only what the knowledge really depends on, as short lowercase labels: stack (tools or frameworks, such as pytest or react), language (programming languages), os (windows, macos, linux), project_kind (such as cli, web-app, library) and task_kind (such as code-change, release, review). Leave a list empty when the knowledge holds regardless; a declared field hides the entry from searches made in another context. keywords lists up to 8 short search terms for the entry's key ideas in both Chinese and English (for example "line endings" and "換行符號"), so a search in either language finds it; no names or private data.
 
 References. When the owner refers to "this", "like above" or similar, resolve it from the excerpt; when you cannot, set ambiguous to true. Use target_id only to revise one of the related entries given to you, otherwise null. related_ids may list only the related entry IDs given to you. slug is a short lowercase name for a new entry (letters, digits, hyphen). topic is a lowercase slug grouping similar entries; reuse an existing topic when it fits. Return at most two candidates; a stop or correction job keeps only the first."""
 TIMEOUT = 180
@@ -736,6 +745,12 @@ def _shape(item):
     bad += [] if isinstance(item["basis"], str) and item["basis"] in pool.BASIS else ["basis"]
     bad += [] if isinstance(item["refs"], list) and len(item["refs"]) <= pool.MAX_REFS and all(
         isinstance(x, str) and len(x) <= 512 for x in item["refs"]) else ["refs"]
+    context = item["context"]
+    bad += [] if isinstance(context, dict) and set(context) == set(pool.CONTEXT_KEYS) and all(
+        isinstance(v, list) and len(v) <= 4 and all(isinstance(x, str) and len(x) <= 60 for x in v)
+        for v in context.values()) else ["context"]
+    bad += [] if isinstance(item["keywords"], list) and len(item["keywords"]) <= MAX_KEYWORDS and all(
+        isinstance(x, str) and len(x) <= 40 for x in item["keywords"]) else ["keywords"]
     method = item["method"]
     bad += [] if method is None or (isinstance(method, dict) and all(isinstance(v, str) and len(v) <= 600
                                                                       for v in method.values())) else ["method"]
@@ -799,6 +814,20 @@ def _candidate(item, kind, passed, excerpt, exact, known, related):
         item[key] = redact(item[key])
     if item["method"]:
         item["method"] = {k: redact(v) for k, v in item["method"].items()}
+    # Condition 5: labels and keywords are short search aids; anything pool would refuse drops the field.
+    labels = {k: [redact(clean(x)) for x in v if clean(x)] for k, v in item["context"].items()}
+    labels = {k: v for k, v in labels.items() if v}
+    words = [redact(clean(x)) for x in item["keywords"] if clean(x)]
+    if any(pool.INVISIBLE.search(x) for x in [*words, *(x for v in labels.values() for x in v)]):
+        return None, ["context" if labels else "keywords"]
+    try:
+        labels = pool.work_context(labels) if labels else {}
+    except ValueError:
+        return None, ["context"]
+    if any("\n" in x or "\t" in x for x in words):
+        return None, ["keywords"]
+    item["context"] = {k: labels.get(k, []) for k in pool.CONTEXT_KEYS}
+    item["keywords"] = list(dict.fromkeys(words))
     item["related_ids"] = [x for x in dict.fromkeys(item["related_ids"]) if x in related]
     return item, []
 
@@ -874,6 +903,11 @@ def proposal(item, job, n, scope, facts, base=None, event_scope=None):
             job["kind"], "inference")
     if item.get("refs"):
         entry["refs"] = list(item["refs"])
+    if any((item.get("context") or {}).values()):
+        entry["context"] = {k: list(v) for k, v in item["context"].items() if v}
+    if item.get("keywords"):
+        # Condition 5: bilingual keywords ride on tags, which search weighs like a title.
+        entry["tags"] = list(dict.fromkeys([*entry["tags"], *item["keywords"]]))[:32]
     if item["domains"]:
         entry["domains"] = list(item["domains"])
     if item["method"]:

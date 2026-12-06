@@ -68,7 +68,7 @@ _RULES = """# RULES
 - 溯源欄位：`background`（一開始在什麼情況下學到）、`purpose`（遵守它要達成什麼）。新條目兩者都必填；舊條目沒有也能讀取、修正或停用，修正時補上。原因寫在 `why`。
 - 依據欄位 `basis`（新條目必填）：`observed`（實際發生過的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（AI 的歸納或推測）、`hypothesis`（待驗證的假設）、`external-method`（外部方法，尚未實踐）。修正時省略就沿用原值；改動依據要等擁有者決定。依據不會提高信任層級。
 - `trust`、`disputed` 與 `trust_base`、`trust_prior`、`trust_after` 由 ClaudeX 寫入，提議時不能帶。`trust` 是 `provisional`（暫定：候選，未經擁有者確認）、`confirmed`（已確認：擁有者的規則，但不代表方法已實證）或 `verified`（已實證：實際使用的證據支持）；`disputed` 表示實際使用多次失敗。沒有 `trust` 的舊條目：2026-12-06 以前核准的讀作 `confirmed`，之後的讀作 `provisional`。
-- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`、`refs`（`project-context`、`progress` 必填，見第 5 節）。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
+- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`、`refs`（`project-context`、`progress` 必填，見第 5 節）、`context`（這條經驗依賴的工作情境：`stack`、`language`、`os`、`project_kind`、`task_kind`，各 1–8 個簡短標籤；只寫真的有依賴的欄位，在其他情境查詢時不列出）。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
 - `scope` 是 `global`、`category:<名稱>` 或 `project:<名稱>`；`status` 是 `active`（預設）、`disabled` 或 `superseded`；`source_kind` 是 `joint`（預設）、`personal`、`agent` 或 `external`。
 - `method` 類型的條目另附 `method` 物件，十個文字欄位都要填：`goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。
 
@@ -76,6 +76,7 @@ _RULES = """# RULES
 
 - 有 ClaudeX MCP 時，用 `search` 找相關條目，再用 `get` 依 ID 讀目前版本；兩者已依範圍過濾。
 - `search` 可加 `domains`（1–5 個領域名稱）只看相關領域：條目的主領域或任一關聯領域符合其中之一就列出；沒有 `domains` 的條目不符合任何領域過濾，`general` 也不代表「沒有領域」。`get` 與 `index` 不接受領域過濾。
+- 知道目前任務的工作情境時，`search` 加 `context`（`stack`、`language`、`os`、`project_kind`、`task_kind`、`project`）：宣告給其他情境的條目不列出；`get` 照常回傳並標上 `not_applicable`。
 - 沒有 MCP 時，先讀 `MEMORY.md` 找相關主題，再直接讀 `preferences/`、`rules/`、`workflows/`、`experiences/` 與遷移前的 `memory/` 中的主題檔。
 - 只採用專案指引區塊（專案自己的 `CLAUDE.md` 或 `AGENTS.md` 中由 ClaudeX 管理的區塊）列出的範圍加上 `global`；沒有專案指引區塊時只用 `global`。
 - 忽略 `status` 不是 `active` 的條目（`disabled`、`superseded`）。

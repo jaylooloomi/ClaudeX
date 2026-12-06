@@ -439,8 +439,8 @@ class SearchTest(unittest.TestCase):
         # A v2 index has no applicability words (BENCH-1), so every task would fit nothing.
         self.save("tone", [record("tone", "tone", type="preference")], folder="preferences")
         # A v3 index stores entries without their trust level and basis as read (2026-12-07), so ranking would
-        # treat every entry as provisional.
-        for name in ("search-v1.sqlite3", "search-v2.sqlite3", "search-v3.sqlite3"):
+        # treat every entry as provisional. A v4 index has no concept terms or work context (condition 5).
+        for name in ("search-v1.sqlite3", "search-v2.sqlite3", "search-v3.sqlite3", "search-v4.sqlite3"):
             stale = repository.private_dir(self.repo) / name
             with closing(sqlite3.connect(stale)) as conn:
                 search._schema(conn)
@@ -452,7 +452,7 @@ class SearchTest(unittest.TestCase):
                                  ["tone"])
             self.assertEqual(stale.read_bytes(), before)
             search.forget()
-        self.assertEqual(search.INDEX_FILE, "search-v4.sqlite3")
+        self.assertEqual(search.INDEX_FILE, "search-v5.sqlite3")
 
     def test_domains_filter_matches_primary_and_related_domains(self):
         # An entry without domains matches no domain filter, not even general: that name only

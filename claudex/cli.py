@@ -95,7 +95,8 @@ HELP = {
                "external), and then waits for the owner's decision.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
                "evidence, background, purpose and basis (required for a new id); optional status, domains, tags, links, "
-               "code_ref, method, supersedes, derived_from, refs (project-context and progress need them), "
+               "code_ref, method, supersedes, derived_from, refs (project-context and progress need them), context "
+               "(stack, language, os, project_kind, task_kind: lists of short labels), "
                "source_kind, source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
                "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
     "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"
@@ -145,13 +146,15 @@ HELP = {
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
     "search": "Find entries for a task.\nJSON: query, optional task, limit (default 5), since, until, domains, "
-              "min_trust (provisional, confirmed or verified; confirmed drops provisional and disputed entries).\n"
+              "min_trust (provisional, confirmed or verified; confirmed drops provisional and disputed entries), "
+              "context (stack, language, os, project_kind, task_kind, project; leaves out entries declared for "
+              "another context).\n"
               "See docs/usage.md#propose-review-read",
-    "get": "Read one entry, or an older version of it.\nJSON: id, optional task, version (full commit SHA).\n"
+    "get": "Read one entry, or an older version of it.\nJSON: id, optional task, version (full commit SHA), context (marks not_applicable fields).\n"
            "See docs/usage.md#propose-review-read",
-    "index": "Print a short Markdown index of the allowed scopes.\nJSON: optional limit, task.\n"
+    "index": "Print a short Markdown index of the allowed scopes.\nJSON: optional limit, task, context.\n"
              "See docs/usage.md#propose-review-read",
-    "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains, min_trust.\n"
+    "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains, min_trust, context.\n"
               "See docs/usage.md#propose-review-read",
     "reindex": "Rebuild the search index.\nJSON: none.\nSee docs/usage.md#propose-review-read",
     "hosts": "List detected hosts, versions and capabilities.\nJSON: none.\nSee docs/restore.md#host-setup",

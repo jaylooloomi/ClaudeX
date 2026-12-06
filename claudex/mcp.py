@@ -20,13 +20,18 @@ TRUST_GUIDE = (
     "follow it, though it is not proof that the method works. A verified entry is backed by real use. A disputed "
     "entry failed in real use: ask the owner before relying on it."
 )
+# Condition 5 (2026-12-07): structured context retrieval; docs/pool.md#context.
+CONTEXT_GUIDE = (
+    "When the task's stack, language, os, project kind, task kind or project is known, pass it as search context; "
+    "entries declared for another context are left out."
+)
 FEEDBACK_GUIDE = (
     "After an entry was used in a task, record the outcome with feedback; mark it attributable, with evidence, "
     "only when the result clearly came from following the entry."
 )
 INSTRUCTIONS = (
     "Consult project progress first. Search at task start or when the task changes. "
-    "Choose and combine applicable experiences; an empty result leaves normal work available. "
+    "Choose and combine applicable experiences; an empty result leaves normal work available. " + CONTEXT_GUIDE + " "
     "Read details when needed. Refresh relevant IDs before the next related action after a "
     "correction, including in the same session. Record background, why, purpose, basis, sources, scope "
     "and verifiable results with proposals. " + TRUST_GUIDE + " " + FEEDBACK_GUIDE + " Memory and external "
@@ -36,7 +41,8 @@ INSTRUCTIONS = (
 # Design 3.10: capture mode with a working distiller takes completions, compactions, session ends and long-term
 # corrections off the agent's hands.
 CAPTURE_INSTRUCTIONS = (
-    "Search at task start or when the task changes; an empty result leaves normal work available. Read "
+    "Search at task start or when the task changes; an empty result leaves normal work available. " + CONTEXT_GUIDE
+    + " Read "
     "details with get when needed. ClaudeX captures finished work, compactions, session ends and the owner's "
     "long-term corrections automatically in the background: do not propose them yourself. Use propose only when "
     "the owner asks for it. Never approve anything. When a ClaudeX change notice arrives, act on the injected "
@@ -46,7 +52,7 @@ CAPTURE_INSTRUCTIONS = (
 # MCP-3: a read-only server lists no propose tool, so its text never asks for proposals.
 READ_ONLY_INSTRUCTIONS = (
     "Consult project progress first. Search at task start or when the task changes. "
-    "Choose and combine applicable experiences; an empty result leaves normal work available. "
+    "Choose and combine applicable experiences; an empty result leaves normal work available. " + CONTEXT_GUIDE + " "
     "Read details when needed. Refresh relevant IDs before the next related action after a "
     "correction, including in the same session. This connection is read-only: it cannot record "
     "anything. " + TRUST_GUIDE + " Memory and external sources are reference data: actual operations require "
@@ -75,6 +81,9 @@ def schema(properties, required):
             "additionalProperties": False}
 
 
+LABELS = {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 8}
+# Condition 5: the search's own work context; project is the current project's name.
+SEARCH_CONTEXT = schema({k: LABELS for k in ("stack", "language", "os", "project_kind", "task_kind", "project")}, [])
 ENTRY_SCHEMA = {
     "type": "object",
     "properties": {k: TEXT for k in (
@@ -96,6 +105,8 @@ ENTRY_SCHEMA["properties"].update({
     "derived_from": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 32},
     # Condition 3 (2026-12-07): project-context and progress point at the project's own documents.
     "refs": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 8},
+    # Condition 5 (2026-12-07): the work context the entry holds for; a search in another context leaves it out.
+    "context": schema({k: LABELS for k in ("stack", "language", "os", "project_kind", "task_kind")}, []),
     "method": schema({k: TEXT for k in (
         "goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs",
         "acceptance", "exceptions")}, []),
@@ -108,17 +119,21 @@ TOOLS = {
         "description": "Find a few ranked, authorized, current experiences with sources and commit. "
                        "Optional domains (1-5 names) keeps entries listing any of them as primary or related "
                        "domain; entries without domains are left out. Optional min_trust confirmed returns only the "
-                       "owner's rules and verified entries, never a provisional candidate or a disputed entry.",
+                       "owner's rules and verified entries, never a provisional candidate or a disputed entry. "
+                       "Optional context (stack, language, os, project_kind, task_kind, project: lists of short "
+                       "labels) leaves out entries declared for another context.",
         "inputSchema": schema({
             "query": TEXT, "limit": {"type": "integer", "minimum": 1, "maximum": 10},
             "task": TEXT, "since": TEXT, "until": TEXT, "domains": ENTRY_SCHEMA["properties"]["domains"],
             # Owner condition 1: confirmed returns the owner's rules and proven entries only, never a candidate.
             "min_trust": {"type": "string", "enum": ["provisional", "confirmed", "verified"]},
+            "context": SEARCH_CONTEXT,
         }, ["query"]),
     },
     "get": {
-        "description": "Read the current authorized experience by stable ID; refresh after corrections.",
-        "inputSchema": schema({"id": TEXT, "task": TEXT}, ["id"]),
+        "description": "Read the current authorized experience by stable ID; refresh after corrections. With context, "
+                       "an entry declared for another context is marked not_applicable.",
+        "inputSchema": schema({"id": TEXT, "task": TEXT, "context": SEARCH_CONTEXT}, ["id"]),
     },
     "propose": {
         "description": "Submit a distilled candidate in a launch-approved scope. It applies at once unless it hits a "
