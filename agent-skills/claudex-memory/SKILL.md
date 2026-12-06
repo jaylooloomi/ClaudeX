@@ -1,0 +1,75 @@
+---
+name: claudex-memory
+description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「備份記憶」，或「記下來」「把這段對話記進記憶」「幫我沉澱」「這個踩雷記一下」「把以前的對話沉澱成經驗」「整理之前那個對話」，或「有什麼待審」「幫我審查」，或「上次怎麼做的」「記憶裡有沒有」，或「ClaudeX 有在跑嗎」「停用這條記憶」「回到上週那版」時使用。Also for sync memory, push memory to GitHub, remember this, save this conversation to memory, pending review, what did we do last time.
+---
+
+# ClaudeX 記憶
+
+使用者只會用平常的話說想做的事，不用知道指令、`--repo`、`--scope` 或 JSON。你能做的全部自己做；需要擁有者親手做的寫入（審查、推送、設遠端、還原、匯入），你把值全部填好，交給擁有者**一行**可以直接貼的指令。
+
+先看使用者要什麼，再讀對應的檔案照做：
+
+| 使用者說 | 讀 |
+| --- | --- |
+| 同步記憶、推到 GitHub、commit push、備份記憶、拉下來 | [sync.md](sync.md) |
+| 記下來、把這段對話記進記憶、這個做法記住 | [remember.md](remember.md) |
+| 把以前的對話（另一個對話視窗、上週的會話、某個專案的對話）沉澱成經驗 | [remember.md](remember.md) 第 5 節 |
+| 有什麼待審、幫我審查、1 核准 2 退回… | [review.md](review.md) |
+| 上次怎麼做的、記憶裡有沒有、這條規則從哪來；開新任務或任務轉向時也自己用 | [recall.md](recall.md) |
+| ClaudeX 有在跑嗎、怎麼沒有候選、修正記了嗎、停用這條、回到某一版 | [status.md](status.md) |
+
+## 守則（每個流程都適用）
+
+- 你只能執行這些 claudex 動作（與 `claudex/cli.py` 的 `UNGUARDED` 相同）：
+  <!-- unguarded:start -->
+  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit
+  <!-- unguarded:end -->
+  以及 MCP 工具 `search`、`get`、`propose`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
+- `review`、`sync`、`import`、`remote-set`、`revert`、`approve`、`return`、`reject`、CLI 的 `propose`、`init`、`connect` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。
+- 不核准、不替擁有者編理由、不捏造擁有者說過的話。不清掉 `CLAUDECODE`，不改 `hooks.json` 或任何 `settings.json`，不執行你自己寫的 `.cmd`。
+- 不直接對記憶庫跑 `git commit` 或 `git push`；那會變成 `unlisted_commits`。
+- Codex 不會設定 `CLAUDECODE`，CLI 在那裡不會擋這些動作，所以**以這段文字為準**。
+
+## 執行方式
+
+ClaudeX 的直譯器：`<python>` = `C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe`（`%USERPROFILE%\.claudex\runtime\Scripts\python.exe`）。你在 Claude Code 用 Bash（Git Bash）執行，路徑用正斜線、加引號：
+
+```bash
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
+```
+
+## 自動取值
+
+要交指令給擁有者前，先取得需要的值（記憶庫和範圍來自第一個，遠端只有同步、審查加推送時才需要第二個）。交出去的那一行**不能留任何 `<…>` 佔位**，你填進去的記憶庫和檔案路徑一律用正斜線：
+
+```bash
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --read-only status
+```
+
+- `hook-status`：`pool.path` 是記憶庫（`<pool>`），`allowlist[].scope` 是每個專案範圍（已是 `project:<名稱>`），`pending.total` 是待審數，`config.mode` 是模式。
+- `status`：`remote.remote` 與 `remote.branch` 是已核准的遠端；`remote` 為 `null` 表示還沒設遠端。
+
+**必帶範圍**：`review-plan`、`preview`、`pending`、`review`、`import` 一律帶 `--scope global`，再加每一個 `--scope <allowlist[].scope>`。少帶的話專案候選會看不到或被拒。`sync`、`remote-set`、`revert`、`health`、`status` 不帶範圍。
+
+**寫入提醒**：`review-plan` 和 `pending` 會先收取記憶庫的 `inbox/`，屬於寫入；純看狀態時只跑 `hook-status`（它的 `pending.total` 不含還沒收取的 inbox 檔）。
+
+## 交接格式（每次都一樣）
+
+1. 「從開始功能表開 PowerShell（不要用 Claude 或 Codex 裡的終端機）」
+2. 一個 `powershell` 區塊，裡面只有填好的一行
+3. 「應該會看到：…」
+4. 「好了跟我說」，之後你用唯讀指令確認結果，照實回報
+
+那一行如果會讀你寫的檔案（decisions、remote、revert、import、push、.cmd），先在聊天裡列出關鍵內容給擁有者看，再給那一行。
+
+## 編碼與檔案
+
+- 含非 ASCII 的 JSON 不用 `--json` 也不用管線（PowerShell 5.1 會吃掉引號、管線預設 ASCII）；你用 Write 工具或 Git Bash 重新導向寫成 UTF-8 檔，指令用 `--file <絕對路徑>`。不要用 PowerShell 的 `>`（5.1 會寫成 UTF-16）。
+- 暫存檔放 `D:/claudex-install/`（沒有就建立），不要放進記憶庫。
+- `event_id`、`id`、`topic` 只能用小寫英數、`-`、`_`，最多 80 字。
+
+## 回報
+
+- 先講結論，一兩句。查到的記憶附「條目 ID @ commit 前 7 碼」。
+- 沒做到的照實說：記憶庫、Git 或 MCP 不能用時說明限制，不把沒保存的內容說成已保存，不把待審說成已生效。

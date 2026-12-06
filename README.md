@@ -9,7 +9,7 @@
 ## 快速開始
 
 - **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的指令由你在一般 PowerShell 執行。
-- **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。
+- **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [claudex-memory skill](#skill)。
 
 ### 三步上手
 
@@ -28,6 +28,31 @@
 ```powershell
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
 ```
+
+<a id="skill"></a>
+
+### 讓 Claude 幫你操作（claudex-memory skill）
+
+裝上 skill 之後，上面的指令都不用自己組，直接用平常的話跟 Claude 說。在一般 PowerShell 貼這一行安裝（只做一次；`D:\ClaudeX` 換成你 clone 的資料夾）：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-memory" | Out-Null; Copy-Item D:\ClaudeX\agent-skills\claudex-memory\* "$env:USERPROFILE\.claude\skills\claudex-memory\" -Recurse -Force
+```
+
+裝完開新會話就能用：
+
+| 你說 | Claude 會 |
+| --- | --- |
+| 「記下來」「把這段對話記進記憶」 | 整理成 1–3 筆待審候選送出，不用你做任何事 |
+| 「把以前的對話沉澱成經驗」 | 列出你以前的對話讓你挑，讀完整理成 2–5 筆待審候選 |
+| 「有什麼待審」「審查」 | 每筆用一句話說明並給建議，再給你一行指令貼到 PowerShell，逐筆按 a/r/j/s；設好遠端時審完會順便推上 GitHub |
+| 「同步記憶」 | 給你一行把記憶推到私有 GitHub 的指令；第一次會先帶你設好私有遠端 |
+| 「上次怎麼做的」「記憶裡有沒有…」 | 直接回答，附條目 ID 和版本；查不到就說沒有 |
+| 「ClaudeX 有在跑嗎」「停用這條」「回到上週那版」 | 檢查狀態給一行結論；停用、還原會先讓你確認 |
+
+一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，審查後推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
+
+會寫入記憶庫的動作（核准、推送、匯入、還原）一律由你貼上執行，Claude 只準備好指令，不會替你核准。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
 
 <a id="trial"></a>
 

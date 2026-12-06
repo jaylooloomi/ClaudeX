@@ -1,0 +1,108 @@
+# 把這段對話記進記憶
+
+使用者說「記下來」「把這段對話記進記憶」「這個做法記住」「這個踩雷記一下」「幫我沉澱」「把這份舊對話整理進記憶（附檔案路徑）」「remember this」時照這份做。
+
+送出的內容只會變成**待審候選**，擁有者審查時才決定要不要生效。所以送之前不用再問一次，審查就是確認點。
+
+## 1. 先看要不要你送
+
+ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁有者審兩次：
+
+- **長期指示**：使用者那句話本身含有這些詞——從現在起、從今以後、今後、一律、from now on、going forward（強），或以後、往後、每次都、永遠、always、every time（弱）。這時只回「這句已自動排入提煉，排程整理後會出現在待審」，不要 propose。
+- **工作成果**：改了檔案、接著跑測試或檢查通過。這會由 hooks 和排程提煉，不用你送。
+
+「記下來」「記進記憶」不在這些詞裡，所以使用者這樣說時一定由你送。
+
+## 2. 提煉
+
+- 從四個角度看這段對話：結論、決策和理由、做法、教訓。合併成 **1–3 筆**，每筆一個可以重複使用的知識。不要送原始對話。
+- 抽象成下次用得上的形式：寫清楚適用條件（`applies`）和不適用的情況（`excludes`），觀察到的事實和推論分開寫。
+- `type` 從這 12 種選一個：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。真的判斷不了就用 `unclassified`（擁有者之後要補）。
+  - `method`（工作方法）要另附 `method` 物件，十個文字欄位：goal、prerequisites、inputs、steps、decisions、details、human、outputs、acceptance、exceptions。缺了雖然還是會進待審，但核准不了。
+- `domains`（選填，1–5 個，第一個是主領域）：engineering、research、product、market、business、management、operations。個人偏好和協作規則可以不填。
+- `scope`：只能是 `global`，或這個專案的 `project:<名稱>`（從 `hook-status` 的 `allowlist[].scope` 取）。只和這個專案有關就用專案範圍；不確定就用專案範圍，並在**最外層**（和 `intent` 同一層，不是 `entry` 裡面）加 `"ambiguous": true`。`entry` 裡只能放第 3 節列的欄位，多一個就整筆被拒（`unknown or missing entry fields`）。
+- `intent`：使用者說「以後都這樣」用 `long-term`；一般用 `candidate`。只限這次的例外用 `once`（不會進待審，只對本任務有效）。
+
+## 3. 送出
+
+先查一次有沒有已經記過：用 MCP `search`（或 [recall.md](recall.md) 的 CLI 備援）找同主題的條目。已經有一樣的就不送，告訴使用者「已經記過了」附條目 ID；有相近但要修正的，照下面「修正一條既有記憶」做。
+
+然後在聊天裡每筆列一行標題，呼叫 MCP 工具 `propose`：
+
+```json
+{
+  "event_id": "remember-20261206-windows-paths",
+  "intent": "candidate",
+  "ambiguous": false,
+  "entry": {
+    "id": "windows-paths",
+    "topic": "windows-paths",
+    "type": "lesson",
+    "scope": "project:my-app",
+    "title": "Windows 路徑在指令中一律用正斜線",
+    "body": "在 Bash、JSON 與 Python 中寫 Windows 路徑時用 C:/Users/...，不用反斜線。",
+    "why": "反斜線在 Bash 與 JSON 都要跳脫，漏掉時找不到檔案。",
+    "applies": "在 Windows 上寫指令或 JSON 設定",
+    "excludes": "只接受反斜線的舊工具",
+    "source_ref": "conversation-2026-12-06",
+    "evidence": "這次會話中改成正斜線後指令成功",
+    "domains": ["engineering"]
+  }
+}
+```
+
+- 最外層只有 `event_id`、`intent`、`ambiguous`（選填）、`base`（選填）、`entry`。
+- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`。
+- `event_id` 依內容固定（例如 `remember-<日期>-<id>`），重送時沿用同一個，不會重複進待審。
+- 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
+- 會被拒絕：`event_id` 用 `cc-`、`ib-`、`undo-` 開頭（保留給其他通道）；`topic` 以 `cc-` 開頭；`source_ref` 以 `claude-code:` 開頭；`tags` 含 `claude-code` 或 `auto-capture`；內容有 email、密鑰、零寬字元或控制字元。
+- 回 `"status": "duplicate"`：記憶裡已經有一樣的內容，告訴使用者「已經記過了」並附 `duplicate_of`。
+- 回覆有 `warnings`：照實轉述（例如 method 缺欄位），候選仍然進了待審。
+
+## 4. 回報
+
+固定一句：「已送出 N 筆待審（還沒生效）：〈標題 1〉、〈標題 2〉。想審查時跟我說『審查』。」
+
+## 5. 以前的對話視窗
+
+使用者說「把我以前的對話沉澱成經驗」「整理之前那個做麻將的對話」「把上週的會話記進記憶」時：
+
+1. **列出來讓使用者挑**（唯讀，只讀 `~/.claude/projects` 裡的對話紀錄）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" list --limit 15
+   ```
+
+   使用者有提到關鍵字就加 `--query <關鍵字>`。把結果整理成編號清單給使用者看：編號、標題（沒有標題就用 `first_prompt` 開頭）、日期、資料夾、訊息數。排程提煉的會話已自動排除。你現在這個會話也可能在清單裡，別選它。使用者已經講得很明確（例如「那個麻將的」只有一筆符合）就直接用，不必再問。
+
+2. **讀內容**（分頁，每頁約 12000 字）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" read "<path>" --offset 0
+   ```
+
+   回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
+
+3. **提煉**：照第 2 節，從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）。
+   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍。舊對話若是**別的專案**，通用的經驗用 `global`；不確定是否每個專案都適用時仍用 `global`，並在最外層加 `"ambiguous": true`，讓擁有者審查時決定。只屬於那個專案的知識不要硬塞進這個專案：把它們照第 6 節的格式另存成 `D:/claudex-install/later-<專案名>-<日期>.json`（scope 寫 `project:<那個專案名>`），告訴使用者「這幾筆屬於 X 專案，已另存，等 X 專案啟用 ClaudeX 後可以匯入」，不要現在交匯入指令。
+   - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
+   - `entry.source_kind` 用 `agent`。
+
+4. **送出與回報**：照第 3、4 節。清單裡每筆列一行標題，讓使用者知道整理出什麼。之後說「審查」就能核准並推上 GitHub。
+
+使用者給的是一個檔案路徑（匯出檔、筆記）而不是對話視窗時，直接用 Read 分段讀那個檔案，其餘相同。不要用 CLI 的 `distill`，那是擁有者動作。
+
+## 6. 沒有 `propose` 可用時
+
+這個專案沒有啟用 ClaudeX（MCP 回 `NOT_ENABLED`）、MCP 是唯讀（工具清單裡沒有 `propose`，例如 Codex 唯讀接入），或根本沒有 ClaudeX MCP 時，不要叫使用者換地方重說：
+
+1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>-<主題或對話檔名前 8 碼>.json`（不要覆蓋已存在的檔案，那可能是還沒匯入的另一批）。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或使用者指定的已啟用專案範圍。匯入成功後這個檔案留著也沒關係，同一個 `event_id` 重送不會重複進待審。
+2. 在聊天列出每筆標題，交給擁有者這一行（範圍照 SKILL.md 的「必帶範圍」填齊）：
+
+   ```powershell
+   & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
+   ```
+
+   應該會看到：`"ok": true`，`results` 每筆是 `pending`（或 `duplicate`）。
+3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明。
+4. 擁有者說「好了」之後，跑 `hook-status` 確認 `pending.total` 增加了，再說「已送出 N 筆待審」。
