@@ -232,6 +232,10 @@ def _summary(entry, path, context, version):
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
                    "evidence": entry["evidence"][:160], "applies": entry["applies"][:160],
                    "excludes": entry["excludes"][:160], "path": path, "version": version})
+    for key in ("background", "purpose"):
+        # Decision B provenance; entries stored before it may lack the fields.
+        if entry.get(key):
+            result[key] = entry[key][:160]
     if entry["source_kind"] == "external":
         result.update({k: entry[k] for k in ("source_url", "source_version", "license")})
     result.update(_freshness(entry, context))
@@ -301,6 +305,9 @@ def _lookup(conn, action, args, context, version):
             + f"\nSource: {e['source_ref']}"
             f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
+            + (f"\nBackground: {e['background']}" if e.get("background") else "")
+            + (f"\nPurpose: {e['purpose']}" if e.get("purpose") else "")
+            + (f"\nDerived from: {', '.join(e['derived_from'])}" if e.get("derived_from") else "")
             + ("\nReference: " + json.dumps(_freshness(e, context), ensure_ascii=False)
                if e.get("code_ref") else "") for path, e in ranked]
         result = {"version": version, "markdown": "\n\n".join(sections)}

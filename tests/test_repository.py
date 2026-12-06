@@ -523,6 +523,7 @@ class MemoryGitTests(unittest.TestCase):
         owner = {"actor": "owner", "scopes": ["global"]}
         item = {k: v for k, v in stored("gate", "acceptance").items()
                 if k not in {"approved_at", "proposed_at", "status", "source_kind", "tags", "links"}}
+        item.update(background="synthetic gate check", purpose="product checks cover the origin")
         pool.dispatch("propose", self.one, owner, {"event_id": "gate", "entry": item})
         review = pool.dispatch("preview", self.one, owner, {"event_id": "gate"})
         pool.dispatch("approve", self.one, owner, {"event_id": "gate", "digest": review["digest"]})

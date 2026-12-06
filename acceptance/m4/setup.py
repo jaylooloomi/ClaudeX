@@ -42,6 +42,8 @@ def seed(repo):
     cli(repo, "init", {}, every)
     entries = [rule["entry"] for rule in KIT["rules"]] + KIT["distractors"]
     for entry in entries:
+        # kit.json stays frozen (README); decision B provenance for the seeded rules is filled in here.
+        entry = {"background": "M4 驗收套件的合成擁有者規則", "purpose": "讓 M4 驗收任務照這條規則交付", **entry}
         event = {"event_id": "m4-" + entry["id"]}
         submitted = cli(repo, "propose", {**event, "entry": entry}, every)
         if submitted.get("status") != "pending":

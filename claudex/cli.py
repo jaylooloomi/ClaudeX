@@ -73,7 +73,8 @@ HELP = {
               "expected_head).\nSee docs/git.md#git-revert",
     "propose": "Submit a candidate entry for review; approval is a separate step.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
-               "evidence; optional status, domains, tags, links, code_ref, method, supersedes, source_kind, "
+               "evidence, background and purpose (required for a new id); optional status, domains, tags, links, "
+               "code_ref, method, supersedes, derived_from, source_kind, "
                "source_url, source_version, license}, optional base, intent, ambiguous, reviews. "
                "Type method needs a method object with ten text fields.\nSee docs/pool.md#candidates",
     "preview": "Show a candidate's diff, base and current commit, and the digest to approve.\nJSON: event_id.\n"

@@ -69,6 +69,8 @@
 8. **文件**：`docs/dream-mode.md`、排程提示原文；`claudex-memory` skill 加觸發語。
 9. **資料模型決定**：「過時」要怎麼表示（見第 9 節）。
 
+溯源欄位已經先做好（擁有者決定 B）：每條新條目都有 `background`（背景）、`why`（原因）、`purpose`（目的），合併出來的原則或流程用 `derived_from` 列出根據的原始條目 ID。核准時會檢查這些 ID 存在且看得到，來源條目可以保持 active。Dream Mode 的 `merge` 就靠 `derived_from` 連回原始經驗，見 [pool.md](pool.md#provenance)。
+
 ## 4 觸發方式比較表
 
 | 項目 | 定時 04:00 | 閒置偵測 | 手動 |

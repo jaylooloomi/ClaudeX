@@ -14,6 +14,8 @@ CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（
     "body": "在回報檔名之前，先檢查輸出存在且有內容。",
     "source_ref": "synthetic-run-01",
     "why": "合成輸入有可能產生空檔。",
+    "background": "交付合成匯出檔時，曾回報了一個空檔。",
+    "purpose": "回報的檔案都真的有內容。",
     "applies": "交付匯出檔",
     "excludes": "討論草案",
     "evidence": "合成匯出測試讀回 4 bytes"
@@ -41,6 +43,12 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 `scope` 支援 `global`、`category:<名稱>`、`project:<名稱>`。名稱、ID、topic 與 event ID 使用小寫英數、連字號及底線，首字元為英數，長度至多 80。選填的 `domains` 列 1–5 個領域名稱，第一個是主領域，決定 `experiences/` 底下的資料夾，其餘是關聯領域；新條目的領域名稱最長 32 個字元，不得是 Windows 保留名或以 `cc-` 開頭。偏好、個人背景與規則可以不給領域。類型為 `background`、`preference`、`collaboration-rule`、`judgment-principle`、`lesson`、`method`、`template`、`acceptance`、`project-context`、`decision`、`progress`、`resource`。宿主可以用 `unclassified` 送入分類不明的候選。只有完成分類並具來源、證據者可提升。`progress` 可放指向原專案進度的可攜引用；實際任務表由該專案維護。
 
+<a id="provenance"></a>
+
+每條新條目都要寫溯源（2026-12-06 擁有者決定 B）：`background` 是一開始在什麼情況下學到，`why` 是原因，`purpose` 是遵守它要達成什麼。三欄都用自己的話寫，換個專案也看得懂，`background` 與 `purpose` 各最多 2048 字元。新 ID 缺任一欄時，`propose` 回 `missing background` 或 `missing purpose`。修正既有條目時不能拿掉原本就有的 `background`、`purpose` 或 `derived_from`。決定前存下的舊條目沒有這兩欄也照常讀取、修正或停用；修正時回覆會在 `warnings` 提醒補上。
+
+`derived_from` 列出這條原則或流程是從哪些條目合併、提煉出來的（1–32 個 ID），供日後優化或合併時溯源。它和另外兩種連結不同：`links` 只是相關條目的參考，不檢查是否存在；`supersedes` 表示取代一條舊條目，舊條目必須先改為 `superseded`。`derived_from` 在核准時檢查每個 ID 都存在，且範圍是 `global` 或與本條相同；來源條目不必停用，可以繼續 active。
+
 工作方法另附 `method` 物件，十個文字欄位為 `goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。其他選填資料包括 `tags`、`links`、`code_ref`。程式引用含 `repo`、`path`、`revision` 與選填的 `symbol`，scope 必須與引用的專案一致。外部一般知識以 `source_kind: "external"` 提名，核准前須有可公開引用的 HTTPS `source_url`、`source_version`、`license` 與驗證證據。其他來源可用 `personal`、`joint` 或 `agent`。來源連結儲存為資料。系統不自動取回、安裝或執行它。
 
 <a id="batch-review"></a>
@@ -61,7 +69,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ```text
 ---
-{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
+{"intent": "candidate", "entry": {"id": "windows-paths", "topic": "windows-paths", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "…", "why": "…", "background": "…", "purpose": "…", "applies": "…", "excludes": "", "evidence": "…", "source_ref": "…"}}
 ---
 條目內容
 ```

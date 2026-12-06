@@ -40,7 +40,7 @@
 ## 3. 停用一條記憶
 
 1. 用 MCP `get` 讀到完整條目，記下回傳的完整 commit。
-2. 用 MCP `propose` 送出：沿用同一個 `id`，11 個必填欄位照抄，加 `"status": "disabled"`；`why` 寫擁有者的原話；外層加 `"base": "<完整 40 碼 commit>"`，換一個新的 `event_id`（例如 `disable-<日期>-<id>`）。
+2. 用 MCP `propose` 送出：沿用同一個 `id`，11 個必填欄位照抄（有 `background`、`purpose`、`derived_from` 也照抄），加 `"status": "disabled"`；`why` 寫擁有者的原話；外層加 `"base": "<完整 40 碼 commit>"`，換一個新的 `event_id`（例如 `disable-<日期>-<id>`）。
 3. 告訴擁有者：「已送出停用，審查核准後生效。」接著照 review.md。
 
 ## 4. 回到某個舊版本

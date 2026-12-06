@@ -42,6 +42,8 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
     "title": "Windows 路徑在指令中一律用正斜線",
     "body": "在 Bash、JSON 與 Python 中寫 Windows 路徑時用 C:/Users/...，不用反斜線。",
     "why": "反斜線在 Bash 與 JSON 都要跳脫，漏掉時找不到檔案。",
+    "background": "在 Windows 上用 Git Bash 跑腳本時，含反斜線的路徑讓指令找不到檔案",
+    "purpose": "同一條指令在 Bash、PowerShell 與 JSON 設定都能直接用",
     "applies": "在 Windows 上寫指令或 JSON 設定",
     "excludes": "只接受反斜線的舊工具",
     "source_ref": "conversation-2026-12-06",
@@ -52,7 +54,8 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 ```
 
 - 最外層只有 `event_id`、`intent`、`ambiguous`（選填）、`base`（選填）、`entry`。
-- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`。
+- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）。
+- 修正既有條目時保留原本的 `background`、`purpose`、`derived_from`，不要刪；舊條目沒有這兩欄時順手補上。
 - `event_id` 依內容固定（例如 `remember-<日期>-<id>`），重送時沿用同一個，不會重複進待審。
 - 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
 - 會被拒絕：`event_id` 用 `cc-`、`ib-`、`undo-` 開頭（保留給其他通道）；`topic` 以 `cc-` 開頭；`source_ref` 以 `claude-code:` 開頭；`tags` 含 `claude-code` 或 `auto-capture`；內容有 email、密鑰、零寬字元或控制字元。

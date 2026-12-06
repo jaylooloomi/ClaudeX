@@ -20,6 +20,7 @@ def setup(root):
     start = perf_counter()
     entry = {"id":"stock-handoff","topic":"warehouse","type":"preference","scope":scope,
              "title":"Replenishment handoff","body":rule,"why":"The night shift uses the same warehouse convention for successive batches.",
+             "background":"A synthetic night-shift replenishment handoff.","purpose":"Successive batches follow one warehouse convention.",
              "source_kind":"joint","source_ref":"synthetic-intake-s1","applies":"warehouse replenishment",
              "excludes":"other warehouses","evidence":"Initial synthetic batch checked: two cartons per zone, P3 held.",
              "tags":["replenishment","warehouse","handoff"]}

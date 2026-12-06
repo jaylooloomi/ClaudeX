@@ -18,7 +18,7 @@ from pathlib import Path
 from claudex import pool
 for n in range(5):
     item = dict(id=f"w{sys.argv[2]}-{n}", topic="export", type="lesson", scope="global", title="t", body="b",
-                source_ref="s", why="w", applies="a", excludes="", evidence="e")
+                source_ref="s", why="w", applies="a", excludes="", evidence="e", background="g", purpose="p")
     pool.dispatch("propose", Path(sys.argv[1]), {"actor": "host", "channel": "mcp", "scopes": ["global"], "lock_wait": 30},
                   {"event_id": item["id"], "entry": item})
 print("done")
@@ -29,7 +29,8 @@ def entry(**changes):
     return dict(dict(id="delivery", topic="export", type="acceptance", scope="global",
                      title="檢查輸出", body="確認合成檔案存在。", source_ref="fixture-a",
                      why="避免空輸出", applies="export", excludes="draft",
-                     evidence="fixture-a produced one file"), **changes)
+                     evidence="fixture-a produced one file", background="a synthetic export run",
+                     purpose="catch empty output before delivery"), **changes)
 
 
 class PoolTest(unittest.TestCase):
@@ -72,6 +73,78 @@ class PoolTest(unittest.TestCase):
 
     def changed(self):
         return sorted(repository.git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines())
+
+    def test_new_entries_need_background_and_purpose(self):
+        """Decision B: a new ID records where it was learned and what it achieves; the inbox names the field."""
+        for field in ("background", "purpose"):
+            item = entry()
+            del item[field]
+            with self.assertRaisesRegex(ValueError, f"^missing {field}$"):
+                self.host_propose("no-" + field, item)
+            with self.assertRaisesRegex(ValueError, f"missing {field}"):
+                self.host_propose("blank-" + field, entry(**{field: "  "}))
+        with self.assertRaisesRegex(ValueError, "background is longer than 2048"):
+            self.host_propose("long", entry(background="x" * 2049))
+        self.assertEqual(self.host_propose("ok", entry())["status"], "pending")
+
+    def test_legacy_entry_without_provenance_parses_revises_and_disables(self):
+        legacy = {k: v for k, v in entry().items() if k not in pool.PROVENANCE}
+        self.commit_topic("rules/export.md", legacy)
+        stored = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))
+        self.assertNotIn("background", stored[0])
+        pool.validate(stored[0], stored=True)
+        revised = self.host_propose("legacy-fix", dict(legacy, body="Check the synthetic file twice."))
+        self.assertEqual(revised["status"], "pending")
+        self.assertTrue(any("background and purpose missing" in w for w in revised["warnings"]), revised)
+        review = self.run_action("preview", event_id="legacy-fix")
+        self.run_action("approve", event_id="legacy-fix", digest=review["digest"])
+        disabled = self.host_propose("legacy-off", dict(legacy, body="Check the synthetic file twice.", status="disabled"))
+        self.assertEqual(disabled["status"], "pending")
+        review = self.run_action("preview", event_id="legacy-off")
+        self.assertEqual(self.run_action("approve", event_id="legacy-off", digest=review["digest"])["status"], "approved")
+        # Filling the fields in on a later revision is the hinted next step, and the warning goes away.
+        filled = self.host_propose("legacy-fill", entry(body="Check the synthetic file twice.", status="disabled"))
+        self.assertNotIn("warnings", filled)
+
+    def test_revision_keeps_provenance(self):
+        self.approved("first", entry())
+        for field in ("background", "purpose"):
+            item = entry(body="Changed body.")
+            del item[field]
+            with self.assertRaisesRegex(ValueError, f"keep {field} when revising"):
+                self.host_propose("drop-" + field, item)
+        self.assertEqual(self.host_propose("edit", entry(background="A rewritten synthetic export run."))["status"],
+                         "pending")
+
+    def test_derived_from_names_visible_entries_at_approval(self):
+        self.approved("src", entry(id="source-a", body="Source A."))
+        self.approved("hidden", entry(id="source-b", body="Source B.", scope="project:demo"))
+        with self.assertRaisesRegex(ValueError, "invalid derived_from"):
+            self.host_propose("empty", entry(id="merged", derived_from=[]))
+        with self.assertRaisesRegex(ValueError, "cannot name the entry itself"):
+            self.host_propose("self", entry(id="merged", derived_from=["merged"]))
+        with self.assertRaisesRegex(ValueError, "invalid derived_from"):
+            self.host_propose("many", entry(id="merged", derived_from=[f"s{n}" for n in range(33)]))
+        # Unknown IDs and IDs outside the entry's scope get the same refusal at approval.
+        for event, source in (("unknown", "nowhere"), ("outside", "source-b")):
+            self.host_propose(event, entry(id="merged-" + event, body="Merged " + event, derived_from=[source]))
+            review = self.run_action("preview", event_id=event)
+            with self.assertRaisesRegex(ValueError, f"derived_from names {source}, which is not an entry visible"):
+                self.run_action("approve", event_id=event, digest=review["digest"])
+        # An active source is fine and stays active; duplicates collapse.
+        result = self.approved("merge", entry(id="merged", body="Merged principle.",
+                                              derived_from=["source-a", "source-a"]))
+        self.assertEqual(result["status"], "approved")
+        current = {e["id"]: e for e in pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))}
+        self.assertEqual(current["merged"]["derived_from"], ["source-a"])
+        self.assertEqual(current["source-a"]["status"], "active")
+        # A project-scoped entry may build on a source in its own scope.
+        self.assertEqual(self.approved("merge-demo", entry(id="merged-demo", body="Demo principle.", scope="project:demo",
+                                                           derived_from=["source-b", "source-a"]))["status"], "approved")
+        # A revision may not drop derived_from.
+        item = entry(id="merged", body="Merged principle, revised.")
+        with self.assertRaisesRegex(ValueError, "keep derived_from when revising"):
+            self.host_propose("drop-derived", item)
 
     def test_topic_private_queue_replay_and_correction(self):
         old = repository.head(self.repo)
@@ -753,6 +826,7 @@ class PoolTest(unittest.TestCase):
                       "title": "Quote Windows paths in Git Bash",
                       "body": "Pass Windows paths to Git Bash with forward slashes inside single quotes.",
                       "why": "Backslashes were consumed by the shell in a verified run.",
+                      "background": "A Git Bash session on Windows.", "purpose": "Keep Windows paths intact.",
                       "applies": "Git Bash commands on Windows", "excludes": "PowerShell scripts",
                       "evidence": "verification pattern matched; exit 0",
                       "source_ref": "claude-code:0123456789ab:done:01234567", "source_kind": "joint",

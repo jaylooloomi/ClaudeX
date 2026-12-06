@@ -17,7 +17,9 @@ def entry(**changes):
                      domains=["engineering"], title="Quote Windows paths in Git Bash",
                      why="Backslashes were consumed by the shell in a verified run.",
                      applies="Git Bash commands on Windows", excludes="PowerShell scripts",
-                     evidence="verification pattern matched; exit 0", source_ref="agent:demo-session"), **changes)
+                     evidence="verification pattern matched; exit 0", source_ref="agent:demo-session",
+                     background="A synthetic Git Bash session on Windows.",
+                     purpose="Keep Windows paths intact in shell commands."), **changes)
 
 
 def document(item=None, body="Pass Windows paths with forward slashes inside single quotes.", **front):
@@ -94,6 +96,18 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(review["channel"], "inbox")
         approved = pool.dispatch("approve", self.repo, self.owner, {"event_id": event_of(data), "digest": review["digest"]})
         self.assertNotEqual(approved["version"], head)
+
+    def test_new_entry_without_provenance_is_listed_by_field(self):
+        """Decision B: a new ID without background or purpose stays in the inbox, named by the missing field."""
+        for field in ("background", "purpose"):
+            item = entry(id="no-" + field)
+            del item[field]
+            self.put(f"no-{field}.md", document(item=item))
+        report = inbox.ingest(self.repo)
+        self.assertEqual(report["ingested"], [])
+        self.assertEqual({e["file"]: e["field"] for e in report["errors"]},
+                         {"no-background.md": "background", "no-purpose.md": "purpose"})
+        self.assertEqual(self.pending(), [])
 
     def test_bad_files_stay_in_place_and_are_listed_by_field(self):
         text = document().decode("utf-8")

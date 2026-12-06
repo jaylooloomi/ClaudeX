@@ -439,6 +439,7 @@ CANDIDATE = {
         "type": {"type": "string", "enum": sorted(pool.TYPES | {"unclassified"})},
         "domains": {"type": "array", "items": {"type": "string"}, "maxItems": 5}, "topic": {"type": "string"},
         "title": _text(80), "body": _text(1500), "why": _text(300), "applies": _text(200), "excludes": _text(200),
+        "background": _text(300), "purpose": _text(300),
         "evidence_note": _text(300), "ambiguous": {"type": "boolean"},
         "method": {"anyOf": [METHOD_SCHEMA, {"type": "null"}]},
         "related_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
@@ -466,7 +467,7 @@ Classification (memory-classification rules). Keep three dimensions apart: type 
 
 Distill, then classify. First decide what was actually learned, then classify it. Abstract enough to be reusable, but keep the source, the conditions where it applies, the exclusions and the counterexamples. Separate what was observed from what is inferred and from principles that still need confirmation; mark the uncertain parts as such in the body.
 
-Writing. Use the language the owner used in the session. Rewrite in your own words: do not copy sentences, code or long phrases from the excerpt, including inside backticks; only exact file paths or commands listed in the facts may be quoted. No names, e-mail addresses, credentials, keys, tokens, connection strings, private URLs or personal data. No base64 or hex blobs. Title at most 80 characters; body at most 1500; why at most 300; applies and excludes at most 200; evidence_note at most 300 and limited to what the facts and excerpt show; each method field at most 600.
+Writing. Use the language the owner used in the session. Rewrite in your own words: do not copy sentences, code or long phrases from the excerpt, including inside backticks; only exact file paths or commands listed in the facts may be quoted. No names, e-mail addresses, credentials, keys, tokens, connection strings, private URLs or personal data. No base64 or hex blobs. Provenance (decision B), each in your own words and written so it still makes sense in another project: background is the situation the knowledge was first learned in, why is the cause, purpose is what following it achieves. When you revise a related entry, keep its background and add to it rather than replacing it. Title at most 80 characters; body at most 1500; why, background and purpose at most 300 each; applies and excludes at most 200; evidence_note at most 300 and limited to what the facts and excerpt show; each method field at most 600.
 
 References. When the owner refers to "this", "like above" or similar, resolve it from the excerpt; when you cannot, set ambiguous to true. Use target_id only to revise one of the related entries given to you, otherwise null. related_ids may list only the related entry IDs given to you. slug is a short lowercase name for a new entry (letters, digits, hyphen). topic is a lowercase slug grouping similar entries; reuse an existing topic when it fits. Return at most two candidates; a stop or correction job keeps only the first."""
 TIMEOUT = 180
@@ -637,7 +638,8 @@ LIMITS = {"stop": 1, "handoff": 2, "correction": 1}
 ALLOWED = {"stop": {"lesson", "method", "template", "acceptance", "decision"},
            "handoff": {"decision", "project-context", "lesson", "method", "template"},
            "correction": {"preference", "collaboration-rule", "judgment-principle", "acceptance", "lesson"}}
-TEXTS = {"title": 80, "body": 1500, "why": 300, "applies": 200, "excludes": 200, "evidence_note": 300}
+TEXTS = {"title": 80, "body": 1500, "why": 300, "background": 300, "purpose": 300, "applies": 200, "excludes": 200,
+         "evidence_note": 300}
 SEPARATORS = {0x2028: None, 0x2029: None, 0x85: None}
 WORDS = re.compile(r"[A-Za-z0-9]+")
 CJK_RUN = re.compile(CJK.pattern + "+")
@@ -655,7 +657,8 @@ def facts(kind, found, window, trigger=None):
 
 def prompt(facts, excerpt, entries, topics, submitted):
     """The distiller's stdin: facts, up to 5 related entries, up to 20 topics, this session's submissions, excerpt."""
-    related = [{k: entry[k][:400] if k == "body" else entry[k] for k in ("id", "type", "scope", "title", "body")}
+    related = [{k: entry[k][:400] if k == "body" else entry[k]
+                for k in ("id", "type", "scope", "title", "body", "why", "background", "purpose") if k in entry}
                for entry in entries[:5]]
     return (f"Job kind: {facts['kind']}\nFacts: {pool.canonical(facts)}\n"
             f"Related approved entries: {pool.canonical(related)}\nExisting topics: {pool.canonical(list(topics)[:20])}\n"
@@ -796,6 +799,10 @@ def proposal(item, job, n, scope, facts, base=None):
              "scope": scope, "title": item["title"], "body": item["body"], "why": item["why"], "source_ref": source,
              "applies": item["applies"], "excludes": item["excludes"], "evidence": _evidence(facts, item["evidence_note"]),
              "source_kind": kind, "tags": ["claude-code", "auto-capture"], "links": list(item["related_ids"])}
+    for key in pool.PROVENANCE:
+        # Left out when blank: pool refuses a new ID without it, and an older entry may still lack it.
+        if item[key].strip():
+            entry[key] = item[key]
     if item["domains"]:
         entry["domains"] = list(item["domains"])
     if item["method"]:

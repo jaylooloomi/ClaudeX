@@ -545,7 +545,9 @@ def candidate(**changes):
     return dict(dict(target_id=None, slug="export-check", type="lesson", domains=["engineering"], topic="export",
                      title="Verify exports before reporting", body="Run the export check, then report the result.",
                      why="An unchecked export shipped with a missing column.", applies="CSV exports", excludes="drafts",
-                     evidence_note="The check passed after the fix.", ambiguous=False, method=None, related_ids=[]),
+                     evidence_note="The check passed after the fix.",
+                     background="A CSV export task with a written column spec.",
+                     purpose="Report only exports that match the spec.", ambiguous=False, method=None, related_ids=[]),
                 **changes)
 
 
@@ -587,7 +589,8 @@ class ValidateTest(unittest.TestCase):
         cases = [(candidate(body=f"Note: {copied}."), ["body"]), (candidate(why=cjk), ["why"]),
                  (candidate(body=f"Use `{copied}` here."), ["body"]),
                  (candidate(type="method", method=dict(METHOD, steps=copied)), ["method.steps"]),
-                 (candidate(body=f"Read {LONG_PATH} first."), ["body"])]
+                 (candidate(body=f"Read {LONG_PATH} first."), ["body"]),
+                 (candidate(background=f"Seen when {copied}."), ["background"]), (candidate(purpose=cjk), ["purpose"])]
         for item, fields in cases:
             self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], fields)
         kept, _ = self.check("stop", candidate(body=f"Read `{LONG_PATH}` first."))

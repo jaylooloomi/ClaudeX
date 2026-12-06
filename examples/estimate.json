@@ -8,6 +8,8 @@
     "title": "Estimate costs from verified work units",
     "body": "Estimate a new internal case from its own constraints.\n\nRead the current task and the owner's assumptions.\n\nWork units, measured unit times, day length, day rate, exclusions.\n\nList unknowns; compare alternatives; assess technical risks; run a small check; derive each line of effort; reconcile totals.\n\nIdentify uncertain integrations and choose a reversible fallback. Classify evidence as physical, substitute, document-only, or untested.\n\nKeep units visible. Sum hours, divide by hours per day, multiply by this case's day rate. Re-estimate after scope changes.\n\nAsk only for a material unknown or a new external authorization.\n\nItemized hours, days, cost, assumptions, risk matrix, evidence, impact and exclusions.\n\nRecompute every line and total from current inputs; identify each evidence level.\n\nIf the real device is unavailable, use an explicitly labelled substitute and isolate the residual risk.",
     "why": "Different input volume, risk and scope change the estimate.",
+    "background": "A cost estimate built from verified work units.",
+    "purpose": "Estimates stay tied to the work that was actually verified.",
     "source_ref": "synthetic-estimate-rubric",
     "applies": "cost estimation",
     "excludes": "layout selection",

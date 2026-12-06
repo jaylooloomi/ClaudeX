@@ -478,6 +478,7 @@ def _semantic_keys(repo, base, tip, paths):
                 keys.add(("id", item["id"]))
                 keys.add(("title", item["scope"], item["title"].casefold().strip()))
                 keys.update(("id", link) for link in item.get("links", []))
+                keys.update(("id", source) for source in item.get("derived_from", []))
                 if item.get("supersedes"):
                     keys.add(("id", item["supersedes"]))
     return keys

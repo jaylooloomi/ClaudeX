@@ -25,7 +25,13 @@ SCOPE = re.compile(r"(?:global|(?:category|project):[a-z0-9][a-z0-9_-]{0,79})\Z"
 REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
 METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
-OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains"}
+OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains",
+            "background", "purpose", "derived_from"}
+# Decision B (2026-12-06): where an entry was first learned and what following it achieves. Optional in the
+# schema so stored entries keep parsing; _submit requires both for a new ID.
+PROVENANCE = ("background", "purpose")
+# A merged principle names the entries it was distilled from; unlike links, approval checks each one exists.
+MAX_DERIVED = 32
 SYSTEM = {"proposed_at", "approved_at"}
 # What SECRET refuses, by kind, so feedback refusals can name the rule without echoing the text (FU-29).
 # A URL with user info also looks like an email address, so it is checked first.
@@ -110,6 +116,9 @@ def validate(entry, stored=False):
     for key in ("body", "title", "why", "applies", "excludes", "evidence", "source_ref"):
         item[key] = string(item[key], key, empty=key in {"excludes", "evidence", "source_ref"}, maximum=32768 if key == "body" else 2048)
     require(not re.search(r"^<!-- claudex-entry:", item["body"], re.MULTILINE), "reserved body marker")
+    for key in PROVENANCE:
+        if key in item:
+            item[key] = string(item[key], key, maximum=2048)
     item.setdefault("status", "active")
     require(isinstance(item["status"], str) and item["status"] in STATES, "unknown status")
     item.setdefault("source_kind", "joint")
@@ -123,6 +132,12 @@ def validate(entry, stored=False):
     for key in ("supersedes",):
         if key in item:
             label(item[key], key)
+    if "derived_from" in item:
+        sources = item["derived_from"]
+        require(isinstance(sources, list) and 1 <= len(sources) <= MAX_DERIVED,
+                f"invalid derived_from; list 1-{MAX_DERIVED} entry IDs")
+        item["derived_from"] = list(dict.fromkeys(label(x, "derived_from") for x in sources))
+        require(item["id"] not in item["derived_from"], "derived_from cannot name the entry itself")
     for key in ("source_version", "license", "source_url"):
         if key in item:
             item[key] = string(item[key], key, maximum=1024)
@@ -476,6 +491,12 @@ def _approve(repo, row, context, review_digest):
         prior = _find(repo, view["base"], item["supersedes"], "")
         require(prior and prior[1]["scope"] == item["scope"] and prior[1]["status"] != "active",
                 "review retirement of the superseded entry first")
+    for source_id in item.get("derived_from", []):
+        # Decision B: sources stay as they are (active is fine); each must exist and be readable wherever the
+        # entry is. Hidden and absent IDs get the same answer (CORE-9).
+        source = _find(repo, view["base"], source_id, "")
+        require(source and source[1]["scope"] in {"global", item["scope"]},
+                f"derived_from names {source_id}, which is not an entry visible in scope {item['scope']}")
     item["proposed_at"] = row["proposed_at"]
     item["approved_at"] = now()
     validate(item, stored=True)
@@ -598,11 +619,17 @@ def _promote(repo, row, context):
 
 def _warnings(item):
     """Why a candidate cannot be approved yet, as propose and review-plan show it; empty when it can."""
+    warnings = []
     try:
         promotable(item)
     except ValueError as exc:
-        return [f"not approvable yet: {exc}; revise it with rebase before approving"]
-    return []
+        warnings.append(f"not approvable yet: {exc}; revise it with rebase before approving")
+    missing = [key for key in PROVENANCE if key not in item]
+    if missing:
+        # Only an entry stored before decision B lacks them; _submit refuses a new ID without both.
+        warnings.append(f"{' and '.join(missing)} missing; this older entry still passes, but add where it was "
+                        "first learned (background) and what following it achieves (purpose) when you next revise it")
+    return warnings
 
 
 def _separators(item):
@@ -636,6 +663,19 @@ def _propose(repo, context, args):
     return result
 
 
+def _provenance(item, original):
+    """Decision B: a new entry records where it was first learned and what following it achieves.
+
+    A revision keeps the provenance it has; an older entry without it can still be revised or disabled.
+    """
+    if original is None:
+        for key in PROVENANCE:
+            require(key in item, f"missing {key}")
+        return
+    dropped = [key for key in (*PROVENANCE, "derived_from") if key in original and key not in item]
+    require(not dropped, f"keep {', '.join(dropped)} when revising; edit the text instead of removing it")
+
+
 def _submit(repo, context, args):
     require(isinstance(args, dict) and set(args) <= {"event_id", "entry", "intent", "reviews", "ambiguous", "base"}, "unknown proposal fields")
     event = _event_id(args.get("event_id"), context)
@@ -660,6 +700,7 @@ def _submit(repo, context, args):
             and gitstore.git(repo, "merge-base", base, version) == base, "invalid proposal base")
     found, hidden = _scoped_match(repo, base, item, context)
     original = _content(found[1]) if found else None
+    _provenance(item, original)
     if original and original.get("feedback"):
         # CORE-8: fit the log here so the reviewed diff already shows any record a correction rotates out.
         item = _rotate(dict(item, feedback=original["feedback"]), limit=ENTRY_LIMIT - SYSTEM_ROOM)
@@ -826,6 +867,8 @@ def _rebase(repo, row, context, args):
         del row["conflict"]
     else:
         require(revised["id"] == row["id"], "retain the stable ID when revising")
+    if "entry" in args:
+        _provenance(revised, effective)
     row.update(id=revised["id"], entry=_carry_feedback(row, revised, effective),
                base=preview["current"], original=effective, status="pending")
     _save(_record(repo, row["event_id"]), row)

@@ -531,7 +531,8 @@ class CrossHostTasks(unittest.TestCase):
         entry = {"id": f"s24-{name}-lesson", "topic": "lessons", "type": "lesson", "scope": "global",
                  "title": f"{name} 任務的教訓", "body": "交付前先跑檢查。", "why": "這次檢查抓到漏掉的欄位。",
                  "source_ref": f"s24-{name}-session", "applies": name, "excludes": "其他任務",
-                 "evidence": evidence, "links": used}
+                 "evidence": evidence, "links": used, "background": f"{name} 任務交付前的檢查",
+                 "purpose": "交付前抓到漏掉的欄位"}
         result = subprocess.run([sys.executable, "-B", "-m", "claudex", "--repo", str(self.pool), "propose",
                                  "--file", "-"], input=json.dumps({"event_id": f"s24-{name}", "entry": entry}),
                                 cwd=PRODUCT, env=self.env, capture_output=True, text=True, encoding="utf-8",

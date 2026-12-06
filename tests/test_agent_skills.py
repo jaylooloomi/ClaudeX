@@ -218,7 +218,8 @@ class SkillFlowTest(unittest.TestCase):
                  "title": "Windows 路徑在指令中一律用正斜線", "body": "寫 Windows 路徑時用 C:/Users/...。",
                  "why": "反斜線要跳脫，漏掉時找不到檔案。", "applies": "在 Windows 上寫指令或 JSON",
                  "excludes": "", "source_ref": "conversation-2026-12-06", "evidence": "改成正斜線後指令成功",
-                 "domains": ["engineering"], "source_kind": "agent"}
+                 "domains": ["engineering"], "source_kind": "agent",
+                 "background": "在 Windows 上用 Git Bash 執行含路徑的指令", "purpose": "讓指令在各種殼層都找得到檔案"}
         batch = self.write("import.json", {"proposals": [
             {"event_id": "remember-20261206-windows-paths", "intent": "candidate", "ambiguous": False, "entry": entry}]})
         imported = self.run_cli("import", "--file", batch, scopes=scopes)

@@ -4,7 +4,7 @@ _TOPIC_EXAMPLE = """---
 schema_version: 1
 topic: "windows-paths"
 entries:
-  - {"applies":"在 Windows 上執行 Bash、PowerShell 指令或寫入 JSON 設定","approved_at":"2026-11-29T00:00:00.000000+00:00","domains":["engineering","operations"],"evidence":"合成測試中兩種寫法都讀回同一個檔案","excludes":"只接受反斜線的舊版 Windows 工具","id":"windows-paths","links":[],"proposed_at":"2026-11-29T00:00:00.000000+00:00","scope":"global","source_kind":"joint","source_ref":"synthetic-example-01","status":"active","tags":[],"title":"Windows 路徑在指令中一律用正斜線","topic":"windows-paths","type":"lesson","why":"反斜線在 Bash 與 JSON 中都需要跳脫，漏掉時指令會找不到檔案。"}
+  - {"applies":"在 Windows 上執行 Bash、PowerShell 指令或寫入 JSON 設定","approved_at":"2026-11-29T00:00:00.000000+00:00","background":"在 Windows 上用 Git Bash 跑腳本時，含反斜線的路徑讓指令找不到檔案","domains":["engineering","operations"],"evidence":"合成測試中兩種寫法都讀回同一個檔案","excludes":"只接受反斜線的舊版 Windows 工具","id":"windows-paths","links":[],"proposed_at":"2026-11-29T00:00:00.000000+00:00","purpose":"讓同一條指令在 Bash、PowerShell 與 JSON 設定中都能直接使用","scope":"global","source_kind":"joint","source_ref":"synthetic-example-01","status":"active","tags":[],"title":"Windows 路徑在指令中一律用正斜線","topic":"windows-paths","type":"lesson","why":"反斜線在 Bash 與 JSON 中都需要跳脫，漏掉時指令會找不到檔案。"}
 ---
 
 <!-- claudex-entry:windows-paths -->
@@ -12,7 +12,7 @@ entries:
 """
 
 _INBOX_EXAMPLE = """---
-{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
+{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "background": "交付 CSV 匯出時，曾發現少了規格中的欄位", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "purpose": "在交付前抓到漏掉的欄位", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
 ---
 匯出 CSV 前，先比對輸出的欄數與規格列出的欄位數；不同時停下來檢查，不要直接交付。
 """
@@ -65,7 +65,8 @@ _RULES = """# RULES
 """ + _TOPIC_EXAMPLE + """```
 
 - 必填欄位：`id`、`topic`、`type`、`scope`、`title`、`body`、`why`、`applies`、`excludes`、`evidence`、`source_ref`。其中 `excludes`、`evidence`、`source_ref` 可以是空字串，但沒有 `source_ref` 與 `evidence` 的候選不能核准。
-- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`method`、`code_ref`、`source_url`、`source_version`、`license`。
+- 溯源欄位：`background`（一開始在什麼情況下學到）、`purpose`（遵守它要達成什麼）。新條目兩者都必填；舊條目沒有也能讀取、修正或停用，修正時補上。原因寫在 `why`。
+- 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
 - `scope` 是 `global`、`category:<名稱>` 或 `project:<名稱>`；`status` 是 `active`（預設）、`disabled` 或 `superseded`；`source_kind` 是 `joint`（預設）、`personal`、`agent` 或 `external`。
 - `method` 類型的條目另附 `method` 物件，十個文字欄位都要填：`goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。
 
@@ -97,13 +98,13 @@ _RULES = """# RULES
 
 ## 4. 更新與去重
 
-- 修正既有條目時沿用同一個 `id`，送出修正後的完整條目，並在 `why` 說明理由。
+- 修正既有條目時沿用同一個 `id`，送出修正後的完整條目，並在 `why` 說明理由。保留原本的 `background`、`purpose` 與 `derived_from`，要改就改寫內容，不要刪掉。
 - 取代舊條目時，舊條目改為 `superseded`，新條目以 `supersedes` 指向舊 ID，兩者範圍相同。停用時以同一個 `id` 送出 `status: "disabled"`。
 - 相同內容不重送。送出前先查詢是否已有相同或相近的條目，有的話以修正取代新增；條件不同的相近內容用不同的 `id`，以 `applies` 與 `excludes` 寫清楚各自的適用情境。
 
 ## 5. 沉澱與分類
 
-- 只記可重複使用的經驗。可以用偏好、協作規則、工作流程、實戰經驗與重要決策作為檢查角度，但不要求每次都產生。每條附來源（`source_ref`）、理由（`why`）、適用情境（`applies`）、不適用情境（`excludes`）與證據（`evidence`）。
+- 只記可重複使用的經驗。可以用偏好、協作規則、工作流程、實戰經驗與重要決策作為檢查角度，但不要求每次都產生。每條附來源（`source_ref`）、背景（`background`）、原因（`why`）、目的（`purpose`）、適用情境（`applies`）、不適用情境（`excludes`）與證據（`evidence`）。
 - 不記原始對話、個人資料、密鑰或權杖，也不記任務進度；專案進度以專案自己的 `TASKS.md`、`PROGRESS.md` 為準，`progress` 條目只引用它們。
 - 沉澱與分類分開：先整理已完成工作中有價值的資訊，再判斷分類。分類有三個彼此獨立的維度：
   1. 類型（`type`）：第 1 節的十二種類型之一，決定目錄。

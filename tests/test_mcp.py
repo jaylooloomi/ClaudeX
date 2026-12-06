@@ -21,7 +21,8 @@ OWNER = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project
 def entry(id, scope, **changes):
     return dict(dict(id=id, topic="delivery", type="acceptance", scope=scope, title=f"Check {id}",
                      body=f"Confirm the {id} artifact exists.", why="Catch missing files", source_ref="synthetic",
-                     applies="delivery", excludes="draft", evidence="synthetic check"), **changes)
+                     applies="delivery", excludes="draft", evidence="synthetic check",
+                     background="A synthetic delivery run", purpose="Catch missing artifacts"), **changes)
 
 
 def request(request_id, method, params):
