@@ -46,6 +46,22 @@
 - 回「not one the owner typed」或「cannot be identified」：照實告訴擁有者，不要繞過。改用第 4 節的 PowerShell。
 - 套用後的新 commit 會在背景推送，結果的 `push` 說明狀態（見 [sync.md](sync.md)）。
 
+## 2.5 確認暫定條目（轉正）
+
+`review-plan` 另有 `provisional` 清單：範圍內暫定或有爭議的條目（AI 推論、假設、外部方法，或只觀察過一次的經驗）。擁有者問「有哪些暫定的」或想把某條轉成正式規則時：
+
+1. 接在帶 `gates` 的卡片後面繼續編號（`provisional[].n` 已經算好），每筆一行：編號、標題、`basis`、`trust`、是否 `disputed`、證據強弱，最後給建議（確認或先不動）。記下這些條目的 `id`，照編號順序。
+2. 告訴擁有者怎麼回：「請直接打，例如『確認 3』、『轉正 3』、『confirm 3』或『全部確認』。」
+3. 擁有者打字後執行 `decide`，多帶 `provisional`（顯示過的條目 `id`，照編號順序；沒有卡片時 `shown` 給空清單）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex decide --json '{"version":"<review-plan 的 version>","shown":[],"provisional":["<第 1 筆條目 id>"]}'
+   ```
+
+- 確認後的層級是 `confirmed`：擁有者的規則，不代表方法已實證；要升 `verified` 只能靠實際使用的回饋。
+- 對卡片打「確認」、對條目打「核准」都回 `error`；條目在擁有者打字之後才改過時回 `stale`，重新顯示再問。
+- 你不能自己確認：`confirm` 只在擁有者的 PowerShell 區塊或 `decide` 裡出現。
+
 ## 3. 套用之後
 
 - 用 `hook-status` 看 `pending.gated` 剩幾筆。

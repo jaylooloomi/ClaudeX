@@ -52,6 +52,8 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 
 `search` 與 `export` 可加 `domains`（1–5 個領域名稱）：條目的主領域或任一關聯領域符合其中之一就列出；沒有 `domains` 的條目不符合任何領域過濾，`general` 也不代表「沒有領域」。`get` 與 `index` 不接受領域過濾。
 
+每筆結果附 `basis`（依據）、`trust`（`provisional` 暫定、`confirmed` 已確認、`verified` 已實證）與 `disputed`。只要正式規則時，`search`、`export` 加 `"min_trust":"confirmed"`，不回暫定候選與有爭議的條目；暫定的推論、假設或外部方法不是事實，不可直接執行。擁有者用 `confirm`（或在對話中打「確認 N」，經 `decide`）把暫定條目轉為已確認；Agent 與宿主用 `feedback` 回報使用結果，兩個不同情境、可歸因、附證據的成功才升已實證。細節見 [pool.md 的信任層級](pool.md#trust)。
+
 `search`、`export`、`index` 與 `get` 可加 `context` 說明目前的工作情境，例如 `{"query":"run tests","context":{"stack":"pytest","os":"windows","project":"demo"}}`。條目宣告的情境欄位與查詢沒有相同標籤時，`search`、`export`、`index` 不列出它，`get` 照常回傳並標上 `not_applicable`。查詢也會把常用工作詞正規化並做中英對照，中文查詢可找到英文條目，換句話說也找得到同一做法。細節見 [pool.md 的情境檢索](pool.md#context)。
 
 預設 scope 為 `global`。一旦提供 `--scope`，只開放明列的範圍。例如允許 `--scope global --scope category:work --scope project:demo`。每個項目隸屬單一 scope。可用 `--revision demo=完整提交SHA` 告知當前程式專案版本，供檢索標示程式引用的新鮮度。若無新鮮度資料，需在原專案授權範圍內查證。
@@ -131,3 +133,5 @@ MCP 採用逐行 UTF-8 JSON-RPC，交握順序為 `initialize`、`notifications/
 ```sh
 python -m unittest discover -s tests -p test_interface.py -v
 ```
+
+2026-12-07 Goal 驗收（G-01～G-08）在新建、可丟棄的 Goal 驗收庫執行，絕不使用正式記憶庫：`python -B acceptance/goal/run.py`（可加 `--pool <新的空資料夾> --keep` 保留驗收庫）。結果存於 `acceptance/goal/runs/`，證據層級為合成，不是真實宿主或真人實測，也不代表 v1 完成；真實宿主部分的擁有者步驟見 [Goal 驗收](goal-acceptance.md)。

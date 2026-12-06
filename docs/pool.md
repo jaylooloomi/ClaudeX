@@ -125,7 +125,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - **排除（`excludes`）**：原本的字面比對保留。另外把每個以逗號、分號分隔的片語轉成正規化詞（見下一點），片語至少兩個詞、全部依序出現在任務（或查詢）中、彼此相距不遠時才排除；只有一個詞相同不會排除，任務與查詢分開比對，不會拼在一起湊成片語。例如 `not run tests` 會排除「這次不用跑測試」與 “don't run the tests this time”，但不排除 “run the tests, not the linter”。片語裡說明誰提出條件的詞（擁有者、說、要求、明確）不算在內。
 - **正規化詞（`claudex/concepts.py`）**：只用標準函式庫，不連網、不用嵌入服務。英文做輕度字尾還原（tests／testing → test，verifying／verified → verify）；內建一份常用工作詞的中英對照（測試／test、驗證／verify／check、修改／edit／change、完成／done、回報／report、提交／commit 等，繁簡皆收），讓中文查詢找得到英文條目、換說法也找得到同一個做法。對照表以外的詞靠條目的 `tags` 當雙語別名：Claude Code 背景提煉會以 `keywords` 同時寫出中英關鍵詞，併入 `tags`（搜尋權重與標題同級以上）。
 - **讀取時**：`search` 結果與 `export`（`Context: …`）列出條目的 `context`。索引檔改為 `search-v5.sqlite3`，舊的 v1–v4 不再開啟。
-- **驗收證據**：`tests/test_goal_retrieval.py` 是合成的驗收集（正例、反例、跨語言、換說法），2026-12-07 四類全數通過（17／17）；只用結構化過濾與字面比對時為 11／17，反例、跨語言與換說法未過，因此補上上述最小能力。這是單元／合成層級的證據，不是真人實測，也不代表 v1 完成；真實案例驗收見 Goal 驗收庫（I4）。
+- **驗收證據**：`tests/test_goal_retrieval.py` 是合成的驗收集（正例、反例、跨語言、換說法），2026-12-07 四類全數通過（17／17）；只用結構化過濾與字面比對時為 11／17，反例、跨語言與換說法未過，因此補上上述最小能力。這是單元／合成層級的證據，不是真人實測，也不代表 v1 完成；真實案例驗收在獨立的 Goal 驗收庫進行，見 [Goal 驗收](goal-acceptance.md)。
 
 `derived_from` 列出這條原則或流程是從哪些條目合併、提煉出來的（1–32 個 ID），供日後優化或合併時溯源。它和另外兩種連結不同：`links` 只是相關條目的參考，不檢查是否存在；`supersedes` 表示取代一條舊條目，舊條目必須先改為 `superseded`。`derived_from` 在核准時檢查每個 ID 都存在，且範圍是 `global` 或與本條相同；來源條目不必停用，可以繼續 active。
 

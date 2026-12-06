@@ -9,13 +9,14 @@
 
 ## 驗收統計
 
-2026-12-01 依 07 重新分類、2026-12-06 加入 OWN 列、2026-12-07 加入 GOAL 與 GOALC 列後，由 `docs/requirements.csv` 實際計數：137 個追蹤項中有 125 個首版項：80 項驗收通過、21 項部分已測、11 項受阻、13 項完全未測、0 項已執行後仍失敗；另有 12 項不計入首版（後續 8、參考 2、待定 1、取捨 1）。受阻列包含已有本機證據但欠缺指定環境、擁有者操作或用量資料者；「完全未測」不重複計算受阻列。`tests/test_traceability.py` 檢查本段數字與矩陣一致。
+2026-12-01 依 07 重新分類、2026-12-06 加入 OWN 列、2026-12-07 加入 GOAL 與 GOALC 列並於 I4 依合成驗收更新狀態後，由 `docs/requirements.csv` 實際計數：137 個追蹤項中有 125 個首版項：80 項驗收通過、33 項部分已測、12 項受阻、0 項完全未測、0 項已執行後仍失敗；另有 12 項不計入首版（後續 8、參考 2、待定 1、取捨 1）。受阻列包含已有本機證據但欠缺指定環境、擁有者操作或用量資料者；「完全未測」不重複計算受阻列。`tests/test_traceability.py` 檢查本段數字與矩陣一致。
 
-- 部分已測列：STORE-01、STORE-02、STORE-03、STORE-04、STORE-05、STORE-06、RESTORE-10、HOST-08、CC-01、CC-05、CC-06、CC-07、CC-08、CC-09、CASE-05、CASE-07、OWN-01、OWN-02、OWN-03、OWN-04、OWN-05。
-- 受阻列：GIT-06、GIT-07、HOST-06、CC-02、CC-03、CC-04、CC-10、CASE-01、CASE-02、CASE-03、CASE-12。
+- 部分已測列：STORE-01、STORE-02、STORE-03、STORE-04、STORE-05、STORE-06、RESTORE-10、HOST-08、CC-01、CC-05、CC-06、CC-07、CC-08、CC-09、CASE-05、CASE-07、OWN-01、OWN-02、OWN-03、OWN-04、OWN-05、GOAL-01、GOAL-02、GOAL-03、GOAL-04、GOAL-05、GOAL-06、GOAL-07、GOALC-01、GOALC-02、GOALC-03、GOALC-04、GOALC-05。
+- 受阻列：GIT-06、GIT-07、HOST-06、CC-02、CC-03、CC-04、CC-10、CASE-01、CASE-02、CASE-03、CASE-12、GOAL-08。
 - 與 11-28 的 102 列相比：新增 STORE-01～06、CC-01～10 共 16 個首版列與參考列 VIS-01；HOST-05 依 07 改為後續（Codex 桌面自動沉澱不列首版必要）；FUT-07、FUT-08 由待定改為後續。11-29 缺口清單記的 80／5／7 是同一批 92 列在 07 重分類前的數字。
 - 2026-12-06 新增 OWN-01～OWN-05，對應[擁有者決定](owner-decisions-2026-12-06.md) A–E。來源欄指向目前分支上的決定文件（不在 b84a5b0 或 18c217f）。這五列只有單元測試與合成流程的證據，所以列為部分已測。
 - 2026-12-07 新增 GOAL-01～GOAL-08（對應[對照文件](goal-2026-12-07-mapping.md)第 7 節 G-01～G-08）與 GOALC-01～GOALC-05（對應[2026-12-07 擁有者決定](owner-decisions-2026-12-07.md)的五項條件；ID 用 GOALC 是因為本矩陣的 ID 格式不接受 `GOAL-C1`）。這 13 列目前只有決策與對照、尚無 Goal 層級證據，所以列為完全未測（GOALC-01 為實作中）。它們是優先補強，只加條件，不取代 S1–S4 與底線；全部通過也不等於首版完成。
+- 2026-12-07 I4 更新：三級信任、沉澱邊界與情境檢索已實作，[Goal 驗收腳本](../acceptance/goal/README.md)在可丟棄的獨立 Goal 驗收庫跑完 G-01～G-07 的合成部分（7 案通過，紀錄在 `acceptance/goal/runs/`）。因此 GOAL-01～07 與 GOALC-01～05 改列部分已測，證據層級為 synthetic 或 unit；GOAL-08 需擁有者以真實配對任務與碼表執行，改列受阻。沒有任何一列達到 real-host 或 independent-review，所以沒有 Goal 列標驗收通過；G-04 另有已知限制（直接送出的摘要程式不擋）。真實宿主部分的協定與擁有者最小步驟見 [Goal 驗收](goal-acceptance.md)。功能層與合成測試不算真人實測，也不代表 v1 完成。
 - **證據層級**（C-07，依預設決定採 A 加 B）：矩陣不加欄位，以免改動既有格式；每列的證據層級記在 [Goal 驗收證據層級](goal-acceptance.csv)。層級為 `not-tested`（未測）、`blocked`（受阻）、`synthetic`（合成）、`unit`（單元或功能層測試）、`independent-review`（獨立審查）、`real-host`（真實宿主實測）。同一檔也列出 C-01、C-07 點名的舊列目前的證據層級；舊列狀態不降級，但「驗收通過」只代表功能層通過，不代表真實宿主上的產品成效。功能層測試不算真人實測，也不算 v1 完成。
 - 新增的 STORE、CC 列只有測試與 [M1 預驗收](acceptance-m1-preflight-2026-11-30.md)的證據，該報告把沙盒結果標為模擬；依 07 底線 7，模擬不算實機通過，所以這些列最多列為部分已測。S1.2–S1.4 的實機候選要等擁有者在 `D:/claudex-m1/demo` 的 Code 分頁操作。
 

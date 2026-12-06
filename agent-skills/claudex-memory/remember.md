@@ -64,7 +64,8 @@
 ```
 
 - 最外層只有 `event_id`、`intent`、`ambiguous`（選填）、`base`（選填）、`entry`。
-- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。新條目也要 `basis`（依據）：`observed`（這次真的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（你的歸納或推測）、`hypothesis`（待驗證）、`external-method`（外部方法，尚未實踐）；不確定就用 `inference`，不要為了提高可信度寫成別的。缺了會回 `missing basis`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）、`refs`（專案權威文件；`project-context`、`progress` 必填，見第 2 節）。
+- `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。新條目也要 `basis`（依據）：`observed`（這次真的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（你的歸納或推測）、`hypothesis`（待驗證）、`external-method`（外部方法，尚未實踐）；不確定就用 `inference`，不要為了提高可信度寫成別的。缺了會回 `missing basis`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）、`refs`（專案權威文件；`project-context`、`progress` 必填，見第 2 節）。`context`（這條依賴的工作情境，只寫真的有依賴的欄位：`stack`、`language`、`os`、`project_kind`、`task_kind`，每欄是標籤清單，例如 `{"stack": ["pytest"]}`；別的情境查詢時會排除它）。`tags` 請同時寫中英關鍵詞（例如 `["lockfile", "鎖定檔"]`），換語言或換說法也查得到。
+- 你送出、直接生效的條目一律是暫定（`provisional`），不論 `basis` 寫什麼；只有擁有者核准或確認才是 `confirmed`，只有實際使用的回饋才會升 `verified`（[docs/pool.md#trust](../../docs/pool.md#trust)）。不要為了讓條目看起來可靠而改寫 `basis`。
 - 修正既有條目時保留原本的 `background`、`purpose`、`derived_from`，不要刪；舊條目沒有這兩欄時順手補上。
 - `event_id` 依內容固定（例如 `remember-<日期>-<id>`），重送時沿用同一個，不會重複進待審。
 - 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
