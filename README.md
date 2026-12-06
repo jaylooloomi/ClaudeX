@@ -112,8 +112,10 @@ ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人
 ```sh
 python -m claudex --version
 python acceptance/demo.py
-python -m unittest discover -s tests -v
+python scripts/run_tests.py
 ```
+
+測試分兩組，都會同時開多個程序跑：平常改程式跑快速組（`python scripts/run_tests.py`，約 2 分鐘，略過安裝與整條流程的端對端測試）；合併回 main 前跑完整組（`python scripts/run_tests.py --full`，約 4 分鐘）。在多程序負載下偶爾失敗的測試會自動單獨重跑一次，重跑通過的會標成 `FLAKY` 列出，不算失敗。逐一執行的舊方式 `python -m unittest discover -s tests -v` 仍可用，約 30 分鐘。
 
 Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`claudex` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝、CLI 與 MCP](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m claudex` 執行。
 
