@@ -265,12 +265,13 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
         # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
         # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30), and
-        # owner decision E's agent-run writes: the background push, import, sync, settle, revert, disable and undo.
+        # owner decision E's agent-run writes: the background push, import, sync, settle, revert, disable and undo,
+        # and decide, which applies only the choices the owner typed in this session's prompt.
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
                                          "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
-                                         "import", "sync", "settle", "revert", "disable", "undo"})
+                                         "import", "sync", "settle", "revert", "disable", "undo", "decide"})
         # Deciding a gated candidate stays the owner's own.
         self.assertTrue({"approve", "return", "reject", "review", "rebase", "authorize", "remote-set", "init",
                          "connect", "feedback", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
@@ -321,6 +322,7 @@ class InterfaceTests(unittest.TestCase):
             lines = refused.stderr.splitlines()
             self.assertEqual(len(lines), 1, refused.stderr)
             self.assertTrue(lines[0].startswith("claudex: error: approve is refused inside Claude Code"), lines)
+            self.assertIn("run decide", lines[0])  # owner decision E: the in-session route for a gated decision
             self.assertNotIn("usage:", refused.stderr)
         allowed = self.claudex("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
         self.assertEqual(allowed.returncode, 0, allowed.stderr)

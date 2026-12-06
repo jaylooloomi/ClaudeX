@@ -2,7 +2,9 @@
 
 Hooks only record pointers. They never call a model, always exit 0 and never answer with
 decision, continue or exit code 2. Only UserPromptSubmit and SessionStart may print; Stop,
-PreCompact and SessionEnd stay silent. A folder outside the allowlist ends at once, unrecorded.
+PreCompact and SessionEnd stay silent. A folder outside the allowlist ends at once, unrecorded, with one exception:
+in capture mode an owner-typed prompt that names numbered choices on gated cards (第 1 筆核准) leaves them, as
+structured data only, under owner-choices/ (owner decision E).
 """
 import json
 import os
@@ -25,6 +27,17 @@ ASYNC_EVENTS = frozenset({"Stop"})
 KINDS = {dict: "object", list: "array", str: "string", bool: "boolean", int: "number", float: "number",
          type(None): "null"}
 RETENTION = 90 * 86400
+# Owner decision E: numbered choices the owner types on gated cards, kept one day at most (owner.decide reads them).
+CHOICE_RETENTION = 86400
+CHOICE_LIMIT = 50
+CHOICE_VERBS = {"approve": ("核准", "批准", "通過", "approve", "accept"), "return": ("退回", "return"),
+                "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip")}
+_VERB = "|".join(sorted((re.escape(w) for words in CHOICE_VERBS.values() for w in words), key=len, reverse=True))
+_ITEM = r"(?:第\s*)?#?\s*([0-9]{1,3})\s*(?:筆|項|條|個|號)?"
+_EVERY = r"(?:全部|所有|all)\s*(?:都\s*)?"
+# One pair: "第1筆核准", "1 核准", "approve 1", "approve #1", "全部核准", "approve all". A clause counts only when it
+# is nothing but such pairs, so a sentence that mentions a number and a verb in passing records nothing.
+_PAIR = re.compile(rf"\s*(?:{_ITEM}\s*({_VERB})|({_VERB})\s*{_ITEM}|{_EVERY}({_VERB})|({_VERB})\s*(?:all|全部))\s*")
 # Correction markers (design 3.4). Strong markers stand alone; weak and one-off markers need a correction
 # verb in the same clause; a negative that starts where a marker starts cancels that marker.
 STRONG = ("從現在起", "從今以後", "今後", "一律", "from now on", "going forward")
@@ -318,11 +331,14 @@ def _spawn(run):
 
 
 def _prune(run):
-    """Ledger rows, prompt state and monthly hook logs are kept for 90 days (design 3.2)."""
-    cutoff = time.time() - RETENTION
-    for folder, pattern in ((os.path.join(run.state, "ledger"), r"[0-9a-f]{64}\.json|.+\.tmp"),
-                            (os.path.join(run.state, "prompt-state"), r"[0-9a-f]{16}\.json|notice-[0-9]{8}|.+\.tmp"),
-                            (run.log_dir, r"hook-[0-9]{6}\.jsonl")):
+    """Ledger rows, prompt state and monthly hook logs are kept for 90 days (design 3.2); owner choices for a day."""
+    now = time.time()
+    for folder, pattern, keep in (
+            (os.path.join(run.state, "ledger"), r"[0-9a-f]{64}\.json|.+\.tmp", RETENTION),
+            (os.path.join(run.state, "prompt-state"), r"[0-9a-f]{16}\.json|notice-[0-9]{8}|.+\.tmp", RETENTION),
+            (run.log_dir, r"hook-[0-9]{6}\.jsonl", RETENTION),
+            (os.path.join(run.root, "owner-choices"), r"[0-9a-f]{16}\.json|.+\.tmp", CHOICE_RETENTION)):
+        cutoff = now - keep
         try:
             names = os.listdir(folder)
         except OSError:
@@ -462,6 +478,62 @@ def _machine(prompt):
     if text.startswith("/"):
         return "skip-slash"
     return "skip-machine" if _WRAPPED.match(text) else None
+
+
+def _choices(prompt):
+    """Owner decision E: the [n, action] pairs ("all" for every gated card) an owner-typed prompt names, at most 50.
+
+    Only clauses made of nothing but number-and-verb pairs count. A number given two different actions is dropped,
+    so an unclear prompt decides nothing for it. Structured data only: no prompt text leaves this function.
+    """
+    verbs = {word: action for action, words in CHOICE_VERBS.items() for word in words}
+    found = {}
+    for clause in _CLAUSE.split(_clean(prompt)):
+        pairs, pos = [], 0
+        while clause.strip() and pos < len(clause):
+            match = _PAIR.match(clause, pos)
+            if not match or match.end() == pos:
+                pairs = []
+                break
+            a, b, c, d, e, f = match.groups()
+            pairs.append((int(a), verbs[b]) if a else (int(d), verbs[c]) if c else ("all", verbs[e or f]))
+            pos = match.end()
+        for n, action in pairs:
+            found.setdefault(n, set()).add(action)
+    chosen = [[n, actions.pop()] for n, actions in found.items() if len(actions) == 1 and (n == "all" or n > 0)]
+    return sorted(chosen, key=lambda pair: (pair[0] != "all", pair[0] if pair[0] != "all" else 0))[:CHOICE_LIMIT]
+
+
+def _record_choices(run, session, data, prompt):
+    """Owner decision E: keep the latest owner-typed prompt's choices for owner.decide, or forget older ones.
+
+    The record holds the prompt ID, the transcript path, the time and the pairs; never the prompt text.
+    Only an owner-typed prompt gets here, so slash, machine and headless prompts neither write nor delete."""
+    path = os.path.join(run.root, "owner-choices", _key(session) + ".json")
+    found = _choices(prompt)
+    prompt_id, transcript = _text(data.get("prompt_id")), data.get("transcript_path")
+    if not found or prompt_id is None or not isinstance(transcript, str) or not transcript:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    _save(path, {"v": 1, "prompt": prompt_id, "transcript": transcript, "at": time.time(), "choices": found,
+                 "used": []}, run.deadline)
+    run.codes.append(f"choices-{len(found)}")
+
+
+def _outside(run, config, data):
+    """Outside the allowlist only owner choices are kept, in capture mode, and only once one is parsed: no log."""
+    session = _text(data.get("session_id"))
+    prompt = data.get("prompt") if isinstance(data.get("prompt"), str) else ""
+    if config["mode"] != "capture" or session is None or _machine(prompt):
+        return
+    run.config, run.root = config, config.get("state_dir") or _default_state(run.environ)
+    if not run.environ.get("CLAUDE_CODE_ENTRYPOINT") and config.get("headless_human") is not True:
+        run.version, run.entrypoint = _version(data.get("transcript_path"))
+    if not _headless(run):
+        _record_choices(run, session, data, prompt)
 
 
 def _headless(run):
@@ -739,6 +811,10 @@ def _prompt(run, entry, data):
         except Exception as exc:
             # Like freshness: a failed ledger, key or spool write costs only the correction notes.
             run.codes.append("correction-" + type(exc).__name__)
+        try:
+            _record_choices(run, session, data, prompt)
+        except Exception as exc:
+            run.codes.append("choices-" + type(exc).__name__)
     path = _state_file(run, "prompt-state", session)
     saved = _read(path)
     try:
@@ -865,7 +941,8 @@ def _worker(config_path):
 
 
 def _handle(run, stdin):
-    """(text, after_output) for one event. Outside the allowlist nothing more is read or recorded."""
+    """(text, after_output) for one event. Outside the allowlist nothing more is read or recorded, except the owner
+    choices a typed prompt names (_outside)."""
     try:
         config = _config(run.config_path)
     except Exception:
@@ -881,6 +958,11 @@ def _handle(run, stdin):
     except Exception:
         return run.invalid()  # an allowlist root the folder rule cannot read
     if entry is None:
+        if run.event == "UserPromptSubmit" and isinstance(data, dict):
+            try:
+                _outside(run, config, data)
+            except Exception:
+                pass  # nothing is logged outside the allowlist; the owner can type the choice again
         return None
     run.open(config, payload)
     if not isinstance(data, dict):

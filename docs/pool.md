@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`feedback` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`feedback` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`，和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -122,6 +122,28 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 重跑同一批決定是安全的：已經照該決定處理過的候選回 `status: "already-applied"`，`current` 是它目前的狀態（`approved`、`duplicate`、`rejected` 或 `returned`），核准過的另附 `version`；不會再建 commit，`ok` 維持 true。決定與目前狀態不同時（例如已拒絕的候選這次送 `approve`），該筆回 `error`，訊息寫明目前狀態，例如「candidate is not pending (it is rejected)」。
 - CLI 的 `review` 在真正的主控台上會逐筆顯示卡片並詢問 `a`（核准）、`r`（退回）、`j`（拒絕）、`s`（略過）、`q`（結束），最後一次送出。Git Bash／mintty 或管線不是主控台，需改用 `--file` 或 `--json`。
 
+<a id="owner-choices"></a>
+
+## 在對話中決定
+
+擁有者可以在 Claude Code 的對話裡決定待審候選，例如輸入「第 1 筆核准，第 2 筆退回」（擁有者決定 E）。系統只接受擁有者親手輸入的決定，Agent 不能替擁有者決定。
+
+1. Agent 跑 `review-plan`，只把帶 `gates` 的卡片依出現順序編號 1、2、3… 給擁有者看。
+2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整句都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip）。同一編號給了兩種動作時，那一筆不算。
+3. 紀錄放在 `<state_dir>/owner-choices/<session 雜湊>.json`，只有提示 ID、對話紀錄路徑、時間和編號動作，不存提示文字。一天後清除。斜線指令、機器包裝的訊息和 `claude -p`／SDK 的提示不寫也不刪。擁有者下一句沒有決定的話會刪掉舊紀錄。允許清單外的資料夾也會記錄，但只記這個，不留其他紀錄。
+4. Agent 執行 `decide {version, shown}`。`version` 是 `review-plan` 的版本，`shown` 是給擁有者看的卡片 `event_id`，依編號順序。Agent 不帶任何決定或理由。
+
+`decide` 會檢查：
+
+- 這個會話（`CLAUDE_CODE_SESSION_ID`，沒有時從行程祖先找 Claude Code 的會話紀錄）有紀錄。不會借用其他會話的紀錄。
+- 紀錄不超過 `choice_window` 秒（`hooks.json`，預設 600），編號還沒用過。
+- 對話紀錄裡那個提示確實是人打的（與擷取的 G3 判斷相同）。
+- 重新算出的 `review-plan` 版本與帶關卡的卡片，和 `version`、`shown` 一樣；不一樣回 `stale`，要重新顯示卡片再問一次。
+
+通過後以 `owner-prompt` 通道照 `review` 套用。理由由系統寫成「擁有者在對話中決定（prompt <雜湊>）」，私有紀錄另記 `review_channel: "owner-prompt"`。超出卡片數的編號回 `error`。套用過的編號記為已用，同一句話不能再用一次。
+
+這樣做讓冒充的決定留下痕跡，但不是無法偽造：Agent 能讀寫狀態資料夾和對話紀錄。見 [M1 設計](m1-design.md)。
+
 ## 收件匣
 
 沒有 MCP 的 Agent 把候選寫成記憶庫 `inbox/` 下的 `*.md`（先寫 `*.tmp` 再改名）。`inbox/` 列在 `.gitignore`，永不進 Git。格式為兩條 `---` 之間一行 JSON（選填 `intent`，以及 `body` 以外的條目欄位 `entry`），之後是 `body`：
@@ -140,7 +162,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## 寫入通道與保留規則
 
-每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 保留給擁有者在對話中親手輸入的決定。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
+每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
 ### 不可見字元的範圍
 

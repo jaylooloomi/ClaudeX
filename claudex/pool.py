@@ -1291,9 +1291,15 @@ def _decide(repo, context, decision):
                 _save(_record(repo, event), row)
                 view = _preview(repo, row, context)
             reply = _approve(repo, row, context, view["digest"])
+            if context.get("channel") == "owner-prompt":
+                # Owner decision E: the row says the owner decided in a prompt, with decide's system-written why.
+                row = _load(_record(repo, event))
+                row.update(review_channel="owner-prompt", review_reason=string(decision.get("why"), "why"))
+                _save(_record(repo, event), row)
             return {"event_id": event, "status": reply["status"], "version": reply.get("version"), "rebased": rebased}
         row.update(status="returned" if choice == "return" else "rejected",
-                   review_reason=string(decision.get("why"), "why"), reviewed_at=now())
+                   review_reason=string(decision.get("why"), "why"), reviewed_at=now(),
+                   **({"review_channel": "owner-prompt"} if context.get("channel") == "owner-prompt" else {}))
         _save(_record(repo, event), row)
         return {"event_id": event, "status": row["status"]}
     except ValueError as exc:

@@ -220,7 +220,7 @@ M1 分三段，依序施工：
 
 | 事件 | 執行方式 | 行為 |
 |---|---|---|
-| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status` |
+| UserPromptSubmit | 同步，逾時 3 秒，看門狗 2.5 秒 | 略過斜線指令與機器包裝訊息（task-notification、system-reminder、scheduled-task、command 與 local-command 系列、跨會話訊息），以及非互動的列印或 SDK 執行（代碼 `skip-headless`，3.6）。逐子句分類糾正（3.4）。新鮮度檢查（3.5）。有到期工作且背景程序未執行時啟動它。輸出空白或一個 ASCII 跳脫的 JSON：`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}`；每天最多一次在提煉受阻或累積 3 次失敗時附 `systemMessage`，指向 `claudex hook-status`。擁有者親手輸入的「第 1 筆核准」這類決定記到 `owner-choices/`，只存編號與動作，允許清單外也記（4.5） |
 | Stop | 非同步，逾時 30 秒，看門狗 10 秒 | 在該會話的 spool 寫入一個新的事件檔（prompt ID、紀錄檔目前大小）。到期時間為 45 秒後，隨新動作延後，最晚為第一個未評估輪次後 10 分鐘；`background_tasks` 不為空時暫不到期。背景程序未執行時啟動它。ralph-loop 或 night shift 造成的續答只會多一個事件檔，由背景程序合併。沒有輸出 |
 | PreCompact（手動與自動） | 同步，不設 matcher，逾時 10 秒，看門狗 5 秒 | 寫入交接事件檔（觸發方式、是否有自訂指示、紀錄檔目前大小、紀錄檔前段的 sha256，見 3.12）與一個「立即到期」標記檔，啟動背景程序。不讀自訂指示的文字。輸出永遠為空，不影響壓縮摘要 |
 | SessionEnd | 同步，逾時 5 秒（寫在 settings.json 以提高共用預算），看門狗 3 秒 | 寫入交接事件檔（結束原因、紀錄檔位置），啟動背景程序，會話結束後仍能完成。沒有輸出 |
@@ -441,6 +441,7 @@ M1 分三段，依序施工：
 **誤操作防護與偵測**
 - 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
 - 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。
+- 帶審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」）。UserPromptSubmit hook 只把整句都是「編號加動作」的決定記成結構化資料（不存文字），Agent 再執行不受防護的 `decide`，只帶它顯示的 `review-plan` 版本與卡片 `event_id`。`decide` 只用這個會話最新一句擁有者輸入的決定：要在 `choice_window`（預設 600 秒）內、未用過、對話紀錄確認是人打的，而且卡片沒變；以 `owner-prompt` 通道套用，理由由系統寫入。細節見 [docs/pool.md](pool.md#owner-choices)。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
 
@@ -527,6 +528,7 @@ M1 分三段，依序施工：
 - 提煉會把節錄再送一次給 Anthropic，並消耗方案用量；以門檻、預算與單次費用上限控制。
 - 直接讀檔的 Agent 不受範圍隔離（2.8）。
 - 誤操作防護不是硬性邊界：在略過權限模式下，模型可以繞過它；ClaudeX 以未列管 commit 偵測補強，但無法事前阻止。
+- 對話中的決定（`decide`）讓冒充留下痕跡，但不是無法偽造：Agent 能讀寫 hook 狀態資料夾與對話紀錄。hook 紀錄、對話紀錄的人類判斷、10 分鐘時限、只用一次與卡片綁定，只讓偽造容易被發現。
 - 新鮮度通知在下一個訊息才送達；回合進行中的核准要等下一個訊息才生效。
 - 背景程序沒有常駐：重試與逾期工作要等下一個 hook 觸發才處理。
 - Desktop 內建版本更新時需重跑探測清單。

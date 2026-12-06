@@ -137,23 +137,45 @@ def _processes():
 
 
 def _ancestor(rows, lookup, pid):
+    """The working directory of the host found by _owner, or None."""
+    matches = _owner(rows, lookup, pid)
+    return _single(matches) if matches else None
+
+
+def _owner(rows, lookup, pid):
     """Walk up from pid's parent, at most MAX_HOPS hops, to the first ancestor owning a record whose
-    procStart equals its creation time; python.exe/pythonw.exe redirectors never match, and ancestors
-    with no matching record (a shell, node) are passed, so a record left by an exited process never matches."""
+    procStart equals its creation time, and return its records; python.exe/pythonw.exe redirectors never match, and
+    ancestors with no matching record (a shell, node) are passed, so a record left by an exited process never
+    matches."""
     seen, child = {pid}, lookup(pid)
     while child is not None and len(seen) <= MAX_HOPS:
         parent_pid, _, born = child
         parent = None if parent_pid in seen else lookup(parent_pid)
         # A parent created after its child holds a reused PID: the real parent has exited.
         if parent is None or parent[2] is None or born is None or parent[2] > born:
-            return None
+            return []
         matches = [] if parent[1].lower() in REDIRECTORS else [
             row for row in rows if row.get("pid") == parent_pid and row.get("procStart") == str(parent[2])]
         if matches:
-            return _single(matches)
+            return matches
         seen.add(parent_pid)
         child = parent
-    return None
+    return []
+
+
+def current_id(env=None, *, sessions=None, processes=None, pid=None, home=None):
+    """This process's Claude Code session ID: CLAUDE_CODE_SESSION_ID, else the sessionId of the host record the
+    ancestor walk finds when every matching record agrees on it; None otherwise. There is no fallback to another
+    session (owner decision E: owner.decide applies only choices typed in this session)."""
+    env = os.environ if env is None else env
+    sid = env.get("CLAUDE_CODE_SESSION_ID")
+    if isinstance(sid, str) and sid:
+        return sid
+    home = Path.home() if home is None else Path(home)
+    rows = _records(home / ".claude" / "sessions" if sessions is None else sessions)
+    found = {row.get("sessionId") for row in _owner(rows, processes or _processes(), os.getpid() if pid is None else pid)}
+    found = found.pop() if len(found) == 1 else None
+    return found if isinstance(found, str) and found else None
 
 
 def project_dir(env=None, *, sessions=None, processes=None, pid=None, home=None):

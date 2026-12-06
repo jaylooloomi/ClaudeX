@@ -164,6 +164,21 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.resolve({}, shells), (None, None), "no ancestor has a record")
         self.assertEqual(self.resolve({}), (None, None))
 
+    def test_current_id_takes_the_variable_else_the_ancestor_record_never_another_session(self):
+        # Owner decision E: decide reads the choices of this session only.
+        def current(env, table=None):
+            return session.current_id(env, sessions=self.sessions, home=self.home,
+                                      processes=(self.table if table is None else table).get, pid=500)
+
+        self.assertEqual(current({"CLAUDE_CODE_SESSION_ID": "s-env"}), "s-env")
+        self.assertIsNone(current({}))
+        self.record(301, self.other, "s-other", 1101)  # another live session, not an ancestor
+        self.assertIsNone(current({}))
+        self.record(300, self.demo, "s-demo", 1100)
+        self.assertEqual(current({}), "s-demo")
+        self.assertEqual(current({"CLAUDE_CODE_SESSION_ID": ""}), "s-demo")
+        self.assertIsNone(current({}, {pid: row for pid, row in self.table.items() if pid != 300}))
+
     def test_project_dir_comes_last_and_spares_stay_unresolved(self):
         self.assertEqual(self.resolve({"CLAUDE_PROJECT_DIR": str(self.demo / "src")}),
                          (self.real(self.demo / "src"), "project-dir"))

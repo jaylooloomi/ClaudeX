@@ -25,6 +25,7 @@ COMMANDS = {
     "migrate": ("layout-migrate",),
     "runtime": ("runtime-plan", "runtime-apply"),
     "worker": ("hook-status", "distill-next", "distill-submit"),
+    "owner": ("decide",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
 READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
@@ -42,6 +43,9 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
              # owner's, as do remote, identity, setup and verifier changes.
              "import", "sync", "settle", "revert", "disable", "undo",
+             # Owner decision E: decide applies only the choices the owner typed in this session's prompt, which the
+             # hook recorded; the agent passes the cards it showed, never a verdict.
+             "decide",
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
              # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
              # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
@@ -53,9 +57,10 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit"}
+CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide"}
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
-REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "hosts", "distiller-login", "distiller-check"}
+REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
+                      "distiller-check"}
 # Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
@@ -124,6 +129,11 @@ HELP = {
                    "See docs/pool.md#batch-review",
     "settle": "Run the review gates on open candidates proposed before them, or whose apply failed; each one "
               "applies or shows its gates.\nJSON: none.\nSee docs/pool.md#review-gates",
+    "decide": "Apply the choices the owner typed in this session's latest prompt (第 1 筆核准, approve 2, 全部核准) "
+              "to the gated cards shown, numbered from 1 in review-plan order (owner decision E).\n"
+              "JSON: version (from review-plan), shown (the gated cards' event IDs in the order shown). The agent "
+              "gives no verdict or why; a choice older than choice_window (600 s) or already used is refused.\n"
+              "See docs/pool.md#owner-choices",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
@@ -334,7 +344,8 @@ def main(argv=None):
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
-                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-* and hook-status)")
+                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-*, hook-status "
+                             "and decide)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -351,7 +362,7 @@ def main(argv=None):
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
                                        "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
-    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit: "
+    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit, decide: "
                                                     "the Claude Code hooks.json")
     argv = sys.argv[1:] if argv is None else list(argv)
     action = _help_action(argv)
@@ -368,7 +379,10 @@ def main(argv=None):
         # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
         # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
         other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool, the import action, or write "
-                 "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else ""
+                 "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else (
+            "; inside a Claude Code session, show the gated cards, let the owner type the choice (approve 1) "
+            "and run decide (docs/pool.md#owner-choices)") if opts.action in {"approve", "return", "reject",
+                                                                            "review"} else ""
         print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
               f"run it from your own terminal{other}", file=sys.stderr)
         return 2

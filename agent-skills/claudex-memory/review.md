@@ -2,7 +2,7 @@
 
 使用者說「有什麼待審」「幫我審查」「整理一下今天記的東西」「第 1、3 筆核准，第 2 筆退回因為…」時照這份做。
 
-**只有擁有者能核准。** 你負責把每筆候選講清楚、給建議，然後交給擁有者一行指令，由擁有者在 PowerShell 逐筆決定。你不預設任何核准，也不替擁有者編理由。
+**只有擁有者能決定。** 你負責把每筆候選講清楚、給建議，擁有者在對話裡打字決定（例如「第 1 筆核准」），你再執行 `decide` 套用。你不預設任何決定，也不替擁有者編理由；`decide` 只接受擁有者在這個會話親手輸入、hook 記下的決定，你帶不進任何決定。
 
 ## 1. 列出待審並摘要
 
@@ -12,11 +12,11 @@
 "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review-plan
 ```
 
-卡片在 `groups[].candidates[]`。沒有卡片就說「目前沒有待審」，結束。沒有命中審查關卡的候選早已直接生效，不會出現在這裡；卡片的 `gates` 說明它為什麼停下來（`sensitive`、`conflict`、`external`），沒有 `gates` 但有 `warnings` 的是還缺欄位的草稿。（`review-plan` 會順便收取 `inbox/`，使用者問「有什麼待審」時這樣做是對的，收進來的候選也該讓擁有者看到。）
+卡片在 `groups[].candidates[]`。沒有卡片就說「目前沒有待審」，結束。沒有命中審查關卡的候選早已直接生效，不會出現在這裡；卡片的 `gates` 說明它為什麼停下來（`sensitive`、`conflict`、`external`），沒有 `gates` 但有 `warnings` 的是還缺欄位的草稿，由送件的 Agent 補齊，不給擁有者決定。（`review-plan` 會順便收取 `inbox/`，使用者問「有什麼待審」時這樣做是對的，收進來的候選也該讓擁有者看到。）
 
-擁有者決定的和你的建議不同時（例如你建議略過，擁有者要核准），提醒一句原因就照擁有者的決定做，不要再三追問。
+**只替帶 `gates` 的卡片編號**，依 `review-plan` 的順序從 1 開始。記下 `version` 和這些卡片的 `event_id`（照編號順序），第 2 節要原樣帶上。
 
-每張卡片在聊天裡寫一行：編號、一句話內容、類型、範圍、證據強不強、有沒有和既有記憶重複或衝突，最後是建議（a 核准／r 退回／j 拒絕／s 略過）和一句理由。證據弱、範圍不清楚或像是一次性的內容，建議 s 或 r。
+每張卡片在聊天裡寫一行：編號、一句話內容、類型、範圍、為什麼停下（`gates`）、證據強不強、有沒有和既有記憶重複或衝突，最後是建議（核准／退回／拒絕／略過）和一句理由。證據弱、範圍不清楚或像是一次性的內容，建議略過或退回。
 
 需要看差異時（範圍一樣要帶齊）：
 
@@ -24,55 +24,45 @@
 "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> preview --json '{"event_id":"<event_id>"}'
 ```
 
-## 2. 交給擁有者：審查，乾淨結束後推送
+最後告訴擁有者怎麼回：「請直接打，例如『第 1 筆核准，第 2 筆退回』、『approve 1』或『全部核准』。」
 
-已經設好遠端（`status` 的 `remote` 不是 `null`）時給這一行；`<remote>` 的寫法照 [sync.md](sync.md) 第 3 節（網址一字不差，本機資料夾改正斜線）：
+## 2. 擁有者打字決定之後：執行 decide
 
-```powershell
-$py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"; & $py -I -m claudex --repo <pool> --scope global --scope project:<名稱> review; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m claudex --repo <pool> sync --file - }
+擁有者的那一句要**只有**編號和動作（核准、退回、拒絕、略過，或 approve、return、reject、skip），例如「第 1 筆核准，第 2 筆退回」「1 核准 2 拒絕」「全部核准」。夾在其他句子裡的「第 1 筆核准也可以吧」不算；同一編號給兩種動作也不算。不清楚時請擁有者照格式再打一次，不要自己猜。
+
+然後在 bash 執行（`version`、`shown` 用第 1 節記下的值，`shown` 依編號順序）：
+
+```bash
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex decide --json '{"version":"<review-plan 的 version>","shown":["<第 1 筆的 event_id>","<第 2 筆的 event_id>"]}'
 ```
 
-還沒設遠端時只給前半段：
+- 不帶決定、不帶理由；理由由系統寫成「擁有者在對話中決定」。擁有者說了退回的原因，就在聊天裡轉述，不要放進指令。
+- 擁有者打字之後要在 10 分鐘內執行（`choice_window`）；同一句話只能用一次。
+- 回 `stale`：卡片在顯示後變了。重新從第 1 節開始，再請擁有者打一次。
+- 回「no owner decision is recorded」：hook 沒有記到（例如那句話夾了其他內容，或是在別的會話打的）。請擁有者照格式再打一次。
+- 回「not one the owner typed」或「cannot be identified」：照實告訴擁有者，不要繞過。改用第 4 節的 PowerShell。
+- 套用後的新 commit 會在背景推送，結果的 `push` 說明狀態（見 [sync.md](sync.md)）。
+
+## 3. 擁有者說「好了」之後
+
+- 用 `hook-status` 看 `pending.total` 剩幾筆。
+- 結果裡有 `error`：照訊息說明（例如「there is no gated card 3」是編號超出範圍）。
+- 回報：「核准 N 筆、退回 N 筆、略過 N 筆」，或照實說哪裡沒成功。
+
+## 4. 擁有者想自己在終端機審查時
+
+擁有者說「我自己審」或 `decide` 無法使用時，給這一行，由擁有者在 PowerShell 執行（每筆顯示一張卡片，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束；要用 PowerShell 或命令提示字元，Git Bash 不行）：
 
 ```powershell
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
-
-並提醒：「想推到 GitHub 時跟我說『同步記憶』。」
-
-告訴擁有者怎麼按：每筆會顯示一張卡片，按 `a` 核准、`r` 退回（要輸入理由）、`j` 拒絕（要輸入理由）、`s` 略過、`q` 結束；按 `q` 之前做的決定仍會送出。要用 PowerShell 或命令提示字元，Git Bash 不行。
-
-`if ($?)` 只有在審查乾淨結束時才推送；任何一筆 `stale` 或 `error` 時不會推。
-
-## 3. 擁有者在聊天裡直接說出決定時
-
-例如「1 核准，2 退回因為範圍太大，3 略過」：
-
-1. 寫 `D:/claudex-install/decisions.json`（UTF-8）：
-
-   ```json
-   {"decisions": [
-     {"event_id": "<卡片的 event_id>", "decision": "approve", "digest": "<卡片的 review_digest>"},
-     {"event_id": "<…>", "decision": "return", "digest": "<…>", "why": "<擁有者的原話>"}
-   ]}
-   ```
-
-   `decision` 只能是 approve、return、reject、skip；`why` 只在 return、reject 時填，用擁有者的原話。擁有者沒有提到的卡片不要放進去。
-2. **先在聊天列出「編號／標題／決定／理由」給擁有者看過**，再給第 2 節那一行，把 `review` 換成 `review --file D:/claudex-install/decisions.json`。
-
-## 4. 擁有者說「好了」之後
-
-- 用 `hook-status` 看 `pending.total` 剩幾筆。
-- 有推送時照 [sync.md](sync.md) 第 4 節確認遠端。
-- 結果裡有 `stale`：那筆候選看過之後記憶庫又變了，請擁有者再審一次（重新從第 1 步開始）。
-- 回報：「核准 N 筆、退回 N 筆、略過 N 筆；已同步到 GitHub @<前 7 碼>」，或照實說哪裡沒成功。
 
 ## 可選：每日按鈕
 
 擁有者說「幫我做一個每日按鈕」時才做。先取得同意，再寫兩個檔案，**並在聊天顯示全文**：
 
 - `D:/claudex-install/push.json`：`{"push": true, "expected_remote": "<remote>"}`
-- `D:/claudex-install/ClaudeX-review-sync.cmd`（內容和檔名都只能是 ASCII；記憶庫路徑有非 ASCII 時不做按鈕，改用第 2 節那一行）：
+- `D:/claudex-install/ClaudeX-review-sync.cmd`（內容和檔名都只能是 ASCII；記憶庫路徑有非 ASCII 時不做按鈕，改用第 4 節那一行）：
 
   ```bat
   @echo off
