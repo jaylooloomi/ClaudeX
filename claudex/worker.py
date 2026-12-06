@@ -69,6 +69,18 @@ def _state_dir(config):
     return config.get("state_dir") or str(runtime.default_root() / "hooks")
 
 
+# Owner decision A (2026-12-06): captured candidates are global unless hooks.json, or one allowlist item, sets
+# candidate_scope to "project", the earlier rule that kept every candidate in its capture scope.
+CANDIDATE_SCOPES = ("global", "project")
+
+
+def candidate_scope(config, item=None):
+    """The effective candidate_scope: the allowlist item's own value, then hooks.json's, then "global"."""
+    if isinstance(item, dict) and "candidate_scope" in item:
+        return item["candidate_scope"]
+    return config.get("candidate_scope", "global")
+
+
 def load(config_path):
     """hooks.json; without "state" the folder is Line 6a's <state_dir or <ClaudeX root>/hooks>/<repo key>."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
@@ -78,6 +90,10 @@ def load(config_path):
         repo = os.path.normcase(os.path.realpath(config["repo"]))
         config["state"] = os.path.join(root, hashlib.sha256(repo.encode("utf-8")).hexdigest()[:16])
     pool.require(isinstance(config["state"], str) and isinstance(config.get("runtime", ""), str), "invalid hooks config")
+    items = config.get("allowlist") if isinstance(config.get("allowlist"), list) else []
+    pool.require(config.get("candidate_scope", "global") in CANDIDATE_SCOPES and all(
+        item.get("candidate_scope", "global") in CANDIDATE_SCOPES for item in items if isinstance(item, dict)),
+        "invalid hooks config")
     return config
 
 
@@ -300,8 +316,9 @@ def _outbox(config):
 
 
 def hook_context(scope):
-    return {"actor": "host", "channel": "claude-code-hook", "scopes": [scope], "read_only": False, "revisions": {},
-            "lock_wait": 30}
+    """Global plus the entry's scope, so the pool can see global entries beside a project-scoped candidate."""
+    return {"actor": "host", "channel": "claude-code-hook", "scopes": list(dict.fromkeys(["global", scope])),
+            "read_only": False, "revisions": {}, "lock_wait": 30}
 
 
 def enqueue(config, args, scope, now, ledger=None):
@@ -476,6 +493,18 @@ def _related(entries, excerpt):
 def _allowed(config, root):
     """The deepest allowlist entry holding root (session.allowed), or None."""
     return session.allowed(root, config.get("allowlist", [])) if root else None
+
+
+def _target_scope(config, item, candidate, entries):
+    """Where one checked candidate goes (decision A): a revision keeps its target's scope; a project-context entry,
+    a candidate the distiller marked reach "project", or candidate_scope "project" stays in the capture scope;
+    everything else is global."""
+    if candidate["target_id"]:
+        return next(e["scope"] for e in entries if e["id"] == candidate["target_id"])
+    if (candidate_scope(config, item) == "project" or candidate["type"] == "project-context"
+            or candidate["reach"] == "project"):
+        return item["scope"]
+    return "global"
 
 
 def _prefix(path, size):
@@ -676,7 +705,10 @@ def _accept(config, key, job, picked, item, composed, output, room, now):
     state, event = Path(config["state"]), job["events"][-1]
     fingerprint = event.get("fingerprint") if job["kind"] == "correction" else None
     records, entries, related, facts = picked["records"], composed["entries"], composed["related"], composed["facts"]
-    known = {e["id"] for e in entries if e["scope"] == item["scope"]}  # design 3.7: a target stays in the capture scope
+    # A target is any entry the distiller could read: global or the capture scope. candidate_scope "project" keeps
+    # design 3.7's earlier rule, where a target stays in the capture scope.
+    legacy = candidate_scope(config, item) == "project"
+    known = {e["id"] for e in entries if e["scope"] == item["scope"] or not legacy}
     kept, rejected = distill.check(output, job["kind"], picked["code"], composed["excerpt"], facts, known,
                                    {e["id"] for e in related})
     for report in rejected:
@@ -687,12 +719,12 @@ def _accept(config, key, job, picked, item, composed, output, room, now):
     paths, events, submitted = [], [], []
     for n, candidate in enumerate(kept[:room]):
         try:
-            args = distill.proposal(candidate, info, n, item["scope"], facts,
-                                    composed["version"] if candidate["target_id"] else None)
+            args = distill.proposal(candidate, info, n, _target_scope(config, item, candidate, entries), facts,
+                                    composed["version"] if candidate["target_id"] else None, event_scope=item["scope"])
         except ValueError:
             _note(state, "rejected", "entry", now)
             continue
-        paths.append(enqueue(config, args, item["scope"], now, fingerprint))
+        paths.append(enqueue(config, args, args["entry"]["scope"], now, fingerprint))
         events.append(args["event_id"])
         submitted.append([args["entry"]["id"], args["entry"]["title"]])
     if fingerprint and not paths:
@@ -1138,7 +1170,7 @@ def hook_status(config_path, now=None):
         ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
     report = {
         "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")},
-                   "headless_human": config.get("headless_human") is True},
+                   "headless_human": config.get("headless_human") is True, "candidate_scope": candidate_scope(config)},
         "allowlist": config.get("allowlist", []),
         "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},
         "pool": {"path": config["repo"], "available": False},

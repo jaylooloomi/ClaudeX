@@ -30,7 +30,7 @@ class ScheduledBase(SessionBase):
         return sorted((self.state / "queue").glob("*.json"))
 
     def pending(self):
-        return worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["project:m1-demo"]},
+        return worker.cli.dispatch("pending", self.repo, {"actor": "owner", "scopes": ["global", "project:m1-demo"]},
                                    {})["candidates"]
 
     def status(self):
@@ -179,7 +179,7 @@ class SubmitTest(ScheduledBase):
         rows = self.pending()
         self.assertEqual([r["event_id"] for r in rows], [event])
         stored = self.record(event)
-        self.assertEqual((stored["channel"], stored["entry"]["scope"]), ("claude-code-hook", "project:m1-demo"))
+        self.assertEqual((stored["channel"], stored["entry"]["scope"]), ("claude-code-hook", "global"))
         self.assertTrue(stored["entry"]["source_ref"].startswith("claude-code:3f2a1b2c1d2e:done:"))
         self.assertEqual(self.queue(), [])
         self.assertEqual(list(self.box.glob("*.json")), [])

@@ -129,7 +129,8 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 | 欄位 | 必要 | 內容 |
 | --- | --- | --- |
 | `repo` | 是 | 記憶庫的絕對路徑。 |
-| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的專案不擷取、MCP 回覆「此專案未啟用 ClaudeX」。 |
+| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的專案不擷取、MCP 回覆「此專案未啟用 ClaudeX」。單一項目可加 `candidate_scope`，只對該專案覆蓋下一欄。 |
+| `candidate_scope` | 否 | 自動擷取的候選放哪個範圍。`global`（預設，[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）或 `project`（舊做法：全部留在擷取的專案範圍）。值不對時整份設定視為無效。 |
 | `mode` | 是 | `probe`（只記事件類別，不碰記憶庫）或 `capture`。 |
 | `mcp_scope` | 否 | `local`（預設）或 `user`。 |
 | `state_dir` | 否 | 狀態與紀錄的上層資料夾，預設 `<ClaudeX 根目錄>/hooks`；實際狀態放在其下以記憶庫路徑雜湊命名的子資料夾。 |

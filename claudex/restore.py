@@ -1016,8 +1016,10 @@ def _allowlist(value, guarded):
         raise ValueError("give the allowlist as [{root, scope}] with at least one project")
     entries, scopes = [], set()
     for item in value:
-        if not isinstance(item, dict) or set(item) != {"root", "scope"}:
-            raise ValueError("each allowlist item is {root, scope}")
+        if not isinstance(item, dict) or set(item) - {"candidate_scope"} != {"root", "scope"}:
+            raise ValueError("each allowlist item is {root, scope} with an optional candidate_scope")
+        if item.get("candidate_scope", "global") not in ("global", "project"):
+            raise ValueError('an allowlist candidate_scope is "global" or "project"')
         root = _absolute(item["root"])
         scope = item["scope"]
         if not root.is_dir() or root != root.resolve():
@@ -1029,7 +1031,8 @@ def _allowlist(value, guarded):
         if root.is_relative_to(Path.home() / ".claude"):
             raise ValueError("allowlist roots may not be under ~/.claude")
         scopes.add(scope)
-        entries.append({"root": str(root), "scope": scope})
+        entries.append({"root": str(root), "scope": scope}
+                       | ({"candidate_scope": item["candidate_scope"]} if "candidate_scope" in item else {}))
     return entries
 
 

@@ -141,7 +141,8 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(set(stored), {"lesson", "decision", "preference"})
         for record in stored.values():
             self.assertTrue(record["event_id"].startswith("cc-"))
-            self.assertEqual((record["channel"], record["entry"]["scope"]), ("claude-code-hook", SCOPE))
+            # Owner decision A: captured candidates are global; the correction's event ID keeps the capture scope.
+            self.assertEqual((record["channel"], record["entry"]["scope"]), ("claude-code-hook", "global"))
             self.assertEqual(record["entry"]["tags"], ["claude-code", "auto-capture"])
         self.assertIn(":done:", stored["lesson"]["entry"]["source_ref"])
         self.assertIn(":ho:", stored["decision"]["entry"]["source_ref"])

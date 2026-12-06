@@ -20,7 +20,7 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 - `type` 從這 12 種選一個：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。真的判斷不了就用 `unclassified`（擁有者之後要補）。
   - `method`（工作方法）要另附 `method` 物件，十個文字欄位：goal、prerequisites、inputs、steps、decisions、details、human、outputs、acceptance、exceptions。缺了雖然還是會進待審，但核准不了。
 - `domains`（選填，1–5 個，第一個是主領域）：engineering、research、product、market、business、management、operations。個人偏好和協作規則可以不填。
-- `scope`：只能是 `global`，或這個專案的 `project:<名稱>`（從 `hook-status` 的 `allowlist[].scope` 取）。只和這個專案有關就用專案範圍；不確定就用專案範圍，並在**最外層**（和 `intent` 同一層，不是 `entry` 裡面）加 `"ambiguous": true`。`entry` 裡只能放第 3 節列的欄位，多一個就整筆被拒（`unknown or missing entry fields`）。
+- `scope`：只能是 `global`，或這個專案的 `project:<名稱>`（從 `hook-status` 的 `allowlist[].scope` 取）。**預設用 `global`**（擁有者決定 A）：經驗在任何專案都查得到，所以寫成換個專案也用得上的樣子，不寫專案名、repo 名或檔名（除非它就是主題），`applies` 寫出觸發的情境，`excludes` 寫出不適用的地方。只有離開這個專案就沒意義的內容（專案特有的設定或慣例）才用專案範圍。不確定時仍用 `global`，把 `applies`／`excludes` 寫窄一點；擁有者覺得不適用，之後說一聲就能改。專案進度不記。`entry` 裡只能放第 3 節列的欄位，多一個就整筆被拒（`unknown or missing entry fields`）。
 - `intent`：使用者說「以後都這樣」用 `long-term`；一般用 `candidate`。只限這次的例外用 `once`（不會進待審，只對本任務有效）。
 
 ## 3. 送出
@@ -87,7 +87,7 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
    回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
 
 3. **提煉**：照第 2 節，從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）。
-   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍。舊對話若是**別的專案**，通用的經驗用 `global`；不確定是否每個專案都適用時仍用 `global`，並在最外層加 `"ambiguous": true`，讓擁有者審查時決定。只屬於那個專案的知識不要硬塞進這個專案：把它們照第 6 節的格式另存成 `D:/claudex-install/later-<專案名>-<日期>.json`（scope 寫 `project:<那個專案名>`），告訴使用者「這幾筆屬於 X 專案，已另存，等 X 專案啟用 ClaudeX 後可以匯入」，不要現在交匯入指令。
+   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：把它們照第 6 節的格式另存成 `D:/claudex-install/later-<專案名>-<日期>.json`（scope 寫 `project:<那個專案名>`），告訴使用者「這幾筆屬於 X 專案，已另存，等 X 專案啟用 ClaudeX 後可以匯入」，不要現在交匯入指令。
    - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
    - `entry.source_kind` 用 `agent`。
 

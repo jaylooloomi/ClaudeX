@@ -50,7 +50,7 @@ ClaudeX 的直譯器：`<python>` = `C:/Users/<帳號>/.claudex/runtime/Scripts/
 - `hook-status`：`pool.path` 是記憶庫（`<pool>`），`allowlist[].scope` 是每個專案範圍（已是 `project:<名稱>`），`pending.total` 是待審數，`config.mode` 是模式。
 - `status`：`remote.remote` 與 `remote.branch` 是已核准的遠端；`remote` 為 `null` 表示還沒設遠端。
 
-**必帶範圍**：`review-plan`、`preview`、`pending`、`review`、`import` 一律帶 `--scope global`，再加每一個 `--scope <allowlist[].scope>`。少帶的話專案候選會看不到或被拒。`sync`、`remote-set`、`revert`、`health`、`status` 不帶範圍。
+**必帶範圍**：`review-plan`、`preview`、`pending`、`review`、`import` 一律帶 `--scope global`，再加每一個 `--scope <allowlist[].scope>`。新的經驗多半在 `global`，但專案特有的候選仍在專案範圍；少帶的話這些會看不到或被拒。`sync`、`remote-set`、`revert`、`health`、`status` 不帶範圍。
 
 **寫入提醒**：`review-plan` 和 `pending` 會先收取記憶庫的 `inbox/`，屬於寫入；純看狀態時只跑 `hook-status`（它的 `pending.total` 不含還沒收取的 inbox 檔）。
 

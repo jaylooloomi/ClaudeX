@@ -547,7 +547,8 @@ def candidate(**changes):
                      why="An unchecked export shipped with a missing column.", applies="CSV exports", excludes="drafts",
                      evidence_note="The check passed after the fix.",
                      background="A CSV export task with a written column spec.",
-                     purpose="Report only exports that match the spec.", ambiguous=False, method=None, related_ids=[]),
+                     purpose="Report only exports that match the spec.", ambiguous=False, method=None, related_ids=[],
+                     reach="global"),
                 **changes)
 
 
@@ -606,6 +607,8 @@ class ValidateTest(unittest.TestCase):
                              (candidate(topic="Bad Topic"), ["topic"]), (candidate(domains=["nul"]), ["domains"]),
                              (candidate(domains=["cc-x"]), ["domains"]), (candidate(domains=["a", "a"]), ["domains"]),
                              (candidate(title="x" * 81), ["title"]), (candidate(slug="Bad"), ["slug"]),
+                             (candidate(reach="everywhere"), ["reach"]), (candidate(reach=["global"]), ["reach"]),
+                             ({k: v for k, v in candidate().items() if k != "reach"}, ["fields"]),
                              ({k: v for k, v in candidate().items() if k != "why"}, ["fields"]),
                              (candidate(target_id="unknown"), ["target_id"])):
             self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], item)
@@ -688,6 +691,15 @@ class ProposalTest(unittest.TestCase):
                          ("claude-code:correction:0123456789ab", "personal"))
         with self.assertRaisesRegex(ValueError, "classification"):
             distill.proposal(candidate(type="unclassified"), self.stop, 0, "global", self.facts)
+
+    def test_a_global_correction_keeps_the_capture_scope_event_id(self):
+        from claudex import hook
+        fix = {"kind": "correction", "session_id": SESSION, "fingerprint": "0123456789abcdef" * 4}
+        facts = dict(self.facts, kind="correction", files=[], checks=[])
+        args = distill.proposal(candidate(type="preference"), fix, 0, "global", facts, event_scope="project:m1-demo")
+        self.assertEqual(args["entry"]["scope"], "global")
+        self.assertEqual(args["event_id"], hook.correction_event("project:m1-demo", fix["fingerprint"]))
+        self.assertNotEqual(args["event_id"], hook.correction_event("global", fix["fingerprint"]))
 
     def test_pool_accepts_the_proposal_on_the_hook_channel(self):
         from claudex import cli, repository

@@ -9,6 +9,8 @@
 3. 會話對每個提示產生一個符合結構的 JSON 物件，以 `distill-submit` 送回。ClaudeX 執行 `distill.check`、`distill.proposal`、待送區與 `claude-code-hook` 送件，並更新帳本、游標與預算，與背景程序在一次成功呼叫後的處理相同。只會產生待審候選，從不核准。
 4. 擁有者照常以 `claudex review` 審查。
 
+候選預設放 `global`（[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）：回答的每個候選都要帶 `reach`，只在經驗離開這個專案就沒意義時填 `project`。`system` 照原文提供這段規則。範圍怎麼決定見 [M1 設計 3.7](m1-design.md)，`hooks.json` 的 `candidate_scope` 可改回舊做法（見[環境還原](restore.md#hooks-json-fields)）。
+
 停放超過 7 天未處理的工作以不含文字的失敗紀錄（`dead/`，`stage: queue`、`error: expired`）結束，糾正的帳本列為 `failed`。`hook-status` 的 `work.queue` 顯示停放數量與最舊一筆的等待秒數，提煉程序顯示為 `{"mode": "scheduled", "login": "not-needed"}`。
 
 ## 設定

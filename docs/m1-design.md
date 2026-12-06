@@ -314,7 +314,7 @@ M1 分三段，依序施工：
   - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
   - Python 算出的事實（已遮蔽）：檔案、驗證樣式與結束狀態、觸發方式、Claude Code 版本。
   - 最多 5 條相關的已核准條目，只從 global 加該工作的專案範圍中搜尋；最多 20 個主題，只取在這些範圍中有 active 條目的主題；本會話已送出的 ID 與標題。
-- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, method 或 null, related_ids}`；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
+- 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids}`；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
 - 類型白名單：
   - Stop：lesson、method、template、acceptance、decision。
   - 交接：decision、project-context、lesson、method、template。
@@ -324,16 +324,17 @@ M1 分三段，依序施工：
 - 驗證：
   - 禁止照抄：每個文字欄位（含 method 各欄位）都與整份節錄比對；連續 12 個以上英文詞或 24 個以上中日韓字元相同即拒絕。反引號內也適用，只有與 Python 事實中的指令或路徑完全相同的片段除外。拒絕 40 個字元以上的 base64 或十六進位字串。
   - 移除 U+2028、U+2029、U+0085，正規化換行；主題與領域拒絕保留名與 `cc-` 開頭；套用 3.6 的遮蔽函式。
-  - `target_id` 必須存在於 HEAD 且在擷取範圍內；`related_ids` 不在所提供的條目中者直接丟棄，其餘轉為 `links`。
+  - `target_id` 必須存在於 HEAD，且在 global 或擷取範圍內（`candidate_scope` 為 `project` 時只限擷取範圍）；`related_ids` 不在所提供的條目中者直接丟棄，其餘轉為 `links`。
   - 最後通過 `pool.validate`、`promotable` 與 `mcp.validate_args`。
   - 範圍、ID、事件 ID、`source_ref`、`source_kind`、證據（Python 事實加上 `evidence_note`），以及標籤 `claude-code`、`auto-capture` 由 Python 設定。
+  - 範圍（[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)，取代原本「一律放擷取範圍」）：修訂沿用目標條目自己的範圍；`project-context`、`reach` 為 `project`，或 `hooks.json` 的 `candidate_scope`（允許清單項目可各自覆蓋）為 `project` 時放擷取範圍；其餘放 `global`。糾正的事件 ID 與每日候選上限仍以擷取範圍計算。
 - 每次執行後刪除 `distiller/tmp/<執行 ID>` 與提煉設定資料夾中該工作目錄的專案紀錄（只刪這些確切路徑）。若這些位置或 `%TEMP%/claude/<提煉工作目錄編碼>` 出現新檔，記錄 `persistence-leak`（驗收要求為 0）。記錄模型、token 與 `total_cost_usd`。
 
 ### 3.8 送件與重試
 
 - 每個候選各有一個事件 ID（3.9），參數先寫入 `<記憶庫>/.git/claudex/hooks/outbox/<event_id>.json`。
-- 若 `event-<event_id>.json` 已存在：只有當其儲存的指紋與待送參數的指紋相同、且範圍等於擷取範圍時才採用其狀態；否則寫入不含文字的 `event-conflict` 失敗紀錄並在 `hook-status` 顯示。
-- 否則以 `cli.dispatch('propose', repo, {actor: host, channel: claude-code-hook, scopes: [擷取範圍], read_only: false, revisions: {}, lock_wait: 30}, args)` 送件。
+- 若 `event-<event_id>.json` 已存在：只有當其儲存的指紋與待送參數的指紋相同、且範圍等於待送檔記下的範圍（候選條目的範圍）時才採用其狀態；否則寫入不含文字的 `event-conflict` 失敗紀錄並在 `hook-status` 顯示。
+- 否則以 `cli.dispatch('propose', repo, {actor: host, channel: claude-code-hook, scopes: [global, 條目範圍]（去重）, read_only: false, revisions: {}, lock_wait: 30}, args)` 送件。
 - 得到確定狀態（含 CORE-10 的「已存但提升失敗」）後刪除待送檔、前進游標、更新帳本。
 - 重試分兩類：
   - 送件階段（鎖被佔用、Git 逾時、OSError）：依 1 分、5 分、30 分、2 小時、12 小時退避重放待送檔，最多 6 次或 48 小時，不呼叫模型。
