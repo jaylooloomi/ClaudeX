@@ -151,7 +151,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 | `events` | 最近的會話有 `SessionStart`、`UserPromptSubmit`、`Stop`，`status` 為 `ok` |
 | `version.mismatch` | `false`；之後 Claude app 更新會變成 `true`，只是提醒，仍會擷取 |
 
-全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。
+全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「審查」「同步記憶」），再照 README 裝上 [claudex-memory skill](../README.md#skill)。
 
 ## 之後的維護
 
