@@ -11,7 +11,7 @@ claudex --version
 
 ## 建立、提案、審查與讀取
 
-下例使用 POSIX shell 與合成資料。Windows 可用同一組 CLI 參數，JSON 建議寫入 UTF-8 檔案並用 `--file` 傳入。Windows PowerShell 5.1 的 `Out-File` 與 `>` 預設寫成 UTF-16，請加 `-Encoding utf8`，例如 `$json | Out-File -Encoding utf8 args.json`。選擇獨立且由使用者控制的記憶資料夾，資料夾的上層必須已存在且位於任何 Git checkout 之外。個人與公司資料分別使用所有權及 OS 存取權適當的記憶庫。
+下例使用 POSIX shell 與合成資料。Windows 可用同一組 CLI 參數，JSON 建議寫入 UTF-8 檔案並用 `--file` 傳入。Windows PowerShell 5.1 的 `Out-File` 與 `>` 預設寫成 UTF-16，請加 `-Encoding utf8`，例如 `$json | Out-File -Encoding utf8 args.json`。選擇獨立且由使用者控制的記憶資料夾，資料夾的上層必須已存在且位於任何 Git checkout 之外。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）；記憶庫要放在只有你能存取的位置。
 
 ```sh
 pool="$HOME/ClaudeX-synthetic-demo"
@@ -83,7 +83,18 @@ Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行下列動作�
 }
 ```
 
-Claude Code 由 `claude-code` adapter 登記（見[環境還原](restore.md#claude-code-setup)），啟動參數另加 `--config <hooks.json>`：每次工具呼叫重新讀取該設定並判斷目前專案，允許清單內可見 global 加該專案範圍，清單外、設定無法讀取或指向其他記憶庫時回覆「此專案未啟用 ClaudeX」且不回資料。擷取模式下的說明文字要求 Agent 不要自己送件，只有擁有者要求時才 `propose`；探測模式或提煉受阻時改用一般說明。
+Claude Code 由 `claude-code` adapter 登記（見[環境還原](restore.md#claude-code-setup)），啟動參數另加 `--config <hooks.json>`：每次工具呼叫重新讀取該設定並判斷目前專案。允許清單內可見 global 加該專案範圍；其他資料夾只能查詢與送出 `global`。設定無法讀取或指向其他記憶庫時回覆「無法讀取 ClaudeX 設定」且不回資料。在已啟用的專案、擷取模式下，說明文字要求 Agent 不要自己送件，只有擁有者要求時才 `propose`；其他資料夾、探測模式或提煉受阻時改用一般說明。
+
+<a id="any-folder"></a>
+#### 在任何資料夾使用 ClaudeX
+
+ClaudeX 是全域的（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）。MCP 預設登記給整個帳號（`mcp_scope: "user"`），所以任何資料夾、任何對話都能用：
+
+- 查詢：每個資料夾都查得到 `global` 經驗；專案範圍只在允許清單的專案裡看得到。
+- 沉澱：在任何對話裡說「幫我把這段對話用 ClaudeX 沉澱成經驗」，Agent 會提煉成 `global` 經驗送出，不貼原始對話。以前開的對話視窗也一樣。
+- 沉澱以前的對話：在新對話裡請 Agent 用 `sessions.py` 列出以前的對話、讀取選定的那段，再提煉送出。
+- 自動擷取（hooks）仍只在擁有者開啟的專案。
+- 一個人只用一個記憶庫（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)），工作與生活用範圍區分。
 
 自動沉澱只把擁有者親自輸入的訊息當成擁有者訊息（糾正、交接的真人訊息數、節錄中的擁有者訊息）。Code 分頁與互動式 `claude` 照常計入；非互動的列印或 SDK 執行（`claude -p`、`--print`、Agent SDK，Claude Code 的 entrypoint 為 `sdk-cli`、`sdk-ts`、`sdk-py`）的訊息常由其他 Agent 或腳本傳入，預設不算。hook 看到 `CLAUDE_CODE_ENTRYPOINT` 是這些值時紀錄為 `skip-headless`，不顯示糾正提示也不排工作；但這個變數會被子程序繼承、也能由啟動者自行設定（例如 Code 分頁裡的 Agent 執行 `claude -p` 時它仍是 `claude-desktop`），所以 hook 有時仍會排工作。真正的判定在背景程序：紀錄顯示不是真人輸入時，糾正工作會被丟棄，帳本列也會撤銷，不會擋住你之後親自輸入的同一句。自動擷取的候選預設放 `global`，在任何專案都查得到；只在專案以外沒意義的內容（`project-context`，或提煉時標為 `reach: "project"`）才留在該專案範圍，修訂則沿用原條目的範圍。想全部留在專案範圍，在 `hooks.json` 設 `"candidate_scope": "project"`，或只在某個允許清單項目上設（見[環境還原](restore.md#hooks-json-fields)）。`hook-status` 的 `config.candidate_scope` 顯示目前的值。如果你自己會用 `claude -p` 下長期指示，可在 `hooks.json` 加 `"headless_human": true`（見[環境還原](restore.md#hooks-json-fields)）；開啟後任何能在允許清單專案內執行 `claude -p` 的程式都能以你的名義送出糾正候選，候選仍須你審查才會生效。設計見 [M1 設計](m1-design.md) 3.6 的真人判定。
 

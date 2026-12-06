@@ -38,6 +38,16 @@ ClaudeX 的直譯器：`<python>` = `C:/Users/<帳號>/.claudex/runtime/Scripts/
 "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
 ```
 
+## MCP 在不在
+
+ClaudeX 在任何資料夾、任何對話都能用（包括以前開的對話視窗）。動手前先確認這個對話有沒有 ClaudeX 的 MCP：
+
+1. 工具清單或延後載入的清單裡有 claudex 的 `search`、`get`（延後的用 ToolSearch `select:` 載入）。有就用 MCP；沒有 `propose` 表示唯讀。在允許清單以外的資料夾只查得到、也只能送 `global`，這是正常的。
+2. 都沒有時跑唯讀的 `hook-status`，看 `config.mcp_scope`：
+   - `user`：已登記給整個帳號，只是這個對話開得比登記早。請使用者開新對話或重新啟動 Claude Code；這次先用 CLI。
+   - `local`：只登記在允許清單的專案。告訴使用者可以改成 `user`，讓每個資料夾都能用（見 docs/install.md 的 `mcp_scope`）；這次先用 CLI。
+3. 其他情況（`hook-status` 失敗、沒裝）：用 CLI，照 [recall.md](recall.md) 第 4 節；寫入照 [remember.md](remember.md) 第 6 節。
+
 ## 自動取值
 
 要交指令給擁有者前，先取得需要的值（記憶庫和範圍來自第一個，遠端只有同步、審查加推送時才需要第二個）。交出去的那一行**不能留任何 `<…>` 佔位**，你填進去的記憶庫和檔案路徑一律用正斜線：

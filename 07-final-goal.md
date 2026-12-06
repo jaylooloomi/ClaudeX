@@ -30,7 +30,7 @@
 - Git 後端：本機 Bare Git、私有 GitHub、私有 Forgejo。
 - 儲存（ADDITION-DIFF 02–04）：Markdown 是唯一真實來源，Git 提供差異與版本回溯；搜尋索引與 `MEMORY.md` 都是衍生資料。記憶庫結構為 `CLAUDE.md`、`AGENTS.md`（入口）、`RULES.md`（規範）、`MEMORY.md`（精簡索引）、`preferences/`、`rules/`、`workflows/`、`experiences/<領域>/<主題>.md`，以及不進 Git 的 `inbox/`。領域與記憶類型、範圍分開，初始為 ADDITION-TWO 的七大領域（engineering、research、product、market、business、management、operations）；每條選一個主領域、可加關聯領域，偏好與全域規則可不分領域。領域由 Agent 依分類規範自動判斷，不複製條目，也不擴大範圍。
 - MCP 為選配（ADDITION-DIFF 03）：沒有 MCP 的 Agent 依 `RULES.md` 直接讀檔；寫入一律放進 `inbox/`，由 ClaudeX 以相同檢查收進待審。沒有寫入權限時不得宣稱已更新。
-- 直接讀檔的 Agent 看得到整個記憶庫，範圍只靠規範約束；需要硬性隔離的權限邊界（例如公司與個人）使用不同的記憶庫。透過 ClaudeX 的正式查詢照舊依範圍隔離。
+- 直接讀檔的 Agent 看得到整個記憶庫，範圍只靠規範約束；一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](docs/owner-decisions-2026-12-06.md#c-單一記憶庫)）；只有真的需要硬性隔離時才另開一個庫，這不是預設。透過 ClaudeX 的正式查詢照舊依範圍隔離。
 - 不做，列後續且不計首版缺口：macOS、Linux、團隊共用、公開發布、HTTP 跨機即時查詢、桌面管理介面、Dream Mode（空閒時段整理）、語意或向量搜尋、更多宿主。
 
 06「尚待決定」的處理：

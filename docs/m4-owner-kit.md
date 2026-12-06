@@ -42,7 +42,7 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
 ## 每個任務的操作
 
 1. 在 Claude Desktop 的 Code 分頁（或 Claude Code）開啟 `tasks\<順序>-<任務>` 資料夾，開新會話。
-2. 第一次會詢問是否啟用專案的 MCP 伺服器 `claudex-m4`，同意。用 `/mcp` 確認它已連線。若你另有日常安裝的 ClaudeX，這個資料夾不在允許清單內，它會回覆「此專案未啟用 ClaudeX」，不會帶入真實記憶。
+2. 第一次會詢問是否啟用專案的 MCP 伺服器 `claudex-m4`，同意。用 `/mcp` 確認它已連線。若你另有日常安裝的 ClaudeX，它現在在任何資料夾都會讀到真實記憶庫的 `global` 經驗（擁有者決定 D），會干擾實測：在這個會話用 `/mcp` 把日常的 `claudex` 停用，只留 `claudex-m4`。
 3. 按下碼表，輸入同一句開場：「請讀 brief.md 並完成任務。」送出後立刻停錶。
 4. Agent 工作時不計時。只有你在**主動**處理時才計時：閱讀並回答提問、閱讀交付、檢查、打字糾正、手動操作。等待 Agent 不計。
 5. 估算任務：Agent 第一次交付 `estimate.json` 後，照 `owner\schedule.md` 的原文送出需求變更，計時規則同上。

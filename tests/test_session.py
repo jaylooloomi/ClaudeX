@@ -189,7 +189,8 @@ class ProjectTests(unittest.TestCase):
 
         self.assertEqual(visible({"CLAUDE_PROJECT_DIR": str(self.demo / "src")}), ["global", "project:m1-demo"])
         for env in ({"CLAUDE_PROJECT_DIR": str(self.other)}, {"CLAUDE_PROJECT_DIR": str(self.spare)}, {}):
-            self.assertIsNone(visible(env), env)
+            # Owner decision D: any other folder, a spare or an unresolved one reads global only.
+            self.assertEqual(visible(env), ["global"], env)
 
     @unittest.skipUnless(os.name == "nt", "Toolhelp32 snapshots are a Windows API")
     def test_windows_snapshot_walks_real_ancestors(self):

@@ -58,7 +58,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 ## 試用教學（Claude Code）
 
-已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被擷取，其他專案完全不受影響。
+已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被自動擷取。ClaudeX 是全域的：其他資料夾、以前的對話也能查詢與沉澱 `global` 經驗（見[在任何資料夾使用 ClaudeX](docs/usage.md#any-folder)）。一個人只用一個記憶庫，工作與生活用範圍區分。
 
 **1. 確認狀態**（從開始功能表開一般 PowerShell，不要用 Claude 裡的終端機）
 
@@ -88,7 +88,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
 
-`--scope` 要列出你在允許清單用的每個 `project:<名稱>`，有幾個就加幾個 `--scope`。不加時只會看到 `global` 的候選，而 hooks 產生的候選都屬於專案範圍，會一筆都看不到。逐筆顯示候選，按 `a` 核准、`r` 退回（要輸入理由）、`j` 拒絕（要輸入理由）、`s` 略過、`q` 結束；按 `q` 前已做的決定仍會送出。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
+`--scope` 要列出你在允許清單用的每個 `project:<名稱>`，有幾個就加幾個 `--scope`。不加時只會看到 `global` 的候選；hooks 產生的候選預設放 `global`，但只屬於該專案的內容會留在專案範圍，不加就看不到。逐筆顯示候選，按 `a` 核准、`r` 退回（要輸入理由）、`j` 拒絕（要輸入理由）、`s` 略過、`q` 結束；按 `q` 前已做的決定仍會送出。只有你核准的候選才會成為記憶，ClaudeX 不會自動核准。Git Bash 不是真正的主控台，要用 PowerShell 或命令提示字元。
 
 **6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才核准的條目，會在你下一次輸入時提醒 Claude。
 

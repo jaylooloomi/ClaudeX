@@ -24,12 +24,19 @@
 
 ## 4. 例外
 
-- MCP 回 `NOT_ENABLED`：這個資料夾沒有啟用 ClaudeX，不要重試，也不用主動提起。
+- MCP 回 `NOT_ENABLED`（「無法讀取 ClaudeX 設定」）：設定壞了或指向別的記憶庫，不要再用 MCP 重試，改用下面的 CLI 只查 `global`。
+- 在允許清單以外的資料夾，MCP 照常能用，只查得到 `global`；這是正常的。
 - 沒有 ClaudeX MCP 或 MCP 不通：改用 CLI（唯讀；範圍只帶 `global` 和這個專案）：
 
   ```bash
   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> --read-only search --json '{"query":"<關鍵字>","task":"<現在在做什麼>"}'
   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> --read-only get --json '{"id":"<條目 ID>"}'
+  ```
+
+  不在允許清單的專案裡（或 `NOT_ENABLED` 時）只帶 `--scope global`：
+
+  ```bash
+  "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --read-only search --json '{"query":"<關鍵字>","task":"<現在在做什麼>"}'
   ```
 
   關鍵字含中文時，把 JSON 用 Write 寫成 UTF-8 檔，改用 `--file <路徑>`。

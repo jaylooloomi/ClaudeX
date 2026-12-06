@@ -1,4 +1,5 @@
-"""Per-call project resolution and the allowlist rule shared by hooks, the worker and MCP (design 3.2, 3.10)."""
+"""Per-call project resolution and the allowlist rule shared by hooks, the worker and MCP (design 3.2, 3.10).
+Hooks and the worker act only inside the allowlist; MCP reads global in every folder (owner decision D)."""
 import json
 import os
 from pathlib import Path
@@ -178,7 +179,8 @@ def project_dir(env=None, *, sessions=None, processes=None, pid=None, home=None)
 
 
 def visible_scopes(allowlist, env=None, **sources):
-    """Scopes one MCP call may read: global plus the allowlisted project's scope, or None (not enabled)."""
+    """Scopes one MCP call may read: global plus the allowlisted project's scope; global alone in any other folder,
+    a spare or an unresolved one (owner decision D, 2026-12-06)."""
     path, _ = project_dir(env, **sources)
     entry = allowed(path, allowlist) if path else None
-    return scopes(entry) if entry else None
+    return scopes(entry) if entry else ["global"]

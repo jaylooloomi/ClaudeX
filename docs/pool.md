@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（核准、退回、拒絕、`review`、`authorize`、`feedback`、`import` 等）請從一般終端機執行：在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾，並按個人／公司權限分庫。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。擁有者的寫入指令（核准、退回、拒絕、`review`、`authorize`、`feedback`、`import` 等）請從一般終端機執行：在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {

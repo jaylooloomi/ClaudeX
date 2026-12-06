@@ -101,20 +101,20 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
   "claude": "C:/absolute/path/to/claude.exe",
   "code_version": "2.1.335",
   "distill_mode": "scheduled",
-  "mcp_scope": "local"
+  "mcp_scope": "user"
 }
 ```
 
 新安裝請照[安裝指南](install.md)的順序做，並保留 `"distill_mode": "scheduled"`：省略它時，第一次安裝會設成需要另外登入的 `claude -p` 提煉程序。
 
-選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+選填 `mcp_scope`（`user` 為預設，任何資料夾都能用 ClaudeX；`local` 只登記在允許清單的專案）、`root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |
 | `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，`distill_mode` 為 `scheduled`（或已存的模式為 `scheduled` 且未給 `distill_mode`）時 `distiller` 寫成 `{"mode": "scheduled"}`，不釘選 claude；否則給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄；`distill_mode` 為 `claude-p` 時加上 `mode`）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
 | `inbox-scopes` | 把每個允許清單的專案範圍加入記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`。 |
 | `guide:<scope>` | 在專案的 `CLAUDE.md` 寫入 ClaudeX 區塊（記憶庫路徑、先讀 `<記憶庫>/RULES.md`、專案範圍），其他位元組不變。 |
-| `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。 |
+| `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。`mcp_scope` 為 `user` 時，收據記錄過、由本工具裝在專案本機範圍的 `mcp:<scope>` 項目會列為移除，在使用者範圍項目裝好之後才執行；專案本機項目優先於使用者範圍，不移除會蓋掉新的登記。 |
 | `hooks` | 在 `settings.json` 的 SessionStart、UserPromptSubmit、Stop、PreCompact、SessionEnd 各加一組只含 ClaudeX 指令的群組：`'<python>' -I -X utf8 -m claudex.hook --config '<hooks.json>' --event <事件>`。以 JSON 位置插入，其他位元組（含 CRLF）不變；寫入前檢查「新檔去掉 ClaudeX 群組＝舊檔去掉 ClaudeX 群組」、ClaudeX 群組等於預期，並以 Git for Windows 的 `bash -n -c` 檢查每個指令。路徑含單引號或控制字元時拒絕。 |
 
 `read_only` 與 `remove` 只刪除 ClaudeX 的 hooks 群組；`remove` 另移除專案指引區塊與 claudex MCP 項目，`settings.json` 逐位元組恢復，`hooks.json` 與 `inbox_scopes` 保留。與其他 hook 共用群組的 ClaudeX hook、收據不認得的群組或區塊都列為 `local-changes`，不會覆蓋。
@@ -129,10 +129,10 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 | 欄位 | 必要 | 內容 |
 | --- | --- | --- |
 | `repo` | 是 | 記憶庫的絕對路徑。 |
-| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的專案不擷取、MCP 回覆「此專案未啟用 ClaudeX」。單一項目可加 `candidate_scope`，只對該專案覆蓋下一欄。 |
+| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的資料夾不自動擷取，MCP 只能查詢與送出 `global`（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）。單一項目可加 `candidate_scope`，只對該專案覆蓋下一欄。 |
 | `candidate_scope` | 否 | 自動擷取的候選放哪個範圍。`global`（預設，[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）或 `project`（舊做法：全部留在擷取的專案範圍）。值不對時整份設定視為無效。 |
 | `mode` | 是 | `probe`（只記事件類別，不碰記憶庫）或 `capture`。 |
-| `mcp_scope` | 否 | `local`（預設）或 `user`。 |
+| `mcp_scope` | 否 | `user`（預設，任何資料夾都能用 ClaudeX）或 `local`（只在允許清單的專案）。 |
 | `state_dir` | 否 | 狀態與紀錄的上層資料夾，預設 `<ClaudeX 根目錄>/hooks`；實際狀態放在其下以記憶庫路徑雜湊命名的子資料夾。 |
 | `state` | 否 | 直接指定狀態資料夾，覆蓋上一欄的推導。 |
 | `runtime` | 否 | 執行環境（虛擬環境）資料夾；背景程序以其中的 `pythonw.exe` 啟動。 |

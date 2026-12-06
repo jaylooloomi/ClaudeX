@@ -1011,6 +1011,29 @@ def _apply_mcp(row, spec, state, plan_id):
     _drop_legacy(state, row["destination"])
 
 
+def _local_mcp_records(state, claude_json):
+    """[(id, cwd)] of the local-scope claudex MCP registrations whose receipts in state say they are installed in
+    this claude_json; a receipt for another claude_json, or one left by a removal, is skipped."""
+    found = {}
+    for path in sorted((state / "receipts").glob("*.json")):
+        try:
+            receipt = _json(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(receipt, dict) or receipt.get("scope") != "local" or not isinstance(receipt.get("cwd"), str):
+            continue
+        key = receipt.get("id")
+        if not isinstance(key, str) or not key.startswith("mcp:"):
+            continue
+        if receipt.get("installed") is None and receipt.get("pending") is None:
+            continue
+        where = f"{claude_json}#local:{Path(receipt['cwd']).as_posix()}"
+        if path not in _receipt_keys(state, where):
+            continue
+        found.setdefault(os.path.normcase(os.path.normpath(receipt["cwd"])), (key, receipt["cwd"]))
+    return list(found.values())
+
+
 def _allowlist(value, guarded):
     if not isinstance(value, list) or not value:
         raise ValueError("give the allowlist as [{root, scope}] with at least one project")
@@ -1053,7 +1076,8 @@ def _plan_claude_code(repo, args, state):
     warnings = root_warnings(root)
     hooks_json = root / "claude-code" / "hooks.json"
     read_only, remove = _flag(args, "read_only"), _flag(args, "remove")
-    mcp_scope = args.get("mcp_scope", "local")
+    # Owner decision D (2026-12-06): ClaudeX works in every folder, so MCP is registered for the user by default.
+    mcp_scope = args.get("mcp_scope", "user")
     if mcp_scope not in MCP_SCOPES:
         raise ValueError("mcp_scope is local or user")
     allowlist = _allowlist(args.get("allowlist"), (repo, state, root))
@@ -1152,6 +1176,17 @@ def _plan_claude_code(repo, args, state):
                 row["requires"] = ["hooks-json"]
             add(row, {"mcp": True, "exe": distiller["exe"], "claude_json": claude_json,
                       "launch": None if remove else launch})
+        if mcp_scope == "user":
+            # A local entry takes precedence over the user one, so per-project registrations this tool installed
+            # before are removed once the user entry is in place.
+            for key, cwd in _local_mcp_records(state, claude_json):
+                row = _mcp_row(key, claude_json, "local", cwd, None, distiller["exe"], distiller["version"],
+                               distiller["sha256"], state)
+                if row["status"] == "satisfied":
+                    continue
+                if not remove:
+                    row["requires"] = ["hooks-json", "mcp"]
+                add(row, {"mcp": True, "exe": distiller["exe"], "claude_json": claude_json, "launch": None})
     row, payload = _hooks_row(settings, expected, state, _bash(args) if expected else None)
     if not remove:
         row["requires"] = ["hooks-json"]

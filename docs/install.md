@@ -85,13 +85,14 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
   "claude": "C:/Users/<你的帳號>/AppData/Local/Claude-Data/claude_<…>/claude-code/<版本>/<build>/claude.exe",
   "code_version": "<版本>",
   "distill_mode": "scheduled",
-  "mcp_scope": "local"
+  "mcp_scope": "user"
 }
 ```
 
 - `config` 是 Claude Code 的使用者設定檔，hooks 會加在這裡；檔案不存在時會建立。
 - `claude` 只用來執行 `claude mcp add-json` 登記 ClaudeX 的 MCP，`hooks.json` 不會釘住它，hooks 與 MCP 照常運作。但之後每次重跑 `adapter-plan`／`adapter-apply`（加專案、改模式、移除）都需要這個檔案還在；Claude app 更新後舊版資料夾可能被刪，屆時先用 `hosts` 查新路徑，把 `claude` 和 `code_version` 一起換掉。
 - `distill_mode` 一定要寫 `scheduled`：提煉交給 Claude app 的排程任務（第 7 步），不需要另外登入。
+- `mcp_scope` 用 `user`（預設）：MCP 登記給整個帳號，任何資料夾、任何對話都能查詢與送出 `global` 經驗；自動擷取仍只在允許清單的專案。以前用 `local` 裝過的，改成 `user` 重跑時，計畫會一併移除舊的專案本機登記。
 
 產生計畫：
 

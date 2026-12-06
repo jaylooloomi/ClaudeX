@@ -163,7 +163,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(config["mode"], "probe")
         self.assertEqual(config["repo"], str(self.repo))
         self.assertEqual(config["allowlist"], self.inputs["allowlist"])
-        self.assertEqual(config["mcp_scope"], "local")
+        self.assertEqual(config["mcp_scope"], "user")  # owner decision D: registered for every folder
         self.assertEqual(config["state_dir"], str(self.root / "hooks"))
         self.assertEqual(Path(config["runtime"]), self.venv)
         guide = (self.project / "CLAUDE.md").read_text(encoding="utf-8")
@@ -280,7 +280,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
         exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
         store.write_text(json.dumps({"projects": {"C:/elsewhere": {"mcpServers": {"x": {}}}}}), encoding="utf-8")
-        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store), mcp_scope="local")
         plan, applied = self.plan_apply(args)
         self.assertTrue(applied["ok"], applied)
         row = self.rows(plan)["mcp:project:m1-demo"]
@@ -339,7 +339,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         args = dict(self.inputs, claude=str(exe), claude_json=str(store), distill_mode="scheduled")
         plan, applied = self.plan_apply(args)
         self.assertTrue(applied["ok"], applied)
-        self.assertEqual(self.rows(plan)["mcp:project:m1-demo"]["status"], "ready")  # MCP still uses that claude
+        self.assertEqual(self.rows(plan)["mcp"]["status"], "ready")  # MCP still uses that claude
         config = json.loads(self.hooks.read_bytes())
         self.assertEqual(config["distiller"], {"mode": "scheduled"})
         # Without distill_mode the stored mode stays.
@@ -394,6 +394,36 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertTrue(applied["ok"], applied)
         self.assertIn("claudex", json.loads(store.read_bytes())["mcpServers"])
         self.assertEqual(json.loads(self.hooks.read_bytes())["mcp_scope"], "user")
+
+    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
+    def test_default_user_registration_replaces_recorded_local_entries(self):
+        # Owner decision D: without mcp_scope the registration is for the user. A local entry takes precedence, so
+        # the per-project entries this tool installed before are removed once the user entry is in place.
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        self.assertTrue(self.plan_apply(dict(args, mcp_scope="local"))[1]["ok"])
+        self.assertIn("claudex", json.loads(store.read_bytes())["projects"][self.project.as_posix()]["mcpServers"])
+        plan, applied = self.plan_apply(args)
+        self.assertTrue(applied["ok"], applied)
+        rows = self.rows(plan)
+        self.assertEqual((rows["mcp"]["scope"], rows["mcp"]["status"]), ("user", "ready"))
+        old = rows["mcp:project:m1-demo"]
+        self.assertEqual((old["scope"], old["status"], old["sha256"]), ("local", "ready", None))
+        self.assertEqual(old["requires"], ["hooks-json", "mcp"])
+        self.assertEqual([r["id"] for r in plan["items"]].index("mcp") + 1,
+                         [r["id"] for r in plan["items"]].index("mcp:project:m1-demo"))
+        data = json.loads(store.read_bytes())
+        self.assertIn("claudex", data["mcpServers"])
+        self.assertNotIn("claudex", data["projects"][self.project.as_posix()]["mcpServers"])
+        self.assertEqual(json.loads(self.hooks.read_bytes())["mcp_scope"], "user")
+        # The removal is recorded, so a rerun plans nothing more for the old entry.
+        again = self.rows(self.cli("adapter-plan", args))
+        self.assertNotIn("mcp:project:m1-demo", again)
+        self.assertEqual(again["mcp"]["status"], "satisfied")
+        # Receipts for another claude_json are not this one.
+        other = self.tmp / "other-claude.json"
+        self.assertNotIn("mcp:project:m1-demo", self.rows(self.cli("adapter-plan", dict(args, claude_json=str(other)))))
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_distiller_login_and_check_with_a_fake_claude(self):
