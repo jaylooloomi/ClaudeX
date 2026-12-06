@@ -12,7 +12,7 @@
 "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review-plan
 ```
 
-卡片在 `groups[].candidates[]`。沒有卡片就說「目前沒有待審」，結束。（`review-plan` 會順便收取 `inbox/`，使用者問「有什麼待審」時這樣做是對的，收進來的候選也該讓擁有者看到。）
+卡片在 `groups[].candidates[]`。沒有卡片就說「目前沒有待審」，結束。沒有命中審查關卡的候選早已直接生效，不會出現在這裡；卡片的 `gates` 說明它為什麼停下來（`sensitive`、`conflict`、`external`），沒有 `gates` 但有 `warnings` 的是還缺欄位的草稿。（`review-plan` 會順便收取 `inbox/`，使用者問「有什麼待審」時這樣做是對的，收進來的候選也該讓擁有者看到。）
 
 擁有者決定的和你的建議不同時（例如你建議略過，擁有者要核准），提醒一句原因就照擁有者的決定做，不要再三追問。
 

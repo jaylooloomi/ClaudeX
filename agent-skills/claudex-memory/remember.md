@@ -2,13 +2,13 @@
 
 使用者說「記下來」「把這段對話記進記憶」「這個做法記住」「這個踩雷記一下」「幫我沉澱」「把這份舊對話整理進記憶（附檔案路徑）」「remember this」時照這份做。
 
-送出的內容只會變成**待審候選**，擁有者審查時才決定要不要生效。所以送之前不用再問一次，審查就是確認點。
+送出的內容**預設直接生效**（寫進記憶庫成為一個 commit，之後可查看、修改或撤銷）。只有三種情況會停在待審，由擁有者決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的規則衝突；來源是外部網站或別人的內容。所以送之前不用再問一次，但內容要寫準，因為它會馬上在每個資料夾被讀到。
 
 ## 1. 先看要不要你送
 
 ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁有者審兩次：
 
-- **長期指示**：使用者那句話本身含有這些詞——從現在起、從今以後、今後、一律、from now on、going forward（強），或以後、往後、每次都、永遠、always、every time（弱）。這時只回「這句已自動排入提煉，排程整理後會出現在待審」，不要 propose。
+- **長期指示**：使用者那句話本身含有這些詞——從現在起、從今以後、今後、一律、from now on、going forward（強），或以後、往後、每次都、永遠、always、every time（弱）。這時只回「這句已自動排入提煉，排程整理後會生效」，不要 propose。
 - **工作成果**：改了檔案、接著跑測試或檢查通過。這會由 hooks 和排程提煉，不用你送。
 
 「記下來」「記進記憶」不在這些詞裡，所以使用者這樣說時一定由你送。
@@ -60,11 +60,14 @@ ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會讓擁�
 - 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
 - 會被拒絕：`event_id` 用 `cc-`、`ib-`、`undo-` 開頭（保留給其他通道）；`topic` 以 `cc-` 開頭；`source_ref` 以 `claude-code:` 開頭；`tags` 含 `claude-code` 或 `auto-capture`；內容有 email、密鑰、零寬字元或控制字元。
 - 回 `"status": "duplicate"`：記憶裡已經有一樣的內容，告訴使用者「已經記過了」並附 `duplicate_of`。
-- 回覆有 `warnings`：照實轉述（例如 method 缺欄位），候選仍然進了待審。
+- 回 `"status": "approved"`：已經生效。
+- 回 `"status": "pending"` 且有 `gates`：停在待審，原因是 `sensitive`（像密鑰、個資或指令）、`conflict`（和既有條目衝突）或 `external`（外部來源）。
+- 回 `"status": "pending"` 且有 `incomplete`：還缺東西（例如 method 缺欄位），照 `warnings` 補齊後用新的 `event_id` 重新送出完整內容；不要說成已生效。
+- 回覆有 `promotion: "failed"`：記憶庫有本機修改，這筆先留在待審；照實說明。
 
 ## 4. 回報
 
-固定一句：「已送出 N 筆待審（還沒生效）：〈標題 1〉、〈標題 2〉。想審查時跟我說『審查』。」
+依回覆分開說：「已生效 N 筆：〈標題〉…」；有待審時再加「待擁有者決定 M 筆：〈標題〉（原因：衝突／外部來源／疑似敏感）。想審查時跟我說『審查』。」不要把待審說成已生效。
 
 ## 5. 以前的對話視窗
 
@@ -106,6 +109,6 @@ MCP 回 `NOT_ENABLED`（無法讀取 ClaudeX 設定）、要送的範圍這個�
    & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
    ```
 
-   應該會看到：`"ok": true`，`results` 每筆是 `pending`（或 `duplicate`）。
+   應該會看到：`"ok": true`，`results` 每筆是 `approved`、`pending`（附 `gates` 或 `incomplete`）或 `duplicate`。
 3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明。
-4. 擁有者說「好了」之後，跑 `hook-status` 確認 `pending.total` 增加了，再說「已送出 N 筆待審」。
+4. 擁有者說「好了」之後，依 `results` 照第 4 節回報；`hook-status` 的 `auto_applied.total` 會增加，待審的筆數在 `pending.gated`。

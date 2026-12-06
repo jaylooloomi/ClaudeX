@@ -78,6 +78,7 @@
   - 【程式】claudex/pool.py:390（_auto 遇到沒有 original 的新條目即 return False）、:612-613（authorize 要求 existing reviewed ID）
   - 【測試／驗收】docs/traceability.md:31（實作時把方案 B 解讀為：待審候選走人工流程，明確低風險修正另驗）；docs/requirements.csv:23 POOL-22「長期及低風險自主提升｜驗收通過」
   - 【本次實測】work-items12/approval_probe.out.txt 第 11、14 行：對新 ID 的 authorize 被拒；新條目即使 intent=long-term 仍為 pending
+- 【2026-12-06 更新】[擁有者決定 E](owner-decisions-2026-12-06.md) 取代這條限制：候選預設直接生效，只有命中三種審查關卡（密鑰／個資／像指令、與既有衝突、外部來源）才待擁有者決定；`authorize` 收據不再是生效條件。見 [docs/pool.md](pool.md#review-gates)。
 - 差異：擁有者的決定已記錄（m1-design §0），也寫入 07 底線；07 對 01–06 有優先權，程式行為一致。所以首版規則是：新條目一律人工核准，只有已核准條目的修正可經 authorize 加獨立收據自動提升。但同一提交的缺口清單仍把 CORE-7 列為「需要擁有者決定」，兩份現行文件互相矛盾。01/03/04/06 原文依 07:3 保留，沒有加註；03 方案 B「其餘維持一般記憶」的兩層概念，在 07 與程式中都沒有對應。
 - 限制：07 只裁定首版，願景層仍有「全面的自我改進與自動提升」（07:12）。此決策會增加擁有者的審查時間（gaps:92），對北極星指標的影響尚未量測。只要把 CORE-7 更新為指向 m1-design §0，即可收斂。
 

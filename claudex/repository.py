@@ -26,7 +26,7 @@ LOCK_WAIT = 10.0
 LOCK_WAIT_MAX = 30.0
 COMMIT_LOG = "commits.jsonl"
 COMMIT_KINDS = frozenset({"init", "approval", "feedback", "feedback-revert", "auto-promotion", "revert",
-                          "sync-merge", "fetched", "layout-migrate"})
+                          "sync-merge", "fetched", "layout-migrate", "auto-apply"})
 # Git children of the windowless background worker must not open console windows.
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 

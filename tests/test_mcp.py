@@ -48,9 +48,10 @@ class McpScopeTests(unittest.TestCase):
         cli.dispatch("init", self.repo, OWNER, {})
         for n, scope in enumerate(("global", "project:m1-demo", "project:other")):
             item = entry(f"artifact-{n}", scope)
-            cli.dispatch("propose", self.repo, OWNER, {"event_id": f"seed-{n}", "entry": item})
-            preview = cli.dispatch("preview", self.repo, OWNER, {"event_id": f"seed-{n}"})
-            cli.dispatch("approve", self.repo, OWNER, {"event_id": f"seed-{n}", "digest": preview["digest"]})
+            # Decision E: a seed applies at once unless a review gate holds it (the same title in another scope).
+            if cli.dispatch("propose", self.repo, OWNER, {"event_id": f"seed-{n}", "entry": item})["status"] == "pending":
+                preview = cli.dispatch("preview", self.repo, OWNER, {"event_id": f"seed-{n}"})
+                cli.dispatch("approve", self.repo, OWNER, {"event_id": f"seed-{n}", "digest": preview["digest"]})
         self.state = self.root / "hooks"
         self.config = self.root / "hooks.json"
         self.write_config()
@@ -101,22 +102,24 @@ class McpScopeTests(unittest.TestCase):
         self.assertTrue(self.call(live, "get", {"id": "artifact-1"})["isError"])
         outside = self.call(live, "propose", {"event_id": "outside", "entry": entry("x", "global")})
         self.assertFalse(outside["isError"], outside)
+        # Decision E: a global entry proposed from any folder applies at once and is read everywhere.
+        self.assertEqual(json.loads(outside["content"][0]["text"])["data"]["status"], "approved")
         with patch.object(mcp, "dispatch") as dispatch:
             refused = self.call(live, "propose", {"event_id": "outside-2", "entry": entry("x2", "project:m1-demo")})
         dispatch.assert_not_called()
         self.assertTrue(refused["isError"])
         self.env = {"CLAUDE_PROJECT_DIR": str(self.home / ".claude" / "spares" / "s1")}
         (self.home / ".claude" / "spares" / "s1").mkdir(parents=True)
-        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0"])
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
         self.env = {}
-        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0"])
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
         self.env = {"CLAUDE_PROJECT_DIR": str(self.demo / "src")}
-        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1"])
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1", "x"])
         self.assertFalse(self.call(live, "get", {"id": "artifact-1"})["isError"])
         self.assertTrue(self.call(live, "get", {"id": "artifact-2"})["isError"])
         # The allowlist is read again on every call: removing the project leaves global only at once.
         self.write_config(allowlist=[])
-        self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0"])
+        self.assertCountEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "x"])
         # A configuration naming another pool, or one that cannot be read, still answers with no data.
         self.write_config(repo=str(self.root / "another-pool"))
         with patch.object(mcp, "dispatch") as dispatch:

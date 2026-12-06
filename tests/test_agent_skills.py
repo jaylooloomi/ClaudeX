@@ -220,14 +220,22 @@ class SkillFlowTest(unittest.TestCase):
                  "excludes": "", "source_ref": "conversation-2026-12-06", "evidence": "改成正斜線後指令成功",
                  "domains": ["engineering"], "source_kind": "agent",
                  "background": "在 Windows 上用 Git Bash 執行含路徑的指令", "purpose": "讓指令在各種殼層都找得到檔案"}
+        # Decision E: the conversation's lesson applies at once; a web page's advice waits behind the external gate.
+        guide = dict(entry, id="windows-quoting-guide", topic="windows-quoting", title="引號包住含空白的路徑",
+                     body="含空白的路徑要用引號包起來。", source_kind="external", source_ref="public-shell-guide",
+                     source_url="https://example.org/shell-guide", source_version="2026-01", license="CC0-1.0")
         batch = self.write("import.json", {"proposals": [
-            {"event_id": "remember-20261206-windows-paths", "intent": "candidate", "ambiguous": False, "entry": entry}]})
+            {"event_id": "remember-20261206-windows-paths", "intent": "candidate", "ambiguous": False, "entry": entry},
+            {"event_id": "remember-20261206-quoting-guide", "intent": "candidate", "ambiguous": False, "entry": guide}]})
         imported = self.run_cli("import", "--file", batch, scopes=scopes)
         self.assertTrue(imported["ok"], imported)
-        self.assertEqual(self.run_cli("search", "--json", '{"query":"windows"}', scopes=scopes)["results"], [])
+        self.assertEqual([(r["status"], r.get("gates")) for r in imported["results"]],
+                         [("approved", None), ("pending", ["external"])])
+        self.assertEqual([r["id"] for r in self.run_cli("search", "--json", '{"query":"windows"}', scopes=scopes)["results"]],
+                         ["windows-paths"])
         # review.md: review-plan cards, decisions.json with review_digest, then review --file and push.
         cards = [c for g in self.run_cli("review-plan", scopes=scopes)["groups"] for c in g["candidates"]]
-        self.assertEqual([c["event_id"] for c in cards], ["remember-20261206-windows-paths"])
+        self.assertEqual([(c["event_id"], c["gates"]) for c in cards], [("remember-20261206-quoting-guide", ["external"])])
         decisions = self.write("decisions.json", {"decisions": [
             {"event_id": cards[0]["event_id"], "decision": "approve", "digest": cards[0]["review_digest"]}]})
         self.assertTrue(self.run_cli("review", "--file", decisions, scopes=scopes)["ok"])
@@ -235,7 +243,7 @@ class SkillFlowTest(unittest.TestCase):
         self.assertEqual(self.run_cli("health", "--json", '{"remote":true}')["remote_check"], "matching commit")
         # recall.md: the CLI fallback finds the approved entry with its commit.
         found = self.run_cli("--read-only", "search", "--json", '{"query":"windows"}', scopes=scopes)["results"]
-        self.assertEqual([r["id"] for r in found], ["windows-paths"])
+        self.assertEqual(sorted(r["id"] for r in found), ["windows-paths", "windows-quoting-guide"])
         # status.md section 4: revert-preview output saved as is, then revert.
         first = self.run_cli("--read-only", "status")["version"]
         history = subprocess.run(["git", "-C", str(self.pool), "rev-list", "--reverse", "HEAD"],

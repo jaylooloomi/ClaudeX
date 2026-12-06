@@ -37,11 +37,14 @@ class HistoryTests(unittest.TestCase):
             fixture = PRODUCT / "examples/delivery.json"
             entry = json.loads(fixture.read_text())
             entry["entry"]["source_ref"] = first["source_ref"]
+            # Decision E: the distilled entry applies at once, once; a replay of the same event adds nothing.
             for attempt in range(2):
-                self.assertTrue(cli("import", proposals=[entry])["ok"])
-            self.assertEqual(len(cli("pending")["candidates"]),1)
-            self.assertFalse(cli("search",query="delivery")["results"])
-            self.assertEqual(cli("health")["version"],initial)
+                result = cli("import", proposals=[entry])
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["results"][0]["status"], "approved")
+            self.assertEqual(cli("pending")["candidates"],[])
+            self.assertTrue(cli("search",query="delivery")["results"])
+            self.assertNotEqual(cli("health")["version"],initial)
 
     def test_missing_source_hint_matches_path_type(self):
         from claudex.history import check_source

@@ -8,8 +8,10 @@ from unittest.mock import patch
 from claudex import migrate, pool, repository
 
 
-OWNER = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:demo"]}
-HOST = {"actor": "host", "channel": "mcp", "scopes": ["global", "project:demo"]}
+# no_auto keeps candidates pending so these tests can review them; AUTO applies as decision E does.
+OWNER = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:demo"], "no_auto": True}
+HOST = {"actor": "host", "channel": "mcp", "scopes": ["global", "project:demo"], "no_auto": True}
+AUTO = {"actor": "host", "channel": "mcp", "scopes": ["global", "project:demo"]}
 HOOK = dict(HOST, channel="claude-code-hook")
 
 
@@ -63,14 +65,9 @@ class ReviewTest(unittest.TestCase):
                                    attributable=True, evidence="fixture passed", why="synthetic trial",
                                    context="task-1")["version"]
         undone = self.run_action("feedback-revert", event_id="trial-1", why="measurement invalid")["version"]
-        receipt = Path(self.temp.name) / "verified.json"
-        receipt.write_text("{}")
-        self.run_action("authorize", id="alpha", receipt_file=str(receipt))
-        revised = entry("alpha", "alpha", body="Synthetic body, verified.")
-        self.propose("auto", revised, intent="long-term")
-        receipt.write_text(json.dumps(dict(id="alpha", scope="global", base=undone, passed=True, evidence="checked",
-                                           entry_digest=pool.digest(self.run_action("preview", event_id="auto")["proposal"]))))
-        promoted = self.propose("auto", revised, intent="long-term")["version"]
+        # Decision E: a candidate that hits no review gate (here a why-only revision) applies as auto-apply.
+        revised = entry("alpha", "alpha", why="review check, seen again")
+        promoted = self.propose("auto", revised, AUTO, intent="long-term")["version"]
         review = repository.dispatch("revert-preview", self.repo, OWNER, {"version": approval})
         reverted = repository.dispatch("revert", self.repo, OWNER, review)["version"]
         legacy = pool.format_topic([dict(pool.validate(entry("old", "legacy", type="method", domains=["research"],
@@ -81,15 +78,16 @@ class ReviewTest(unittest.TestCase):
         moved = migrate.dispatch("layout-migrate", self.repo, OWNER,
                                  {"digest": migrate.dispatch("layout-migrate", self.repo, OWNER, {})["digest"]})["version"]
         self.assertEqual(self.kinds(), [(start, "init"), (approval, "approval"), (feedback, "feedback"),
-                                        (undone, "feedback-revert"), (promoted, "auto-promotion"),
+                                        (undone, "feedback-revert"), (promoted, "auto-apply"),
                                         (reverted, "revert"), (moved, "layout-migrate")])
         self.assertEqual([row["commit"] for row in repository.unlisted_commits(self.repo)], [manual])
         # A replayed approval lands no new commit and logs nothing twice.
         self.run_action("approve", event_id="alpha", digest=pool._load(pool._record(self.repo, "alpha"))["review_digest"])
         self.assertEqual(len(self.kinds()), 7)
         plan = self.run_action("review-plan")
-        self.assertEqual(([row["commit"] for row in plan["unlisted_commits"]], plan["auto_promotions"][0]["commit"]),
+        self.assertEqual(([row["commit"] for row in plan["unlisted_commits"]], plan["auto_applied"][0]["commit"]),
                          ([manual], promoted))
+        self.assertEqual(plan["auto_promotions"], [])
 
     def test_sync_logs_merges_and_fetched_commits(self):
         base = Path(self.temp.name).resolve()

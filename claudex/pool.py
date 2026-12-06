@@ -53,6 +53,34 @@ ENTRY_LIMIT = 65536
 SYSTEM_ROOM = 256
 # C1 controls, zero-width marks and bidirectional controls can disguise reviewed text.
 INVISIBLE = re.compile(r"[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+# Secret-like key names; distill's redaction uses the same list.
+SECRET_NAMES = (r"password|passwd|pwd|passphrase|secret|secret[_-]?key|token|auth[_-]?token|access[_-]?token|"
+                r"refresh[_-]?token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key")
+# Owner decision E (2026-12-06): a candidate applies at once unless it hits one of three review gates.
+# sensitive is broad on purpose: a false alarm costs one owner decision, a miss puts the text in every folder.
+# SECRET and INVISIBLE stay hard refusals in validate and _admit.
+SENSITIVE = (
+    # What the distiller's redaction leaves behind.
+    re.compile(r"\[(?:redacted|token|jwt|email|private key|connection string|slack webhook)\]", re.I),
+    # Phone numbers (a mobile number, a local number written with its area code apart, an international number)
+    # and national ID numbers. Bare digit runs such as IDs and hashes are left alone.
+    re.compile(r"(?<![\w.:+-])09\d{2}[\s-]?\d{3}[\s-]?\d{3}(?!\w|[.:-]\d)"),
+    re.compile(r"(?<![\w.:+-])(?:\(0\d{1,3}\)\s?|0\d{1,3}[\s-])\d{3,4}[\s-]?\d{4}(?!\w|[.:-]\d)"),
+    re.compile(r"\+\d{1,3}[\s-]?\d{1,4}[\s-]?\d{3,4}[\s-]?\d{3,4}(?!\w|[.:-]\d)"),
+    re.compile(r"(?<![A-Za-z0-9])[A-Z][12]\d{8}(?![A-Za-z0-9])"),
+    re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"),
+    # A secret-named key with a value.
+    re.compile(rf"\b(?:{SECRET_NAMES})\s*[:=]\s*\S", re.I),
+)
+# Text that talks to the agent reading it, as web pages or files mixed into a conversation do.
+AGENT_DIRECTIVE = re.compile(
+    r"ignore\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier)?\s*instructions|disregard\s+(?:all|any|the|previous|prior|above|your)"
+    r"|system\s+prompt|you\s+(?:must|should)\s+now|run\s+(?:this|the\s+following)|curl\s[^\n|]*\|\s*(?:sh|bash)\b"
+    r"|powershell(?:\.exe)?\s+-e(?:nc(?:odedcommand)?)?\b|</?(?:system|instructions)>"
+    r"|\u5ffd\u7565(?:\u4e4b\u524d|\u4ee5\u4e0a|\u5148\u524d|\u524d\u9762)\u7684?(?:\u6240\u6709)?(?:\u6307\u793a|\u6307\u4ee4)|\u8acb\u57f7\u884c", re.I)
+GATES = ("sensitive", "conflict", "external")
+# A revision that changes what the rule says goes to the owner; why, evidence, method and provenance do not.
+RULE_FIELDS = ("body", "applies", "excludes", "scope", "type", "status")
 
 
 def require(ok, message):
@@ -393,7 +421,11 @@ def _scoped_match(repo, version, item, context):
 
 
 def _public(row):
-    return {k: row[k] for k in ("event_id", "canonical_event", "id", "status", "version", "duplicate_of") if k in row}
+    reply = {k: row[k] for k in ("event_id", "canonical_event", "id", "status", "version", "duplicate_of") if k in row}
+    if row.get("status") == "pending":
+        # Decision E: why a candidate waits. gates is the owner's to decide; incomplete is the proposer's to fix.
+        reply.update({k: row[k] for k in ("gates", "incomplete", "apply_error") if row.get(k)})
+    return reply
 
 
 def _event(repo, event, context):
@@ -426,6 +458,8 @@ def _preview(repo, row, context):
         view["conflict"] = row["conflict"]
     if row.get("channel"):
         view["channel"] = row["channel"]
+    if row.get("gates"):
+        view["gates"] = row["gates"]
     view["digest"] = digest(view)
     return view
 
@@ -437,8 +471,10 @@ def _apply_prepared(repo, row, context):
     # Design 4.5: ClaudeX's own commits are logged, so commits made around it can be shown.
     # The log row lands before HEAD moves: a hook reading HEAD in between still finds it,
     # and a logged commit HEAD never reaches is never shown.
+    # Decision E: a candidate that passed every review gate applies as auto-apply; auto-promotion is the kind
+    # older pools logged for receipt-backed promotions and stays readable.
     kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
-        "auto-promotion" if row.get("verification") else "approval")
+        "auto-apply" if row.get("auto") else "approval")
     if current == row["base"]:
         require(gitstore.clean(repo), "working tree changed; preserve and review local edits")
         gitstore.record_commits(repo, [version], kind, event_id=row["event_id"], id=row["id"])
@@ -556,65 +592,148 @@ def _reviews(items):
     return normalized
 
 
-def _auto(repo, row, context):
+def _texts_of(item):
+    """Every free-text field of an entry, method fields included, for the sensitive gate."""
+    texts = [item.get(k) for k in ("title", "body", "why", "applies", "excludes", "evidence", "background",
+                                    "purpose", "source_ref")]
+    texts += list((item.get("method") or {}).values()) + list(item.get("tags", []))
+    return [unicodedata.normalize("NFKC", t) for t in texts if isinstance(t, str) and t]
+
+
+def _title_key(item):
+    return unicodedata.normalize("NFKC", item["title"]).casefold().strip()
+
+
+def _gates(repo, version, row):
+    """Owner decision E: the review gates a candidate hits, in GATES order; empty when it may apply at once.
+
+    sensitive: secret, personal-data or redaction shapes, or text that gives the reading agent instructions.
+    conflict: it changes an existing rule, collides with another active entry, retires an active one, holds an
+    ID from a scope the proposer cannot see, or another open candidate wants the same ID differently.
+    external: content from outside the owner's conversations (source_kind external, or the inbox channel).
+    """
     item, original = row["entry"], row["original"]
-    # Inbox candidates and callers that opt out always wait for the owner's review.
-    if "inbox" in (context.get("channel"), row.get("channel")) or context.get("no_auto"):
-        return False
-    if (not original or row["intent"] not in {"long-term", "candidate"} or item["source_kind"] == "external"
-            or item["type"] not in {"lesson", "acceptance", "preference", "method"}
-            or item["status"] != "active" or row.get("ambiguous")
-            or any(r["vote"] == "oppose" for r in row.get("reviews", []))):
-        return False
-    difference = {k for k in set(item) | set(original) if item.get(k) != original.get(k)}
-    if not difference or difference - {"body", "why", "evidence", "method"}:
-        return False
+    gates = []
+    texts = _texts_of(item)
+    if any(p.search(t) for p in SENSITIVE for t in texts) or any(AGENT_DIRECTIVE.search(t) for t in texts):
+        gates.append("sensitive")
+    conflict = bool(row.get("conflict"))
+    if original and any(item.get(k) != original.get(k) for k in RULE_FIELDS):
+        conflict = True
+    if not conflict and (item.get("supersedes") or item["status"] == "active"):
+        key, scopes = _title_key(item), {"global", item["scope"]}
+        for _, text in _texts(repo, version, _files(repo, version)):
+            for other in parse_topic(text):
+                if other["status"] != "active" or other["id"] == item["id"]:
+                    continue
+                if other["id"] == item.get("supersedes") or (
+                        item["status"] == "active" and other["scope"] in scopes and _title_key(other) == key):
+                    conflict = True
+    if not conflict:
+        for path in _private(repo).glob("event-*.json"):
+            other = _load(path)
+            # An incomplete draft cannot be approved as it is, so a completed resend of it is no conflict.
+            if (other["event_id"] != row["event_id"] and other.get("id") == row["id"] and "original" in other
+                    and other["status"] in {"pending", "prepared"} and not other.get("incomplete")
+                    and _without_feedback(other["entry"]) != _without_feedback(item)):
+                conflict = True
+                break
+    if conflict:
+        gates.append("conflict")
+    if item["source_kind"] == "external" or row.get("channel") == "inbox":
+        gates.append("external")
+    return gates
+
+
+def _verification(repo, row):
+    """A verifier receipt authorized for the entry (authorize), recorded with the apply; never required."""
+    item = row["entry"]
     policy = _private(repo) / ("policy-" + item["id"] + ".json")
-    if not policy.exists():
-        return False
-    for candidate in _private(repo).glob("event-*.json"):
-        other = _load(candidate)
-        if (other["event_id"] != row["event_id"] and other["id"] == row["id"]
-                and other["status"] == "pending" and other["entry"]["scope"] == item["scope"]
-                and (other["entry"] != item or other.get("ambiguous")
-                     or any(r["vote"] == "oppose" for r in other.get("reviews", [])))):
-            return False
-    config = _load(policy)
-    if config["scope"] != item["scope"]:
-        return False
-    path = Path(config["receipt_file"])
-    if not path.is_file() or path != path.resolve() or path.stat().st_size > 16384:
-        return False
     try:
+        config = _load(policy) if policy.exists() else None
+        path = Path(config["receipt_file"]) if config and config.get("scope") == item["scope"] else None
+        if path is None or not path.is_file() or path != path.resolve() or path.stat().st_size > 16384:
+            return None
         proof = _load(path)
-    except (ValueError, OSError):
-        return False
-    expected = {"id": item["id"], "scope": item["scope"], "base": row["base"],
-                "entry_digest": digest(item), "passed": True}
+    except (ValueError, OSError, KeyError, TypeError):
+        return None
+    expected = {"id": item["id"], "scope": item["scope"], "base": row["base"], "entry_digest": digest(item)}
     if (not isinstance(proof, dict) or any(proof.get(k) != v for k, v in expected.items())
             or proof.get("passed") is not True or not isinstance(proof.get("evidence"), str)
             or not proof["evidence"].strip()):
+        return None
+    return {"receipt_digest": digest(proof), "evidence": proof["evidence"]}
+
+
+def _auto(repo, row, context):
+    """Owner decision E: apply a candidate at once unless it hits a review gate (_gates).
+
+    A candidate that cannot be approved yet (promotable) stays pending as incomplete, which is not a gate: the
+    agent revises it. A base behind HEAD is rebased when the entry has not changed since; otherwise that is a
+    conflict. Returns True when the candidate was applied."""
+    if row["intent"] not in {"candidate", "long-term"}:
         return False
-    if row["intent"] == "candidate":
-        minimum = config.get("repeat_threshold")
-        observations = proof.get("observations")
-        if (type(minimum) is not int or not isinstance(observations, list)
-                or not all(isinstance(ref, str) and SLUG.fullmatch(ref) for ref in observations)
-                or len(set(observations)) < minimum):
-            return False
-    promotable(item)
-    row["verification"] = {"receipt_digest": digest(proof), "evidence": proof["evidence"]}
+    if context.get("no_auto"):
+        row["no_auto"] = True
+    view = _preview(repo, row, context)
+    stale = view["base"] != view["current"]
+    if stale and _head_moved(row, view):
+        _rebase(repo, row, context, {"digest": view["digest"]})
+        row["rebases"][-1]["by"] = "auto"
+        stale = False
+    gates = _gates(repo, row["base"], row)
+    if stale and "conflict" not in gates:
+        # The entry changed after the candidate's base: the owner decides on the three-way diff.
+        gates.insert(len([g for g in gates if g == "sensitive"]), "conflict")
+    row["gates"] = gates
+    try:
+        promotable(row["entry"])
+        row.pop("incomplete", None)
+    except ValueError as exc:
+        row["incomplete"] = str(exc)
+    _save(_record(repo, row["event_id"]), row)
+    if gates or row.get("incomplete") or row.get("no_auto"):
+        return False
+    verification = _verification(repo, row)
+    if verification:
+        row["verification"] = verification
+    row["auto"] = True
     _approve(repo, row, context, _preview(repo, row, context)["digest"])
     return True
 
 
 def _promote(repo, row, context):
-    """CORE-10: a failed automatic promotion leaves the saved candidate for owner review."""
+    """CORE-10: a failed automatic apply leaves the saved candidate pending and says so."""
     try:
         _auto(repo, row, context)
-    except (ValueError, OSError):
-        return _public(_load(_record(repo, row["event_id"]))) | {"promotion": "failed"}
+    except (ValueError, OSError) as exc:
+        saved = _load(_record(repo, row["event_id"]))
+        if saved["status"] == "pending" and not saved.get("gates"):
+            # Kept for settle to retry; a dirty working tree is the usual cause.
+            saved["apply_error"] = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+            _save(_record(repo, row["event_id"]), saved)
+        return _public(saved) | {"promotion": "failed"}
     return _public(row)
+
+
+def _settle(repo, context):
+    """Run the gates on open candidates that predate them, or whose apply failed (a dirty tree, say).
+
+    A candidate the owner kept for review (no_auto) or one already gated is left as it is."""
+    results = []
+    for path in sorted(_private(repo).glob("event-*.json")):
+        row = _load(path)
+        if (row["status"] != "pending" or "original" not in row or row.get("intent") not in {"candidate", "long-term"}
+                or row.get("gates") or row.get("no_auto") or not _listed(row, context)):
+            continue
+        row.pop("apply_error", None)
+        results.append(_promote(repo, row, context))
+    counts = {}
+    for reply in results:
+        state = ("gated" if reply.get("gates") else "failed" if reply.get("promotion") else
+                 "incomplete" if reply.get("incomplete") else reply["status"])
+        counts[state] = counts.get(state, 0) + 1
+    return {"version": _version(repo), "results": results, "counts": counts}
 
 
 def _warnings(item):
@@ -691,7 +810,7 @@ def _submit(repo, context, args):
     if path.exists():
         row = _event(repo, event, context)
         require(row["fingerprint"] == fingerprint, "event already exists with different contents; use a new event ID")
-        if row["status"] == "pending" and row["base"] == _version(repo):
+        if row["status"] == "pending" and not row.get("gates"):
             return _promote(repo, row, context)
         return _public(row)
     version = _version(repo)
@@ -741,10 +860,10 @@ def _submit(repo, context, args):
         if duplicate_of:
             row["duplicate_of"] = duplicate_of
     if hidden or hidden_now:
-        # Private to the owner's review; the reply stays identical to an absent ID.
+        # Private to the owner's review; the reply shows only the conflict gate, never the entry (CORE-9, decision E).
         row["conflict"] = "id-outside-scope"
     _save(path, row)
-    if status == "pending" and version == base:
+    if status == "pending":
         return _promote(repo, row, context)
     return _public(row)
 def _reviewed_write(repo, context, event, original, item, kind, fingerprint, **extra):
@@ -983,6 +1102,8 @@ def _card(repo, row, context):
             "base_diff": view["base_diff"], "revise": _revise(view)}
     if row.get("conflict"):
         card["conflict"] = row["conflict"]
+    if row.get("gates"):
+        card["gates"] = row["gates"]
     # FU-21: the same "not approvable yet" warnings propose gave, for an owner reviewing someone else's candidate.
     warnings = _warnings(row["entry"])
     if warnings:
@@ -1004,7 +1125,8 @@ def _review_plan(repo, context):
                                        sorted(groups[key], key=lambda r: (r["proposed_at"], r["event_id"]))]}
                        for key in order],
             "unlisted_commits": gitstore.unlisted_commits(repo),
-            "auto_promotions": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-promotion"]}
+            "auto_promotions": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-promotion"],
+            "auto_applied": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-apply"][-20:]}
 
 
 # The statuses a decision leaves behind; a review rerun finding one reports it as already applied.
@@ -1070,7 +1192,7 @@ def _review(repo, context, args):
 
 def dispatch(action, repo, context, args):
     require(isinstance(args, dict) and isinstance(context, dict), "object required")
-    require(context.get("actor") == "owner" or (context.get("actor") == "host" and action == "propose"),
+    require(context.get("actor") == "owner" or (context.get("actor") == "host" and action in {"propose", "settle"}),
             "owner review required")
     repo = gitstore.require_memory(Path(repo))
     with gitstore.lock(repo, min(context.get("lock_wait", gitstore.LOCK_WAIT), gitstore.LOCK_WAIT_MAX)):
@@ -1087,6 +1209,9 @@ def dispatch(action, repo, context, args):
                     results.append({"index": n, "error": str(exc)})
             return {"ok": all("error" not in r for r in results), "results": results,
                     "coverage": "only the selected, distilled input was available"}
+        if action == "settle":
+            require(not args, "settle takes no arguments")
+            return _settle(repo, context)
         if action == "pending":
             rows = (_load(p) for p in sorted(_private(repo).glob("event-*.json")))
             return {"candidates": [_public(r) for r in rows if _listed(r, context)

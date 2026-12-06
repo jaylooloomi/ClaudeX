@@ -6,8 +6,8 @@
 
 1. 背景程序照常處理事件與門檻。`hooks.json` 的 `distiller` 為 `{"mode": "scheduled"}` 時，原本呼叫 `claude -p` 的地方改為「停放」：寫入 `<狀態資料夾>/queue/<工作>.json`，只含指標與中繼資料（會話鍵、紀錄檔路徑、大小、前段 sha256、prompt ID、凍結的視窗游標、門檻代碼、範圍、工作 ID），不含任何對話文字（設計 3.11）。視窗游標與帳本照呼叫後的方式前進，同一段輪次不會被停放兩次；每個停放的工作計入一次每日提煉呼叫。
 2. 排程任務執行 `distill-next`：從紀錄檔重新建出最舊幾個工作的視窗，重新檢查允許清單、壓縮改寫（紀錄檔前段 sha256）與門檻，印出與舊提煉程序 stdin 完全相同的提示。記憶庫（相關條目、既有主題、可更新的目標與候選的基準 commit）依執行當下的 HEAD 讀取，與舊程序在呼叫時讀取相同；這個 HEAD 記在佇列記錄的 `served`，`distill-submit` 用同一個 HEAD 檢查回答。檢查不通過的工作直接丟棄並列在 `dropped`。文字只寫到 stdout。
-3. 會話對每個提示產生一個符合結構的 JSON 物件，以 `distill-submit` 送回。ClaudeX 執行 `distill.check`、`distill.proposal`、待送區與 `claude-code-hook` 送件，並更新帳本、游標與預算，與背景程序在一次成功呼叫後的處理相同。只會產生待審候選，從不核准。
-4. 擁有者照常以 `claudex review` 審查。
+3. 會話對每個提示產生一個符合結構的 JSON 物件，以 `distill-submit` 送回。ClaudeX 執行 `distill.check`、`distill.proposal`、待送區與 `claude-code-hook` 送件，並更新帳本、游標與預算，與背景程序在一次成功呼叫後的處理相同。候選照[審查關卡](pool.md#review-gates)直接生效或停在待審，從不替擁有者核准。
+4. 命中審查關卡的候選，擁有者照常以 `claudex review` 審查。
 
 候選預設放 `global`（[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）：回答的每個候選都要帶 `reach`，只在經驗離開這個專案就沒意義時填 `project`。`system` 照原文提供這段規則。範圍怎麼決定見 [M1 設計 3.7](m1-design.md)，`hooks.json` 的 `candidate_scope` 可改回舊做法（見[環境還原](restore.md#hooks-json-fields)）。
 
@@ -31,7 +31,7 @@
 
 - `distill-next`：`limit` 為 1–20，預設 3。輸出 `{instructions, system, schema, submit, jobs: [{job, kind, prompt}], dropped: [{job, code}], deferred: [{job, code}], remaining}`。`instructions` 是固定的操作說明；`system` 是舊提煉程序的系統提示；`schema` 是輸出結構；`submit` 是可直接執行的送件指令。只讀取，不會消耗工作：同一工作在送件前可以重複取得。Git 逾時或記憶庫鎖忙碌時，工作留在佇列並列在 `deferred`（`retry`）；記憶庫無法使用時列為 `pool-unavailable`、本次停止，`hook-status` 顯示受阻，與背景程序相同。
 - `distill-submit`：stdin 或 `--json` 為 `{"job": "<工作 ID>", "output": <模型產生的 JSON 物件>}`。回傳 `{job, status, candidates: [cc- 事件 ID], rejected: [{index, fields}]}`：
-  - `submitted`：已送件，`candidates` 列出新的待審候選；未通過 `distill.check` 的候選只列欄位名稱；`decision: none` 時 `candidates` 為空。
+  - `submitted`：已送件，`candidates` 列出新送出的候選（直接生效或待審）；未通過 `distill.check` 的候選只列欄位名稱；`decision: none` 時 `candidates` 為空。
   - `rejected`：`output` 不是 `{decision, reason, candidates}` 結構，工作留在佇列，可以重答。
   - `deferred`：該專案當日候選額度已滿，工作留到之後的執行。Git 逾時或記憶庫鎖忙碌時也回傳 `deferred`（`code: retry`）。
   - `blocked`（`code: pool-unavailable`）：記憶庫無法使用，工作留在佇列。

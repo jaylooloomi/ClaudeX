@@ -710,7 +710,8 @@ class ProposalTest(unittest.TestCase):
         args = distill.proposal(candidate(), self.stop, 0, "project:m1-demo", self.facts)
         context = {"actor": "host", "channel": "claude-code-hook", "scopes": ["project:m1-demo"], "read_only": False,
                    "revisions": {}, "lock_wait": 30}
-        self.assertEqual(cli.dispatch("propose", repo, context, args)["status"], "pending")
+        # Decision E: a candidate that hits no review gate applies at once.
+        self.assertEqual(cli.dispatch("propose", repo, context, args)["status"], "approved")
         stored = json.loads((repo / ".git" / "claudex" / "pool" / f"event-{args['event_id']}.json").read_text("utf-8"))
         self.assertEqual(stored["channel"], "claude-code-hook")
 

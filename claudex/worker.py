@@ -464,6 +464,19 @@ def _budget(state, now, change=None):
     return data
 
 
+def settle(config, now):
+    """Owner decision E: once per run, apply open candidates that predate the review gates or whose apply failed;
+    the rest show their gate. A failure is noted by name only and never stops the run."""
+    scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
+    context = {"actor": "host", "channel": "claude-code-hook", "scopes": list(dict.fromkeys(scopes)),
+               "read_only": False, "revisions": {}, "lock_wait": 30}
+    try:
+        return pool.dispatch("settle", Path(config["repo"]), context, {})
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        _note(config["state"], "errors", "settle-" + type(exc).__name__, now)
+        return None
+
+
 def _backlog(config):
     """Pending candidates from the claude-code-hook channel only: their event IDs start with cc-."""
     scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
@@ -1044,6 +1057,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         _recover(state)
         intake(config, now())
         _expire(config, now())
+        settle(config, now())
         start, idle, deferred = now(), None, set()
         while now() - start < LIFETIME:
             t = now()
@@ -1189,11 +1203,20 @@ def hook_status(config_path, now=None):
         report["pool"].update(available=True, head=repository.head(repo))
         scopes = ["global"] + [item["scope"] for item in config.get("allowlist", [])]
         pending = pool.dispatch("pending", repo, {"actor": "owner", "scopes": scopes, "read_only": True}, {})
-        report["pending"] = {"total": len(pending["candidates"]),
-                             "claude-code-hook": sum(r["event_id"].startswith("cc-") for r in pending["candidates"])}
+        rows = pending["candidates"]
+        # Decision E: gated waits for the owner, incomplete for the agent to revise, failed for settle to retry.
+        report["pending"] = {"total": len(rows), "claude-code-hook": sum(r["event_id"].startswith("cc-") for r in rows),
+                             "gated": sum(bool(r.get("gates")) for r in rows),
+                             "incomplete": sum(bool(r.get("incomplete")) and not r.get("gates") for r in rows),
+                             "apply_failed": sum(bool(r.get("apply_error")) for r in rows)}
         report["inbox"] = inbox.list_errors(repo)
         report["unlisted_commits"] = repository.unlisted_commits(repo)
-        report["auto_promotions"] = [row for row in repository.commit_log(repo) if row["kind"] == "auto-promotion"]
+        log = repository.commit_log(repo)
+        report["auto_promotions"] = [row for row in log if row["kind"] == "auto-promotion"]
+        applied = [row for row in log if row["kind"] == "auto-apply"]
+        day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(0, now - 86400)))
+        report["auto_applied"] = {"total": len(applied), "last_24h": sum(row.get("at", "") >= day for row in applied),
+                                  "latest": applied[-5:]}
     except ValueError as exc:
         report["pool"]["error"] = str(exc).split("\n")[0]
     return report

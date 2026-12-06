@@ -25,9 +25,10 @@ def setup(root):
              "excludes":"other warehouses","evidence":"Initial synthetic batch checked: two cartons per zone, P3 held.",
              "tags":["replenishment","warehouse","handoff"]}
     ref = {"event_id":"intake-s1"}
-    cli(pools["linen"],scope,"propose",{**ref,"entry":entry})
-    preview = cli(pools["linen"],scope,"preview",ref)
-    result = cli(pools["linen"],scope,"approve",{**ref,"digest":preview["digest"]})
+    result = cli(pools["linen"],scope,"propose",{**ref,"entry":entry})
+    if result.get("status") != "approved":  # decision E: it applies at once unless a review gate holds it
+        preview = cli(pools["linen"],scope,"preview",ref)
+        result = cli(pools["linen"],scope,"approve",{**ref,"digest":preview["digest"]})
     return {"memory_commit":result["version"],"id":entry["id"],"seed_cli_seconds":round(perf_counter()-start,4)}
 
 

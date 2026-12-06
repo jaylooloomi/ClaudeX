@@ -101,8 +101,9 @@ TOOLS = {
         "inputSchema": schema({"id": TEXT, "task": TEXT}, ["id"]),
     },
     "propose": {
-        "description": "Submit a distilled candidate in a launch-approved scope. Reuse event_id on retry. "
-                       "Bind corrections to the observed commit with base. Mark uncertain scope ambiguous. Use once for task exceptions. External knowledge needs source version and license.",
+        "description": "Submit a distilled candidate in a launch-approved scope. It applies at once unless it hits a "
+                       "review gate (sensitive, conflict, external); then the reply lists gates and the owner decides. "
+                       "Reuse event_id on retry. Bind corrections to the observed commit with base. Use once for task exceptions. External knowledge needs source version and license.",
         "inputSchema": schema({"event_id": TEXT, "entry": ENTRY_SCHEMA, "base": TEXT,
                                "ambiguous": {"type": "boolean"},
                                "intent": {"type": "string", "enum": ["candidate", "once", "long-term"]}},

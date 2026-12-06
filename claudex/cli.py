@@ -17,7 +17,7 @@ COMMANDS = {
     "repository": ("init", "connect", "health", "status", "sync", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
-             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review"),
+             "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle"),
     "search": ("search", "get", "index", "export", "reindex"),
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
                 "distiller-check"),
@@ -71,7 +71,8 @@ HELP = {
                       "See docs/git.md#git-revert",
     "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
               "expected_head).\nSee docs/git.md#git-revert",
-    "propose": "Submit a candidate entry for review; approval is a separate step.\n"
+    "propose": "Submit a candidate entry; it applies at once unless it hits a review gate (sensitive, conflict, "
+               "external), and then waits for the owner's decision.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
                "evidence, background and purpose (required for a new id); optional status, domains, tags, links, "
                "code_ref, method, supersedes, derived_from, source_kind, "
@@ -102,6 +103,8 @@ HELP = {
                        "See docs/pool.md#feedback",
     "review-plan": "List pending candidates grouped for batch review, each with its review_digest.\nJSON: none.\n"
                    "See docs/pool.md#batch-review",
+    "settle": "Run the review gates on open candidates proposed before them, or whose apply failed; each one "
+              "applies or shows its gates.\nJSON: none.\nSee docs/pool.md#review-gates",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",

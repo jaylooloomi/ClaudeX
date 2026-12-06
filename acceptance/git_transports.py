@@ -94,7 +94,9 @@ def variant(event_id, entry_id, body):
 
 
 def approve(roles, role, repo, proposal):
-    claudex(roles, role, repo, "propose", proposal)
+    submitted = claudex(roles, role, repo, "propose", proposal)
+    if submitted.get("status") == "approved":  # decision E: it applies at once unless a review gate holds it
+        return submitted["version"]
     event = {"event_id": proposal["event_id"]}
     digest = claudex(roles, role, repo, "preview", event)["digest"]
     return claudex(roles, role, repo, "approve", {**event, "digest": digest})["version"]
@@ -293,6 +295,9 @@ def backup_case(work, roles, certs):
     publish(roles, "local", owner, str(source_bare))
     # A candidate still waiting for review lives in the private folder and must not travel with the backup.
     held = variant("backup-held", "held-candidate", "A candidate that stays pending during the backup.")
+    # An outside source keeps it behind the external review gate (decision E).
+    held["entry"].update(source_kind="external", source_url="https://example.org/synthetic-guide",
+                         source_version="2026-01", license="CC0-1.0")
     claudex(roles, "local", owner, "propose", held)
     backup = work / "backup"
     backup.mkdir()

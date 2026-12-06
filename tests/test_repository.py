@@ -524,9 +524,9 @@ class MemoryGitTests(unittest.TestCase):
         item = {k: v for k, v in stored("gate", "acceptance").items()
                 if k not in {"approved_at", "proposed_at", "status", "source_kind", "tags", "links"}}
         item.update(background="synthetic gate check", purpose="product checks cover the origin")
-        pool.dispatch("propose", self.one, owner, {"event_id": "gate", "entry": item})
-        review = pool.dispatch("preview", self.one, owner, {"event_id": "gate"})
-        pool.dispatch("approve", self.one, owner, {"event_id": "gate", "digest": review["digest"]})
+        # Decision E: the entry applies at once.
+        self.assertEqual(pool.dispatch("propose", self.one, owner, {"event_id": "gate", "entry": item})["status"],
+                         "approved")
         receipt = origin / "receipt.json"
         receipt.write_text("{}", encoding="utf-8")
         with patch("claudex.runtime.product_roots", return_value=[r.PRODUCT, origin]):

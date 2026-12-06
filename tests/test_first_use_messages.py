@@ -213,9 +213,13 @@ class FirstUseMessageTests(unittest.TestCase):
 
     def test_approve_without_digest_asks_for_the_preview_digest(self):  # FU-54
         self.init()
-        code, _, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",
-                                    data=json.dumps({"event_id": "synthetic-check", "entry": ENTRY}).encode())
+        # An outside source waits behind the external review gate (decision E), so there is something to approve.
+        held = dict(ENTRY, source_kind="external", source_url="https://example.org/synthetic-guide",
+                    source_version="2026-01", license="CC0-1.0")
+        code, out, err = self.claudex("--repo", str(self.repo), "propose", "--file", "-",
+                                      data=json.dumps({"event_id": "synthetic-check", "entry": held}).encode())
         self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["gates"], ["external"])
         err = self.refused("--repo", str(self.repo), "approve", "--json", '{"event_id":"synthetic-check"}')
         self.assertIn("digest", err)
         self.assertIn("missing", err)

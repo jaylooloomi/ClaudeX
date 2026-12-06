@@ -77,11 +77,17 @@ def prepare(root):
 
 
 def lessons(pool):
-    """Every pending candidate with the entry it proposes, read through the public pending and preview actions."""
+    """Every written-back lesson, read through public actions: the pending ones with preview, and, since decision E
+    (2026-12-06) applies a candidate at once unless a review gate holds it, the applied ones with get."""
     rows = []
     for candidate in cli(pool, "pending", {})["candidates"]:
         view = cli(pool, "preview", {"event_id": candidate["event_id"]})
         rows.append({"event_id": candidate["event_id"], "status": view["status"], "entry": view["proposal"]})
+    for applied in cli(pool, "review-plan", {})["auto_applied"]:
+        if applied["event_id"].startswith("m4-"):
+            continue  # the kit's own seeded rules, not a written-back lesson
+        found = cli(pool, "get", {"id": applied["id"]})  # hosts write global lessons, so global reads them
+        rows.append({"event_id": applied["event_id"], "status": "approved", "entry": found["entry"]})
     return rows
 
 
@@ -108,7 +114,7 @@ def verify(root):
     used = {name: set(row.get("used", [])) for name, row in report.items()}
     # Each task uses a few experiences of its own kind, none of the other task's.
     distinct = all(used[name] and used[name] <= rules[TASKS[name][0]] and len(used[name]) <= 4 for name in TASKS)
-    auto_passed = distinct and all(row["status"] == "pending" and not row["failed"] and row.get("why")
+    auto_passed = distinct and all(row["status"] in {"pending", "approved"} and not row["failed"] and row.get("why")
                                    and row.get("evidence") for row in report.values())
     # The pool records no host, so which host wrote each lesson is always the owner's to confirm.
     pending = [f"{name} {key}" for name, row in report.items() for key in row["owner_items"] + ["host"]]
