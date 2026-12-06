@@ -72,6 +72,19 @@ class SpawnTest(Base):
         self.assertIs(worker.spawn(self.config_path), False)
 
 
+    def test_spawn_push_starts_a_detached_sync_due(self):
+        # Decision E: the MCP server pushes through this child, never inside its own request.
+        with patch.object(worker.subprocess, "Popen") as popen:
+            self.assertTrue(worker.spawn_push(self.root / "pool", self.root / "runtime"))
+        (args,), options = popen.call_args
+        self.assertEqual(args[1:], ["-I", "-X", "utf8", "-m", "claudex", "--repo", str(self.root / "pool"),
+                                    "sync-due"])
+        self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL,) * 3)
+        self.assertNotIn("CLAUDECODE", options["env"])
+        with patch.object(worker.subprocess, "Popen", side_effect=OSError("missing")):
+            self.assertIs(worker.spawn_push(self.root / "pool"), False)
+
+
 class ConfigTest(Base):
     def test_line_6a_config_keys_locate_the_state_folder(self):
         shared = {"mode": "capture", "repo": str(self.root / "pool"), "git": "git", "state_dir": str(self.root / "hooks"),
@@ -740,6 +753,7 @@ class HookStatusTest(SessionBase):
         self.assertEqual([c["subject"] for c in report["unlisted_commits"]], ["Hand-made change"])
         self.assertEqual(report["auto_promotions"], [])
         self.assertEqual(report["blocked_captures"], {})
+        self.assertEqual(report["push"], {"due": False})  # no approved remote: commits stay local-only
         # Text-free: no transcript, prompt or entry text reaches the report.
         text = json.dumps(report, ensure_ascii=False)
         for hidden in ("Fix the export", "Verify exports before reporting", "Run the export check", "Ignore previous"):
@@ -822,6 +836,34 @@ class RunTest(SessionBase):
         with patch.object(worker.pool, "dispatch", side_effect=ValueError("synthetic")):
             self.assertIsNone(worker.settle(worker.load(self.config_path), 5.0))
         self.assertEqual(json.loads((self.state / "status.json").read_text("utf-8"))["errors"], {"settle-ValueError": 1})
+
+    def online(self):
+        remote = str(self.root / "remote.git")
+        repository.git(self.root, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, {"actor": "owner"}, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, {"actor": "owner"}, dict(preview, private_confirmed=True))
+        return remote
+
+    def test_run_pushes_applied_candidates_with_no_pool_lock_held(self):
+        # Decision E: an applied candidate is pushed by the worker; a failed push keeps the commit and a code.
+        remote = self.online()
+        reply = worker.pool.dispatch("propose", self.repo, worker.hook_context("project:m1-demo"), hook_args())
+        self.assertEqual((reply["status"], reply["push"]), ("approved", "queued"))
+        offline = self.root / "offline.git"
+        Path(remote).rename(offline)
+        config = worker.load(self.config_path)
+        self.assertEqual(worker.push(config, 0.0), "offline")
+        self.assertEqual(worker.push(config, 1.0), "queued")  # not due again before the back-off
+        status = worker.hook_status(self.config_path, now=2.0)["push"]
+        self.assertEqual((status["due"], status["error"], status["attempts"], status["head"]),
+                         (True, "offline", 1, repository.head(self.repo)))
+        offline.rename(remote)
+        with patch.object(repository, "push_due", wraps=repository.push_due) as pushed:
+            self.assertEqual(self.run_worker(Clock(10.0 ** 6), Distiller()), "idle")
+        self.assertTrue(pushed.called)
+        self.assertEqual(repository.git(self.root, "--git-dir=" + remote, "rev-parse", "main"), repository.head(self.repo))
+        self.assertEqual(worker.hook_status(self.config_path, now=10.0 ** 6)["push"], {"due": False})
+        self.assertIsNone(worker.push(config, 10.0 ** 6))
 
     def test_run_respects_mode_lock_lifetime_and_blocked_states(self):
         self.write_config(mode="probe")

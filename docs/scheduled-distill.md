@@ -32,6 +32,7 @@
 - `distill-next`：`limit` 為 1–20，預設 3。輸出 `{instructions, system, schema, submit, jobs: [{job, kind, prompt}], dropped: [{job, code}], deferred: [{job, code}], remaining}`。`instructions` 是固定的操作說明；`system` 是舊提煉程序的系統提示；`schema` 是輸出結構；`submit` 是可直接執行的送件指令。只讀取，不會消耗工作：同一工作在送件前可以重複取得。Git 逾時或記憶庫鎖忙碌時，工作留在佇列並列在 `deferred`（`retry`）；記憶庫無法使用時列為 `pool-unavailable`、本次停止，`hook-status` 顯示受阻，與背景程序相同。
 - `distill-submit`：stdin 或 `--json` 為 `{"job": "<工作 ID>", "output": <模型產生的 JSON 物件>}`。回傳 `{job, status, candidates: [cc- 事件 ID], rejected: [{index, fields}]}`：
   - `submitted`：已送件，`candidates` 列出新送出的候選（直接生效或待審）；未通過 `distill.check` 的候選只列欄位名稱；`decision: none` 時 `candidates` 為空。
+  - 有候選生效、又設了私有遠端時，送完會接著推送一次（送件已放開記憶庫鎖），回覆多一個 `push`：`synchronized`（已推上）、`offline`（這次連不上，之後重試）、`queued`（還沒到重試時間）、`held`（遠端有衝突，等擁有者處理）。沒有新 commit 或沒有遠端時沒有這個欄位。見[自動推送](pool.md#auto-push)。
   - `rejected`：`output` 不是 `{decision, reason, candidates}` 結構，工作留在佇列，可以重答。
   - `deferred`：該專案當日候選額度已滿，工作留到之後的執行。Git 逾時或記憶庫鎖忙碌時也回傳 `deferred`（`code: retry`）。
   - `blocked`（`code: pool-unavailable`）：記憶庫無法使用，工作留在佇列。

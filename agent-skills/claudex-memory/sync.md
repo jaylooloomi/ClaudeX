@@ -2,7 +2,26 @@
 
 使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「換電腦前先備份」「先把記憶拉下來」時照這份做。
 
-先跟使用者說清楚：**commit 在核准時已經自動做了**（每次 `review` 核准都會在本機記憶庫產生 commit），同步只是把本機 commit 推到私有遠端，或從遠端拉回來。推送是擁有者的動作，你準備好一行交給擁有者。
+先跟使用者說清楚：**commit 在生效時已經自動做了**（每次生效或核准都會在本機記憶庫產生 commit）。設了私有遠端之後，**推送也是自動的**（擁有者決定 E）：生效後會在背景推上去，不用使用者操作。同步只在第一次設定遠端、背景推送失敗，或要從遠端拉回來時才需要。
+
+## 0. 先看背景推送的狀態
+
+照 SKILL.md 的「自動取值」跑 `hook-status`，看 `push`：
+
+- `due` 是 `false`：沒有待推的 commit。若 `status` 的 `remote` 有值，已經推上去了。
+- `due` 是 `true`：還有 commit 等著推，`at` 是從何時開始。直接替使用者推一次，不用 PowerShell：
+
+  ```bash
+  "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> sync-due
+  ```
+
+  - 回 `synchronized`：說「已推上 GitHub @<version 前 7 碼>」。
+  - 回 `queued` 或 `waiting` 且 `code` 是 `offline`：連不上遠端，commit 都還在本機，之後會自動重試。請使用者確認網路或 GitHub 登入。
+  - 回 `held`，`code` 是 `merge-conflict`：遠端有相關的變更，要擁有者決定。照第 3 節交給擁有者 `sync`，並照第 4 節說明錯誤。其他 `held` 代碼（`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`）也一樣交給擁有者，不要自己重試。
+  - 回 `local-only`：沒有設遠端，走第 2 節。
+  - 回 `busy`：另一個寫入正在進行，稍後再跑一次。
+
+下面第 2、3 節的 `sync` 仍是擁有者的動作，你準備好一行交給擁有者。
 
 ## 1. 看現在的狀態
 

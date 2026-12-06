@@ -74,6 +74,24 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 已設定 `authorize` 收據的條目，收據若符合，會記在該筆的 `verification`；收據不再是生效的條件。
 - 宿主仍不能核准、退回或拒絕待審候選，只能送件（`propose`）與 `settle`。
 
+<a id="auto-push"></a>
+
+### 自動推送
+
+生效之後也會自動推上 GitHub（擁有者決定 E）。設定了私有遠端（`remote-set`）時才推；沒有遠端時 commit 只留在本機，什麼都不排。
+
+- 任何寫入動作只要產生新 commit（自動生效、核准、`settle`、`import`、收件匣、回饋、`revert`），ClaudeX 就在 `.git/claudex/push-due.json` 留一個標記（`head`、`at`、`attempts`），回覆多一個 `push: "queued"`。
+- 推送本身不在送件裡做：它要取同一把寫入鎖，也可能等網路好幾分鐘。真正推送的是之後的 `sync-due`：
+  - CLI 的寫入動作（例如 `propose`、`review`、`import`）放開鎖之後直接推一次，回覆的 `push` 改成推送結果（`synchronized`、`queued`、`held` 等）。
+  - MCP 的 `propose` 回覆後，另開一個背景子程序跑 `claudex --repo <pool> sync-due`。
+  - Claude Code 背景程序每輪都檢查標記；`distill-submit` 送完也推一次，回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
+  - Agent 也可以自己跑 `sync-due`；它不帶參數，只推到已核准的遠端，所以在 Claude Code 裡也能執行。
+- 推送成功就刪掉標記。失敗時標記和本機 commit 都留著，只記代碼（`error`），不記 Git 的原文：
+  - `offline`、`push-failed`、`remote-moved`：依 1 分、5 分、30 分、2 小時、12 小時的間隔重試，`next_at` 是下一次的時間。
+  - `merge-conflict`（遠端有相關或同一主題的變更，例如「related entries require review」）、`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`：不自動重試，等擁有者處理。擁有者手動 `sync` 推送成功後，標記一併清掉。
+- `hook-status` 的 `push` 顯示 `due`（有沒有待推）、`at`（從何時開始待推）、`attempts`、`error` 和 `next_at`。
+- 本機 commit 不算已同步；只有 `sync` 或 `sync-due` 回 `synchronized` 才算。
+
 <a id="batch-review"></a>
 
 ## 批次審查

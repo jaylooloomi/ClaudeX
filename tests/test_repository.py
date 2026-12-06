@@ -28,7 +28,7 @@ def stored(ident, kind, **extra):
                  "proposed_at": "2026-11-28T00:00:00Z"}, **extra)
 
 
-class MemoryGitTests(unittest.TestCase):
+class GitFixture(unittest.TestCase):
     def setUp(self):
         self.sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(self.sandbox.cleanup)
@@ -85,6 +85,8 @@ class MemoryGitTests(unittest.TestCase):
         self.call("sync", self.two, push=True, expected_remote=self.remote)
         return alpha, beta, local, remote
 
+
+class MemoryGitTests(GitFixture):
     def test_idempotent_init_health_and_local_mode(self):
         version = r.head(self.one)
         self.assertFalse(self.call("init")["changed"])
@@ -542,6 +544,114 @@ class MemoryGitTests(unittest.TestCase):
         with patch.object(r.subprocess, "run", wraps=subprocess.run) as run:
             r.head(self.one)
         self.assertEqual(run.call_args.kwargs["creationflags"], 0x08000000 if os.name == "nt" else 0)
+
+
+class PushDueTests(GitFixture):
+    """Owner decision E: commits are pushed in the background through the push-due marker."""
+
+    def queue(self, repo=None):
+        with r.lock(repo or self.one):
+            return r.queue_push(repo or self.one)
+
+    def remote_head(self):
+        return r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main")
+
+    def test_push_due_success_clears_the_marker(self):
+        self.assertIsNone(self.queue())  # no approved remote: nothing to queue
+        self.assertIsNone(r.push_marker(self.one))
+        self.online()
+        version = self.add(self.one, "alpha", "Synthetic A")
+        self.assertEqual(self.queue(), "queued")
+        marker = r.push_marker(self.one)
+        self.assertEqual((marker["head"], marker["attempts"]), (version, 0))
+        self.assertEqual(r.push_due(self.one), {"status": "synchronized", "version": version})
+        self.assertIsNone(r.push_marker(self.one))
+        self.assertEqual(self.remote_head(), version)
+        self.assertEqual(r.push_due(self.one), {"status": "none", "version": version})
+        # The CLI action takes no arguments and runs through repository.dispatch.
+        self.assertEqual(self.call("sync-due")["status"], "none")
+        with self.assertRaisesRegex(ValueError, "no arguments"):
+            self.call("sync-due", force=True)
+
+    def test_push_due_offline_keeps_the_marker_and_the_commit(self):
+        self.online()
+        offline = self.base / "temporarily-unavailable.git"
+        os.rename(self.remote, offline)
+        version = self.add(self.one, "alpha", "Synthetic A")
+        self.queue()
+        since = r.push_marker(self.one)["at"]
+        result = r.push_due(self.one, now=1000.0)
+        self.assertEqual((result["status"], result["code"], result["attempts"], result["next_at"]),
+                         ("queued", "offline", 1, 1000.0 + r.PUSH_BACKOFF[0]))
+        self.assertEqual(r.head(self.one), version)
+        marker = r.push_marker(self.one)
+        self.assertEqual((marker["head"], marker["at"], marker["error"], marker["attempts"]),
+                         (version, since, "offline", 1))
+        self.assertNotIn("failed", json.dumps(marker))  # codes only, never Git text
+        self.assertEqual(r.push_due(self.one, now=1001.0)["status"], "waiting")
+        self.assertEqual(r.push_due(self.one, now=2000.0)["attempts"], 2)
+        # A newer commit keeps the first time it became due and the attempt count.
+        later = self.add(self.one, "beta", "Synthetic B")
+        self.queue()
+        self.assertEqual((r.push_marker(self.one)["head"], r.push_marker(self.one)["at"],
+                          r.push_marker(self.one)["attempts"]), (later, since, 2))
+        os.rename(offline, self.remote)
+        self.assertEqual(r.push_due(self.one, now=10 ** 6)["status"], "synchronized")
+        self.assertEqual(self.remote_head(), later)
+        self.assertIsNone(r.push_marker(self.one))
+
+    def test_push_due_merge_refusal_is_held_not_retried(self):
+        self.online()
+        self.connect()
+        local = self.add(self.one, "design", "First statement", stable_id="same")
+        remote = self.add(self.two, "layout", "Second statement", stable_id="same")
+        self.call("sync", self.two, push=True, expected_remote=self.remote)
+        self.queue()
+        result = r.push_due(self.one, now=1000.0)
+        self.assertEqual((result["status"], result["code"], result["next_at"]), ("held", "merge-conflict", None))
+        self.assertEqual((r.head(self.one), self.remote_head()), (local, remote))
+        with patch.object(r, "_sync", side_effect=AssertionError("held markers are not retried")):
+            self.assertEqual(r.push_due(self.one, now=10 ** 9)["status"], "held")
+        # Nothing was merged and the working tree is untouched.
+        self.assertTrue(r.clean(self.one))
+
+    def test_push_due_without_a_remote_is_local_only(self):
+        version = self.add(self.one, "alpha", "Synthetic A")
+        r._write_marker(self.one, {"head": version, "at": "2026-12-06T00:00:00Z", "attempts": 0})
+        self.assertEqual(r.push_due(self.one), {"status": "local-only", "version": version})
+        self.assertIsNone(r.push_marker(self.one))
+        self.assertEqual(r.head(self.one), version)
+
+    def test_push_due_cli_write_pushes_after_releasing_the_lock(self):
+        self.online()
+        item = {"id": "cli-push", "topic": "delivery", "type": "lesson", "scope": "global", "title": "CLI push",
+                "body": "Synthetic body.", "why": "fixture", "source_ref": "synthetic", "applies": "fixture",
+                "excludes": "", "evidence": "fixture", "background": "a synthetic run", "purpose": "test the push"}
+        proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.one), "propose", "--json",
+                               json.dumps({"event_id": "cli-push", "entry": item})],
+                              cwd=r.PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual((result["status"], result["push"]), ("approved", "synchronized"))
+        self.assertEqual(self.remote_head(), r.head(self.one))
+        self.assertIsNone(r.push_marker(self.one))
+        # Inside Claude Code, sync-due runs too: it only pushes to the approved remote.
+        proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.one), "sync-due"],
+                              cwd=r.PRODUCT, env=dict(ENV, CLAUDECODE="1"), capture_output=True, text=True,
+                              encoding="utf-8", timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"], "none")
+
+    def test_push_due_waits_for_the_lock_and_a_manual_sync_clears_the_marker(self):
+        self.online()
+        version = self.add(self.one, "alpha", "Synthetic A")
+        self.queue()
+        with r.lock(self.one):
+            self.assertEqual(r.push_due(self.one, wait=0.1), {"status": "busy"})
+        self.assertEqual(r.push_marker(self.one)["attempts"], 0)
+        self.call("sync", push=True, expected_remote=self.remote)
+        self.assertIsNone(r.push_marker(self.one))
+        self.assertEqual(self.remote_head(), version)
 
 
 class ScaffoldTests(unittest.TestCase):

@@ -18,7 +18,7 @@ from . import layout, scaffold
 
 MARKER = ".claudex-memory"
 PRODUCT = Path(__file__).resolve().parents[1]
-ACTIONS = {"init", "connect", "health", "status", "sync", "remote-preview",
+ACTIONS = {"init", "connect", "health", "status", "sync", "sync-due", "remote-preview",
            "remote-set", "revert-preview", "revert"}
 OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,199}")
@@ -27,6 +27,13 @@ LOCK_WAIT_MAX = 30.0
 COMMIT_LOG = "commits.jsonl"
 COMMIT_KINDS = frozenset({"init", "approval", "feedback", "feedback-revert", "auto-promotion", "revert",
                           "sync-merge", "fetched", "layout-migrate", "auto-apply"})
+# Owner decision E: every commit is pushed in the background. The marker says a push is due; push_due clears it.
+PUSH_DUE = "push-due.json"
+# The worker's retry spacing (worker.BACKOFF), kept here because the worker imports this module.
+PUSH_BACKOFF = (60, 300, 1800, 7200, 43200)
+# Codes that a retry cannot fix: the owner resolves them (a manual sync), so push_due holds them instead of looping.
+PUSH_HELD = frozenset({"merge-conflict", "identity", "remote-refs", "branch", "remote-policy", "local-changes",
+                       "unapproved-paths"})
 # Git children of the windowless background worker must not open console windows.
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -587,6 +594,121 @@ def _sync(repo, args):
             "version": local, "remote_version": actual}
 
 
+def _push_path(repo, create=True):
+    path = private_dir(repo, create=create) / PUSH_DUE
+    if path.is_symlink():
+        raise ValueError("invalid push marker")
+    return path
+
+
+def push_marker(repo):
+    """The push-due marker {head, at, attempts, next_at, error}, or None; a damaged marker reads as due now."""
+    path = _push_path(repo, create=False)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    return data if isinstance(data, dict) else {"head": None, "at": None, "attempts": 0}
+
+
+def _write_marker(repo, data):
+    directory = private_dir(repo)
+    with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8", delete=False) as f:
+        json.dump(data, f, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, directory / PUSH_DUE)
+
+
+def queue_push(repo):
+    """Mark HEAD as due for the background push; returns "queued", or None with no approved remote.
+
+    Callers hold the writer lock, so push_due (which takes it too) never clears a marker for a commit it did not
+    push. Only a file is written here: the push itself never runs inside a caller's lock (it would deadlock and
+    block on the network)."""
+    try:
+        if _state(repo) is None:
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # a damaged remote policy still queues; push_due reports remote-policy
+    marker = push_marker(repo) or {}
+    at = marker.get("at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    _write_marker(repo, {**marker, "head": head(repo), "at": at,
+                         "attempts": marker.get("attempts") if type(marker.get("attempts")) is int else 0})
+    return "queued"
+
+
+def _push_code(message):
+    """A text-free code for a failed background push; Git and remote text never leaves this function."""
+    for prefix, code in (("topic conflict", "merge-conflict"), ("cross-topic merge", "merge-conflict"),
+                         ("related entries require review", "merge-conflict"), ("merge conflict", "merge-conflict"),
+                         ("different memory identity", "identity"), ("remote contains other refs", "remote-refs"),
+                         ("the remote branch", "remote-refs"), ("memory tree contains", "unapproved-paths"),
+                         ("Git URL rewriting", "remote-policy"),
+                         ("switch to the approved local branch", "branch"), ("local changes preserved", "local-changes"),
+                         ("finish the existing Git operation", "local-changes"), ("git push failed", "push-failed"),
+                         ("the remote no longer points", "remote-moved")):
+        if message.startswith(prefix):
+            return code
+    return "offline"
+
+
+def _push_locked(repo, now, force):
+    marker = push_marker(repo)
+    if marker is None:
+        return {"status": "none", "version": head(repo)}
+    if not force and marker.get("error") in PUSH_HELD:
+        return {"status": "held", "code": marker["error"], "since": marker.get("at")}
+    if not force and isinstance(marker.get("next_at"), (int, float)) and marker["next_at"] > now:
+        return {"status": "waiting", "code": marker.get("error"), "next_at": marker["next_at"]}
+    try:
+        state = _state(repo)
+    except (OSError, ValueError, KeyError, TypeError):
+        state, code = None, "remote-policy"
+    else:
+        code = None
+        if state is None:
+            # The remote was removed after the commit: nothing to push to, and local commits stay as they are.
+            _push_path(repo).unlink(missing_ok=True)
+            return {"status": "local-only", "version": head(repo)}
+    if code is None:
+        try:
+            result = _sync(repo, {"push": True, "expected_remote": state["remote"]})
+        except ValueError as exc:
+            code = _push_code(str(exc))
+        else:
+            _push_path(repo).unlink(missing_ok=True)
+            return {"status": "synchronized", "version": result["version"]}
+    attempts = (marker.get("attempts") if type(marker.get("attempts")) is int else 0) + 1
+    held = code in PUSH_HELD
+    data = {**marker, "attempts": attempts, "error": code,
+            "last_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+            "next_at": None if held else now + PUSH_BACKOFF[min(attempts, len(PUSH_BACKOFF)) - 1]}
+    _write_marker(repo, data)
+    return {"status": "held" if held else "queued", "code": code, "attempts": attempts, "next_at": data["next_at"],
+            "since": marker.get("at")}
+
+
+def push_due(repo, now=None, wait=LOCK_WAIT, force=False):
+    """Owner decision E: push the commits a push-due marker names to the approved remote, under the writer lock.
+
+    Success clears the marker. A failure keeps the marker (and every local commit) with attempts, next_at and a
+    text-free code; a merge refusal and the other PUSH_HELD codes are not retried until the owner resolves them or
+    force is given. With no approved remote the marker is cleared as local-only. Statuses: none, synchronized,
+    local-only, queued (retry later), waiting (not due yet), held or busy (another writer holds the lock)."""
+    repo = require_memory(Path(repo))
+    now = time.time() if now is None else now
+    try:
+        with lock(repo, wait):
+            return _push_locked(repo, now, force)
+    except ValueError as exc:
+        if str(exc).startswith("another operation holds the memory lock"):
+            return {"status": "busy"}
+        raise
+
+
 def _review_revert(repo, version):
     if not isinstance(version, str) or not OID.fullmatch(version):
         raise ValueError("a full Git commit ID is required")
@@ -612,6 +734,11 @@ def dispatch(action, repo, context, args):
     if action in {"init", "connect"}:
         return _create(repo, args, action == "connect")
     repo = require_memory(repo)
+    if action == "sync-due":
+        # The background push takes the writer lock itself; it pushes only to the stored remote.
+        if args:
+            raise ValueError("sync-due takes no arguments")
+        return push_due(repo)
     with nullcontext() if action == "status" and context.get("read_only") else lock(repo):
         if action == "status":
             return _status(repo)
@@ -649,7 +776,10 @@ def dispatch(action, repo, context, args):
             _save_remote(repo, remote, branch)
             return {**preview, "changed": old != {"remote": remote, "branch": branch}}
         if action == "sync":
-            return _sync(repo, args)
+            result = _sync(repo, args)
+            if args.get("push") and result["status"] == "synchronized":
+                _push_path(repo).unlink(missing_ok=True)  # a manual push also settles a due background push
+            return result
         reviewed = _review_revert(repo, args.get("version"))
         if action == "revert-preview":
             return reviewed
@@ -663,4 +793,4 @@ def dispatch(action, repo, context, args):
                      "-p", reviewed["expected_head"], "-m", "Restore memory snapshot " + reviewed["version"])
         record_commits(repo, [commit], "revert")
         git(repo, "merge", "--ff-only", commit)
-        return {"version": head(repo), "changed": True}
+        return {"version": head(repo), "changed": True, **({"push": "queued"} if queue_push(repo) else {})}

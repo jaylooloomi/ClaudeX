@@ -14,7 +14,7 @@ from .pool import SCOPE
 
 COMMANDS = {
     "history": ("distill",),
-    "repository": ("init", "connect", "health", "status", "sync", "remote-preview",
+    "repository": ("init", "connect", "health", "status", "sync", "sync-due", "remote-preview",
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
              "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle"),
@@ -33,6 +33,9 @@ ACTIONS = {action: module for module, actions in COMMANDS.items() for action in 
 UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
              "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
              "runtime-plan", "review-plan", "hook-status", "mcp",
+             # Owner decision E: the background push of commits already made. It takes no arguments and pushes
+             # only to the remote the owner approved (remote-set stays guarded).
+             "sync-due",
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
              # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
              # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
@@ -63,6 +66,9 @@ HELP = {
     "sync": "Fetch and fast-forward or merge from the remote; push only when asked.\n"
             "JSON: optional push: true with expected_remote (the configured remote again).\n"
             "See docs/git.md#git-sync",
+    "sync-due": "Push commits waiting for the background push (owner decision E) to the approved remote.\n"
+                "JSON: none. A failure keeps the commits and the push-due marker with a code; a merge refusal waits "
+                "for a manual sync.\nSee docs/pool.md#auto-push",
     "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main).\n"
                       "See docs/git.md#git-sync",
     "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, expected_head and expected_old from "
@@ -393,6 +399,14 @@ def main(argv=None):
             result = dispatch(opts.action, repo, context, args)
         if report is not None:
             result["inbox"] = report
+        if isinstance(result, dict) and result.get("push") == "queued":
+            # Owner decision E: push the new commit now that the action has released the writer lock. A failure
+            # keeps the commit and the push-due marker for the worker or sync-due; only the status is shown.
+            from .repository import push_due
+            try:
+                result["push"] = push_due(repo)["status"]
+            except (ValueError, OSError):
+                pass
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:
             output = result["markdown"]

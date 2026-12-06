@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import cli, mcp, session
+from claudex import cli, mcp, repository, session
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -132,6 +132,24 @@ class McpScopeTests(unittest.TestCase):
         self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
         self.assertEqual({t["name"] for t in live.receive(request(9, "tools/list", {}))["result"]["tools"]},
                          {"search", "get", "propose"})
+
+    def test_an_applied_proposal_is_pushed_by_a_detached_child_after_the_reply(self):
+        # Decision E: propose only queues the push; a detached sync-due child pushes after the request returns.
+        live, _ = self.open()
+        with patch("claudex.worker.spawn_push") as spawn:
+            self.assertFalse(self.call(live, "propose", {"event_id": "local", "entry": entry("local", "global")})["isError"])
+        spawn.assert_not_called()  # no approved remote: nothing to push
+        remote = str(self.root / "remote.git")
+        repository.git(self.root, "init", "--bare", "-b", "main", remote)
+        preview = cli.dispatch("remote-preview", self.repo, OWNER, {"remote": remote})
+        cli.dispatch("remote-set", self.repo, OWNER, dict(preview, private_confirmed=True))
+        with patch("claudex.worker.spawn_push") as spawn, \
+                patch.object(repository, "_sync", side_effect=AssertionError("no push inside the request")):
+            reply = self.call(live, "propose", {"event_id": "pushed", "entry": entry("pushed", "global")})
+        data = json.loads(reply["content"][0]["text"])["data"]
+        self.assertEqual((data["status"], data["push"]), ("approved", "queued"))
+        spawn.assert_called_once_with(self.repo, None)
+        self.assertEqual(repository.push_marker(self.repo)["head"], repository.head(self.repo))
 
     def test_proposals_use_the_resolved_scopes_and_the_mcp_channel(self):
         live, _ = self.open()

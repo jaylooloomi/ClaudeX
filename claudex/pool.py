@@ -1190,84 +1190,103 @@ def _review(repo, context, args):
             "ok": all(row["status"] not in {"error", "stale"} for row in results)}
 
 
+# Actions that never commit, so dispatch does not look for a new commit to push after them.
+READS = frozenset({"pending", "review-plan", "preview", "feedback-list"})
+
+
 def dispatch(action, repo, context, args):
     require(isinstance(args, dict) and isinstance(context, dict), "object required")
     require(context.get("actor") == "owner" or (context.get("actor") == "host" and action in {"propose", "settle"}),
             "owner review required")
     repo = gitstore.require_memory(Path(repo))
     with gitstore.lock(repo, min(context.get("lock_wait", gitstore.LOCK_WAIT), gitstore.LOCK_WAIT_MAX)):
-        if action == "propose":
-            return _propose(repo, context, args)
-        if action == "import":
-            proposals = args.get("proposals")
-            require(isinstance(proposals, list) and 0 < len(proposals) <= 1000, "provide 1–1000 distilled proposals")
-            results = []
-            for n, proposal in enumerate(proposals):
-                try:
-                    results.append({"index": n, **_propose(repo, context, proposal)})
-                except (ValueError, OSError) as exc:
-                    results.append({"index": n, "error": str(exc)})
-            return {"ok": all("error" not in r for r in results), "results": results,
-                    "coverage": "only the selected, distilled input was available"}
-        if action == "settle":
-            require(not args, "settle takes no arguments")
-            return _settle(repo, context)
-        if action == "pending":
-            rows = (_load(p) for p in sorted(_private(repo).glob("event-*.json")))
-            return {"candidates": [_public(r) for r in rows if _listed(r, context)
-                                    and r["status"] in {"pending", "returned", "prepared"}]}
-        if action == "review-plan":
-            require(not args, "review-plan takes no arguments")
-            return _review_plan(repo, context)
-        if action == "review":
-            return _review(repo, context, args)
-        if action == "authorize":
-            entry_id = label(args.get("id"), "id")
-            found = _find(repo, _version(repo), entry_id, "")
-            require(found, "existing reviewed ID required")
-            _visible(context, found[1]["scope"])
-            dest = _private(repo) / ("policy-" + entry_id + ".json")
-            if args.get("revoke") is True:
-                dest.unlink(missing_ok=True)
-                return {"id": entry_id, "status": "revoked"}
-            path = Path(string(args.get("receipt_file"), "receipt_file"))
-            from .runtime import product_roots  # runtime imports repository, which this module imports
-            require(path.is_absolute() and path == path.resolve() and path.is_file()
-                    and not path.is_relative_to(repo) and not any(path.is_relative_to(p) for p in product_roots()),
-                    "select an independent local verifier receipt outside both repositories")
-            minimum = args.get("repeat_threshold")
-            require(minimum is None or (type(minimum) is int and 2 <= minimum <= 100),
-                    "repeat_threshold must be between 2 and 100")
-            _save(dest, {"receipt_file": str(path), "scope": found[1]["scope"], "repeat_threshold": minimum})
-            return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
-        if action == "feedback":
-            return _feedback(repo, context, args)
-        if action == "feedback-revert":
-            return _undo_feedback(repo, context, args)
-        if action == "feedback-list":
-            records = []
-            version = _version(repo)
-            for _, text in _texts(repo, version, _files(repo, version)):
-                for entry in parse_topic(text):
-                    if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
-                        records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
-            # A revert to an older snapshot can put a revoked record back in effect; list it only once, as active.
-            active = {(r["id"], r.get("event_id")) for r in records}
-            revoked = [r for r in _revoked_feedback(repo, context, args) if (r["id"], r.get("event_id")) not in active]
-            return {"version": version, "feedback": records, "revoked": revoked}
-        row = _event(repo, args.get("event_id"), context)
-        if action == "preview":
-            require("original" in row, "duplicate event; preview the canonical event")
-            return _preview(repo, row, context)
-        if action == "approve":
-            return _approve(repo, row, context, args.get("digest"))
-        if action in {"return", "reject"}:
-            require(row["status"] in {"pending", "returned"}, "candidate is closed")
-            row.update(status="returned" if action == "return" else "rejected",
-                       review_reason=string(args.get("why"), "why"), reviewed_at=now())
-        elif action == "rebase":
-            return _rebase(repo, row, context, args)
-        else:
-            raise ValueError("unknown pool action")
-        _save(_record(repo, row["event_id"]), row)
-        return _public(row)
+        if action in READS or context.get("read_only"):
+            return _dispatch(action, repo, context, args)
+        before = gitstore.head(repo)
+        reply = _dispatch(action, repo, context, args)
+        # Owner decision E: a new commit is pushed in the background. Only the push-due marker is written here,
+        # under this lock; the push (gitstore.push_due, the sync-due action) takes the lock itself, so it runs
+        # after this call returns, from the worker or a detached child, never inside it.
+        if gitstore.head(repo) != before and isinstance(reply, dict):
+            queued = gitstore.queue_push(repo)
+            if queued:
+                reply["push"] = queued
+        return reply
+
+
+def _dispatch(action, repo, context, args):
+    if action == "propose":
+        return _propose(repo, context, args)
+    if action == "import":
+        proposals = args.get("proposals")
+        require(isinstance(proposals, list) and 0 < len(proposals) <= 1000, "provide 1–1000 distilled proposals")
+        results = []
+        for n, proposal in enumerate(proposals):
+            try:
+                results.append({"index": n, **_propose(repo, context, proposal)})
+            except (ValueError, OSError) as exc:
+                results.append({"index": n, "error": str(exc)})
+        return {"ok": all("error" not in r for r in results), "results": results,
+                "coverage": "only the selected, distilled input was available"}
+    if action == "settle":
+        require(not args, "settle takes no arguments")
+        return _settle(repo, context)
+    if action == "pending":
+        rows = (_load(p) for p in sorted(_private(repo).glob("event-*.json")))
+        return {"candidates": [_public(r) for r in rows if _listed(r, context)
+                                and r["status"] in {"pending", "returned", "prepared"}]}
+    if action == "review-plan":
+        require(not args, "review-plan takes no arguments")
+        return _review_plan(repo, context)
+    if action == "review":
+        return _review(repo, context, args)
+    if action == "authorize":
+        entry_id = label(args.get("id"), "id")
+        found = _find(repo, _version(repo), entry_id, "")
+        require(found, "existing reviewed ID required")
+        _visible(context, found[1]["scope"])
+        dest = _private(repo) / ("policy-" + entry_id + ".json")
+        if args.get("revoke") is True:
+            dest.unlink(missing_ok=True)
+            return {"id": entry_id, "status": "revoked"}
+        path = Path(string(args.get("receipt_file"), "receipt_file"))
+        from .runtime import product_roots  # runtime imports repository, which this module imports
+        require(path.is_absolute() and path == path.resolve() and path.is_file()
+                and not path.is_relative_to(repo) and not any(path.is_relative_to(p) for p in product_roots()),
+                "select an independent local verifier receipt outside both repositories")
+        minimum = args.get("repeat_threshold")
+        require(minimum is None or (type(minimum) is int and 2 <= minimum <= 100),
+                "repeat_threshold must be between 2 and 100")
+        _save(dest, {"receipt_file": str(path), "scope": found[1]["scope"], "repeat_threshold": minimum})
+        return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
+    if action == "feedback":
+        return _feedback(repo, context, args)
+    if action == "feedback-revert":
+        return _undo_feedback(repo, context, args)
+    if action == "feedback-list":
+        records = []
+        version = _version(repo)
+        for _, text in _texts(repo, version, _files(repo, version)):
+            for entry in parse_topic(text):
+                if entry["scope"] in context.get("scopes", []) and (not args.get("id") or args["id"] == entry["id"]):
+                    records += [dict(f, id=entry["id"]) for f in entry.get("feedback", [])]
+        # A revert to an older snapshot can put a revoked record back in effect; list it only once, as active.
+        active = {(r["id"], r.get("event_id")) for r in records}
+        revoked = [r for r in _revoked_feedback(repo, context, args) if (r["id"], r.get("event_id")) not in active]
+        return {"version": version, "feedback": records, "revoked": revoked}
+    row = _event(repo, args.get("event_id"), context)
+    if action == "preview":
+        require("original" in row, "duplicate event; preview the canonical event")
+        return _preview(repo, row, context)
+    if action == "approve":
+        return _approve(repo, row, context, args.get("digest"))
+    if action in {"return", "reject"}:
+        require(row["status"] in {"pending", "returned"}, "candidate is closed")
+        row.update(status="returned" if action == "return" else "rejected",
+                   review_reason=string(args.get("why"), "why"), reviewed_at=now())
+    elif action == "rebase":
+        return _rebase(repo, row, context, args)
+    else:
+        raise ValueError("unknown pool action")
+    _save(_record(repo, row["event_id"]), row)
+    return _public(row)

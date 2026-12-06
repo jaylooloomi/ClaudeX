@@ -264,11 +264,12 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual("MCP" in refused.stderr, action == "propose", action)
             self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
         # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
-        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30).
+        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30), and
+        # sync-due, the background push of commits already made to the approved remote (owner decision E).
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
-                                         "hook-status", "distill-next", "distill-submit", "mcp"})
+                                         "hook-status", "distill-next", "distill-submit", "mcp", "sync-due"})
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)

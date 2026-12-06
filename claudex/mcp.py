@@ -300,6 +300,10 @@ class Session:
             if name == "propose" and arguments["entry"]["scope"] not in context["scopes"]:
                 raise ValueError("scope unavailable")
             value = dispatch(name, self.repo, context, arguments)
+            if isinstance(value, dict) and value.get("push") == "queued":
+                # Owner decision E: the push runs in a detached child after this reply, never inside the request.
+                from . import worker
+                worker.spawn_push(self.repo, (config or {}).get("runtime") if self.config is not None else None)
             content = json.dumps({"schema_version": 1, "data": value}, ensure_ascii=False, allow_nan=False)
             return {"content": [{"type": "text", "text": content}, *notes], "isError": False}
         except Exception as exc:

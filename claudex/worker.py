@@ -116,6 +116,52 @@ def spawn(config_path):
         return False
 
 
+def spawn_push(repo, runtime_dir=None):
+    """Owner decision E: start a detached, windowless `claudex --repo <pool> sync-due`, so a request (an MCP
+    propose) never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
+    try:
+        exe = (Path(runtime_dir) / "Scripts" / "pythonw.exe" if runtime_dir
+               else Path(sys.executable).with_name("pythonw.exe"))
+        if not exe.is_file():
+            exe = Path(sys.executable)
+        options = ({"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                   else {"start_new_session": True})
+        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex", "--repo", str(repo), "sync-due"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         cwd=str(repo), env=environment(), close_fds=True, **options)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def push(config, now):
+    """Owner decision E: push the pool's due commits, with no pool lock held. Returns "synchronized", "local-only",
+    "queued" (not due yet, or a retry is scheduled), "offline" (this try failed to reach the remote), "held" (a
+    merge refusal or another code that waits for the owner), or None when nothing is due. Text-free."""
+    repo = Path(config["repo"])
+    try:
+        marker = repository.push_marker(repo)
+    except (OSError, ValueError):
+        return None
+    if marker is None:
+        return None
+    if marker.get("error") in repository.PUSH_HELD:
+        return "held"
+    if isinstance(marker.get("next_at"), (int, float)) and marker["next_at"] > now:
+        return "queued"
+    try:
+        result = repository.push_due(repo, now=now)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        _note(config["state"], "errors", "push-" + type(exc).__name__, now)
+        return "queued"
+    status = result["status"]
+    if status in ("synchronized", "local-only", "held"):
+        return status
+    if status == "none":
+        return None
+    return "offline" if result.get("code") == "offline" else "queued"
+
+
 def _try_lock(stream):
     if os.name == "nt":
         import msvcrt
@@ -944,7 +990,9 @@ def distill_submit(config, name, output, now=None):
     _, report = _accept(config, record["session"], job, picked, item, composed, output, room, now)
     receipt = _receipt(state, name, {"status": "submitted", **report}, now)
     path.unlink(missing_ok=True)
-    return receipt
+    # Owner decision E: push what this answer applied, after the propose released the pool lock.
+    pushed = push(config, now)
+    return dict(receipt, push=pushed) if pushed else receipt
 
 
 def process(config, key, work, now, call=distill.call):
@@ -1058,6 +1106,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
         intake(config, now())
         _expire(config, now())
         settle(config, now())
+        push(config, now())
         start, idle, deferred = now(), None, set()
         while now() - start < LIFETIME:
             t = now()
@@ -1067,6 +1116,7 @@ def run(config_path, now=time.time, sleep=time.sleep, call=distill.call):
                 return "blocked"
             if results:
                 _note(state, "clear", "pool-unavailable", t)
+            push(config, t)  # a stat of the marker when nothing is due; the push runs with no pool lock held
             waits, busy = [], False
             for key in _sessions(state):
                 dues = _dues(state, key, state / "spool" / key)
@@ -1209,6 +1259,10 @@ def hook_status(config_path, now=None):
                              "gated": sum(bool(r.get("gates")) for r in rows),
                              "incomplete": sum(bool(r.get("incomplete")) and not r.get("gates") for r in rows),
                              "apply_failed": sum(bool(r.get("apply_error")) for r in rows)}
+        marker = repository.push_marker(repo)
+        # Owner decision E: commits waiting for the background push, since when, and the last failure's code.
+        report["push"] = {"due": marker is not None} | ({k: marker.get(k) for k in (
+            "at", "head", "attempts", "error", "next_at")} if marker else {})
         report["inbox"] = inbox.list_errors(repo)
         report["unlisted_commits"] = repository.unlisted_commits(repo)
         log = repository.commit_log(repo)

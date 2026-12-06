@@ -5,7 +5,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 # ClaudeX 記憶
 
-使用者只會用平常的話說想做的事，不用知道指令、`--repo`、`--scope` 或 JSON。你能做的全部自己做；需要擁有者親手做的寫入（審查、推送、設遠端、還原、匯入），你把值全部填好，交給擁有者**一行**可以直接貼的指令。
+使用者只會用平常的話說想做的事，不用知道指令、`--repo`、`--scope` 或 JSON。你能做的全部自己做；需要擁有者親手做的寫入（審查、手動同步、設遠端、還原、匯入；生效後的推送是自動的，失敗時你可以自己跑 `sync-due` 再推一次），你把值全部填好，交給擁有者**一行**可以直接貼的指令。
 
 先看使用者要什麼，再讀對應的檔案照做：
 
@@ -22,7 +22,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 - 你只能執行這些 claudex 動作（與 `claudex/cli.py` 的 `UNGUARDED` 相同）：
   <!-- unguarded:start -->
-  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit
+  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due
   <!-- unguarded:end -->
   以及 MCP 工具 `search`、`get`、`propose`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
 - `review`、`sync`、`import`、`remote-set`、`revert`、`approve`、`return`、`reject`、CLI 的 `propose`、`init`、`connect` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。

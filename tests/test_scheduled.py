@@ -175,6 +175,7 @@ class SubmitTest(ScheduledBase):
         answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
         result = worker.distill_submit(self.config, job, answer, now=300.0)
         self.assertEqual((result["status"], result["rejected"]), ("submitted", []))
+        self.assertNotIn("push", result)  # no approved remote: the commit stays local-only
         (event,) = result["candidates"]
         self.assertTrue(event.startswith("cc-"))
         # Decision E: the candidate hits no review gate, so it applied at once in its own commit.
@@ -197,6 +198,31 @@ class SubmitTest(ScheduledBase):
         self.assertEqual(self.pending(), [])
         self.assertEqual([r["event_id"] for r in repository.commit_log(self.repo) if r["kind"] == "auto-apply"], [event])
         self.assert_text_free(self.state)
+
+    def test_a_submitted_answer_is_pushed_after_the_propose(self):
+        # Decision E: distill-submit pushes what it applied, after the propose released the pool lock.
+        remote = str(self.root / "remote.git")
+        repository.git(self.root, "init", "--bare", "-b", "main", remote)
+        preview = repository.dispatch("remote-preview", self.repo, {"actor": "owner"}, {"remote": remote})
+        repository.dispatch("remote-set", self.repo, {"actor": "owner"}, dict(preview, private_confirmed=True))
+        self.park_stop()
+        (path,) = self.queue()
+        answer = {"decision": "propose", "reason": "r", "candidates": [test_distill.candidate()]}
+        result = worker.distill_submit(self.config, path.stem, answer, now=300.0)
+        self.assertEqual((result["status"], result["push"]), ("submitted", "synchronized"))
+        self.assertEqual(repository.git(self.root, "--git-dir=" + remote, "rev-parse", "main"),
+                         repository.head(self.repo))
+        self.assertIsNone(repository.push_marker(self.repo))
+        # Offline: the commit and the marker stay, and the receipt says so.
+        Path(remote).rename(self.root / "offline.git")
+        self.park_stop("p2", at=1000.0)
+        (path,) = self.queue()
+        answer = {"decision": "propose", "reason": "r",
+                  "candidates": [test_distill.candidate(slug="import-check", topic="imports", title="Check imports",
+                                                            body="Run the import check before reporting.")]}
+        result = worker.distill_submit(self.config, path.stem, answer, now=1300.0)
+        self.assertEqual(result["push"], "offline")
+        self.assertEqual(repository.push_marker(self.repo)["head"], repository.head(self.repo))
 
     def test_a_job_parked_during_a_submission_never_moves_the_cursor_back(self):
         self.park_stop("p1", at=100.0)
