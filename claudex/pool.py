@@ -32,7 +32,13 @@ OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", 
 PROVENANCE = ("background", "purpose")
 # A merged principle names the entries it was distilled from; unlike links, approval checks each one exists.
 MAX_DERIVED = 32
-SYSTEM = {"proposed_at", "approved_at"}
+SYSTEM = {"proposed_at", "approved_at", "trust"}
+# Trust tiers (owner request 2026-12-07): an entry ClaudeX applied without owner proof is provisional, usable but
+# marked, until it is verified. Stored entries without the field were all owner-reviewed, so absent reads as verified.
+TRUST = ("provisional", "verified")
+# Approvals that prove the owner acted. None is the in-process owner API (actor owner, no CLI); the CLI always names
+# its channel, and agent-cli, mcp, inbox and claude-code-hook cannot prove the owner acted.
+OWNER_CHANNELS = frozenset({"owner-cli", "owner-prompt", None})
 # What SECRET refuses, by kind, so feedback refusals can name the rule without echoing the text (FU-29).
 # A URL with user info also looks like an email address, so it is checked first.
 SECRET_KINDS = (
@@ -57,7 +63,7 @@ CHANNELS = frozenset({"owner-cli", "agent-cli", "owner-prompt", "mcp", "inbox", 
 RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
 # Canonical JSON bytes of one stored entry, feedback log and system timestamps included.
 ENTRY_LIMIT = 65536
-# Room kept for proposed_at and approved_at, which approval adds after a feedback log is fitted.
+# Room kept for proposed_at, approved_at and trust, which approval adds after a feedback log is fitted.
 SYSTEM_ROOM = 256
 # Characters that can hide text from the reviewer but not from a model: DEL and C1 controls, every format character
 # (Unicode category Cf: soft hyphen, zero-width marks, word joiners, bidirectional controls, the BOM and the tag
@@ -149,6 +155,10 @@ def string(value, name, *, empty=False, maximum=8192):
 
 def validate(entry, stored=False):
     require(isinstance(entry, dict), "entry must be an object")
+    # Proposers never set system fields; naming them beats the generic unknown-field refusal.
+    named = sorted(SYSTEM & set(entry))
+    require(stored or not named, f"{' and '.join(named)} {'is' if len(named) == 1 else 'are'} set by ClaudeX, "
+                                 f"never by a proposer; remove {'it' if len(named) == 1 else 'them'}")
     allowed = REQUIRED | OPTIONAL | ((SYSTEM | {"feedback"}) if stored else set())
     require(not set(entry) - allowed and REQUIRED <= set(entry), "unknown or missing entry fields")
     item = dict(entry)
@@ -212,8 +222,9 @@ def validate(entry, stored=False):
                         "invalid feedback record")
                 for field in ("event_id", "version", "context", "why", "evidence"):
                     string(report[field], field, empty=field == "evidence")
-        for k in SYSTEM:
+        for k in ("proposed_at", "approved_at"):
             string(item.get(k), k)
+        require(item.get("trust", "verified") in TRUST, "unknown trust tier")
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
     require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
@@ -376,6 +387,38 @@ def _find(repo, version, entry_id, hint):
                 require(result is None, "duplicate stable ID in committed data")
                 result = (path, item)
     return result
+
+
+def trust(item):
+    """An entry's tier; one stored before tiers existed was owner-reviewed, so it reads as verified."""
+    return item.get("trust", "verified")
+
+
+def tiers(repo, scopes):
+    """Active entries at HEAD in the given scopes, counted per trust tier (hook-status)."""
+    counts = dict.fromkeys(TRUST, 0)
+    version = _version(repo)
+    for _, text in _texts(repo, version, _files(repo, version)):
+        for item in parse_topic(text):
+            if item["status"] == "active" and item["scope"] in scopes:
+                counts[trust(item)] += 1
+    return counts
+
+
+def _trust(row, context, current):
+    """The tier an applied write gives its entry (docs/pool.md#trust); current is the stored entry it replaces."""
+    if row["intent"] == "undo":
+        # The tier of the snapshot the undo restores.
+        return row.get("trust", "verified")
+    if row["intent"] not in {"candidate", "long-term"}:
+        # Feedback, its revert and disable change no rule: the entry keeps its tier.
+        return trust(current) if current else "provisional"
+    if row.get("verification"):
+        return "verified"
+    if row.get("auto"):
+        # A gate-free revision changes no rule field, so it keeps the tier; a new entry has no owner proof.
+        return trust(current) if current else "provisional"
+    return "verified" if _channel(context) in OWNER_CHANNELS else "provisional"
 
 
 def _content(item):
@@ -555,11 +598,12 @@ def _approve(repo, row, context, review_digest):
         source = _find(repo, view["base"], source_id, "")
         require(source and source[1]["scope"] in {"global", item["scope"]},
                 f"derived_from names {source_id}, which is not an entry visible in scope {item['scope']}")
-    item["proposed_at"] = row["proposed_at"]
-    item["approved_at"] = now()
-    validate(item, stored=True)
     path = layout.destination(item)
     source = _find(repo, view["base"], item["id"], path)
+    item["proposed_at"] = row["proposed_at"]
+    item["approved_at"] = now()
+    item["trust"] = _trust(row, context, source[1] if source else None)
+    validate(item, stored=True)
     changes = {}
     if source and source[0] != path:
         # Design 2.6: the commit moves the entry out of the file it actually sits in, legacy memory/ included.
@@ -1222,7 +1266,10 @@ def _undo(repo, context, args):
         # Feedback recorded since is kept; feedback-revert removes a record.
         item = _without_feedback(before) | ({"feedback": current["feedback"]} if current.get("feedback") else {})
         item = _rotate(item, limit=ENTRY_LIMIT - SYSTEM_ROOM)
-    return _reviewed_write(repo, context, key, current, item, "undo", fingerprint, undoes=commit, revert_reason=why)
+    # The entry gets back the tier it had in that snapshot (_content leaves system fields out of before).
+    tier = trust(_find(repo, parents[0], entry_id, "")[1])
+    return _reviewed_write(repo, context, key, current, item, "undo", fingerprint, undoes=commit, revert_reason=why,
+                           trust=tier)
 
 
 def _listed(row, context):

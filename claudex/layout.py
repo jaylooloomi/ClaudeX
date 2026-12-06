@@ -28,7 +28,8 @@ _NAME = r"[a-z0-9][a-z0-9_-]{0,79}"
 TOPIC_PATH = re.compile(rf"(?:(?P<folder>preferences|rules|workflows|memory)|experiences/(?P<domain>{_NAME}))/(?P<topic>{_NAME})\.md\Z")
 INDEX_HEADER = ("# MEMORY\n\nClaudeX regenerates this index from the committed topic files at every approval, "
                 "migration and sync merge; manual edits are overwritten. Each line lists an active entry's ID, "
-                "title, scope and, when it has one, primary domain. Read RULES.md before using or proposing memory.\n")
+                "title, scope and, when it has one, primary domain; （暫定） marks a provisional entry, a hypothesis to "
+                "check before relying on it. Read RULES.md before using or proposing memory.\n")
 
 
 def reserved_name(name):
@@ -155,6 +156,9 @@ def memory_index(entries):
                 domain = primary_domain(item)
                 label += ", " + DOMAIN_NAMES.get(domain, domain)
             line = f"- `{item['id']}` {' '.join(item['title'].split())} ({label})"
+            if item.get("trust") == "provisional":
+                # Trust tiers (2026-12-07): applied without owner proof; an entry without the field is verified.
+                line += " （暫定）"
             sections[path.split("/")[0]].append((path, item["id"], line))
     text = INDEX_HEADER
     for folder, rows in sections.items():

@@ -97,6 +97,10 @@ class DecideTest(unittest.TestCase):
             self.assertEqual((self.row(event)["review_channel"], self.row(event)["review_reason"]),
                              ("owner-prompt", why))
         self.assertEqual(self.row("held")["status"], "pending")
+        # Trust tiers: the owner's typed choice verifies the entry; the one that applied at once stays provisional.
+        head = repository.head(self.repo)
+        self.assertEqual({i: pool._find(self.repo, head, i, "")[1].get("trust") for i in ("alpha", "beta")},
+                         {"alpha": "verified", "beta": "provisional"})
         # One-shot: the same prompt cannot decide again.
         with self.assertRaisesRegex(ValueError, "already applied"):
             owner.decide(str(self.config), {"version": version, "shown": shown},

@@ -227,6 +227,7 @@ def _freshness(entry, context):
 
 def _summary(entry, path, context, version):
     result = {key: entry[key] for key in ("id", "title", "scope", "type", "source_ref", "source_kind")}
+    result["trust"] = pool.trust(entry)
     if "domains" in entry:
         result["domains"] = entry["domains"]
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
@@ -256,6 +257,7 @@ def _lookup(conn, action, args, context, version):
         if row:
             entry = json.loads(row[0])
             if not _excluded(_exclusions(entry), task):
+                entry["trust"] = pool.trust(entry)
                 entry.update(_freshness(entry, context))
                 return {"version": version, "entry": entry}
         raise ValueError("entry unavailable in the current scope and context")
@@ -273,7 +275,8 @@ def _lookup(conn, action, args, context, version):
         for path, data in rows:
             entry = json.loads(data)
             brief = " ".join(entry["body"].split())[:120]
-            lines.append(f"- {entry['title']} ({entry['id']} in {path}) — {brief}")
+            mark = " （暫定）" if pool.trust(entry) == "provisional" else ""
+            lines.append(f"- {entry['title']} ({entry['id']} in {path}){mark} — {brief}")
         return {"version": version, "markdown": "\n".join(lines)}
 
     query = _text_arg(args, "query", 1024)
@@ -302,7 +305,7 @@ def _lookup(conn, action, args, context, version):
         sections = [
             f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
             + (f"\nDomains: {', '.join(e['domains'])}" if "domains" in e else "")
-            + f"\nSource: {e['source_ref']}"
+            + f"\nSource: {e['source_ref']}\nTrust: {pool.trust(e)}"
             f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + (f"\nBackground: {e['background']}" if e.get("background") else "")
@@ -319,14 +322,18 @@ def _lookup(conn, action, args, context, version):
 
 
 def _rank(conn, conditions, params, terms, task, query, limit):
-    """Rank by matched terms, then task fit, then term weight, then ID, skipping task exclusions.
+    """Rank by matched terms, then task fit, then trust (verified first), then term weight, then ID, skipping task
+    exclusions. Trust breaks ties only: a provisional entry is never hidden, and one that fits the task better or
+    matches more terms still ranks first.
     BENCH-1: SQL only counts and filters. Task fit runs over the applicability words stored at index
     time and exclusions over the candidates that can still reach the limit; payloads are read for the
     kept entries only, so a loose query stays cheap."""
     marks = ",".join("?" for _ in terms)
     applies = ",e.applies" if task else ""
+    # Trust tiers: 1 for a provisional entry; an entry stored without the field is verified.
     rows = conn.execute(
-        f"""SELECT e.id,h.hits,h.weight,e.excluded{applies} FROM
+        f"""SELECT e.id,h.hits,h.weight,e.excluded,
+            coalesce(json_extract(e.data,'$.trust'),'verified')='provisional'{applies} FROM
             (SELECT id,count(*) AS hits,sum(weight) AS weight FROM terms WHERE word IN ({marks}) GROUP BY id) h
             JOIN entries e USING(id) WHERE {" AND ".join(conditions)}""", [*terms, *params]).fetchall()
     excluded = _exclusion_test(task + " " + query)
@@ -338,8 +345,9 @@ def _rank(conn, conditions, params, terms, task, query, limit):
         end = start
         while end < len(rows) and rows[end][1] == rows[start][1]:
             end += 1
-        tier = sorted(rows[start:end], key=(lambda r: (-len(task_words.intersection(r[4].split())), -r[2], r[0]))
-                      if task else (lambda r: (-r[2], r[0])))
+        tier = sorted(rows[start:end],
+                      key=(lambda r: (-len(task_words.intersection(r[5].split())), r[4], -r[2], r[0]))
+                      if task else (lambda r: (r[4], -r[2], r[0])))
         for row in tier:
             if len(keep) == limit:
                 break
@@ -377,6 +385,7 @@ def _historical(repo, context, args):
                 found = entry
     if found is None or found["scope"] not in scopes or _excluded(_exclusions(found), task):
         raise ValueError("entry unavailable in the requested scope and revision")
+    found["trust"] = pool.trust(found)
     found.update(_freshness(found, context))
     return {"version": version, "entry": found}
 
