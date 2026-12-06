@@ -26,13 +26,40 @@ REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?\Z")
 METHOD = {"goal", "prerequisites", "inputs", "steps", "decisions", "details", "human", "outputs", "acceptance", "exceptions"}
 REQUIRED = {"id", "topic", "type", "scope", "title", "body", "why", "source_ref", "applies", "excludes", "evidence"}
 OPTIONAL = {"status", "source_kind", "source_version", "source_url", "license", "tags", "links", "code_ref", "method", "supersedes", "domains",
-            "background", "purpose", "derived_from"}
+            "background", "purpose", "derived_from", "basis", "refs", "context"}
 # Decision B (2026-12-06): where an entry was first learned and what following it achieves. Optional in the
 # schema so stored entries keep parsing; _submit requires both for a new ID.
 PROVENANCE = ("background", "purpose")
 # A merged principle names the entries it was distilled from; unlike links, approval checks each one exists.
 MAX_DERIVED = 32
-SYSTEM = {"proposed_at", "approved_at"}
+# Owner condition 1 (2026-12-07, docs/pool.md#basis): what an entry rests on. Required for a new ID (_submit); an
+# entry stored without it reads by layout.basis_of. The basis never raises the trust level by itself.
+BASIS = layout.BASES
+# Owner condition 3 (2026-12-07, docs/pool.md#context-refs): project-context and progress keep only the context
+# needed plus refs to the project's authoritative documents; no second progress system. Checked for new entries
+# (_provenance); entries stored before keep parsing.
+CONTEXT_TYPES = frozenset({"project-context", "progress"})
+CONTEXT_BODY = 600
+MAX_REFS = 8
+# Owner condition 5 (2026-12-07, docs/pool.md#context): the work context an entry was learned in and holds for. A
+# search that passes its own context leaves out an entry whose declared field shares no value with it.
+CONTEXT_KEYS = ("stack", "language", "os", "project_kind", "task_kind")
+MAX_CONTEXT_VALUES = 8
+# Trust levels (owner decisions 2026-12-07, docs/pool.md#trust): provisional is a candidate, confirmed is the owner's
+# rule (not proof that it works), verified is proven by real use. trust and disputed are what readers use;
+# trust_base (the level the last approval gave), trust_prior (what a verified entry falls back to) and trust_after
+# (the feedback record that approval followed) let every write recompute them from the feedback log.
+TRUST = layout.TRUST_LEVELS
+TRUST_STATE = ("trust_base", "trust_prior", "trust_after")
+SYSTEM = {"proposed_at", "approved_at", "trust", "disputed", *TRUST_STATE}
+# Approvals that prove the owner acted. None is the in-process owner API (actor owner, no CLI); the CLI always names
+# its channel, and agent-cli, mcp, inbox and claude-code-hook cannot prove the owner acted.
+OWNER_CHANNELS = frozenset({"owner-cli", "owner-prompt", None})
+# Promotion and demotion (docs/pool.md#trust): attributable outcomes with evidence from this many distinct contexts.
+# Only the owner's own records (no channel field: owner-cli, or every record stored before agents could record
+# feedback) move the level; an agent's record (it names its channel) can only mark the entry disputed.
+TRUST_CONTEXTS = 2
+FEEDBACK_KEYS = frozenset({"event_id", "version", "context", "outcome", "why", "evidence", "attributable", "effect"})
 # What SECRET refuses, by kind, so feedback refusals can name the rule without echoing the text (FU-29).
 # A URL with user info also looks like an email address, so it is checked first.
 SECRET_KINDS = (
@@ -57,8 +84,8 @@ CHANNELS = frozenset({"owner-cli", "agent-cli", "owner-prompt", "mcp", "inbox", 
 RESERVED_EVENT_PREFIXES = {"cc-": "claude-code-hook", "ib-": "inbox", "undo-": None}
 # Canonical JSON bytes of one stored entry, feedback log and system timestamps included.
 ENTRY_LIMIT = 65536
-# Room kept for proposed_at and approved_at, which approval adds after a feedback log is fitted.
-SYSTEM_ROOM = 256
+# Room kept for the system fields (timestamps and trust state), which approval adds after a feedback log is fitted.
+SYSTEM_ROOM = 512
 # Characters that can hide text from the reviewer but not from a model: DEL and C1 controls, every format character
 # (Unicode category Cf: soft hyphen, zero-width marks, word joiners, bidirectional controls, the BOM and the tag
 # characters U+E0000-E007F that spell hidden ASCII), the combining grapheme joiner and the Hangul fillers.
@@ -98,7 +125,8 @@ AGENT_DIRECTIVE = re.compile(
 GATES = ("sensitive", "conflict", "external")
 # A revision that changes what the rule says or does goes to the owner (the title and a method's steps included);
 # why, evidence and provenance do not.
-RULE_FIELDS = ("title", "body", "method", "applies", "excludes", "scope", "type", "status")
+# refs is where a context entry sends the reader for the authority, so repointing it is a rule change too.
+RULE_FIELDS = ("title", "body", "method", "applies", "excludes", "context", "refs", "scope", "type", "status")
 
 
 def require(ok, message):
@@ -149,6 +177,10 @@ def string(value, name, *, empty=False, maximum=8192):
 
 def validate(entry, stored=False):
     require(isinstance(entry, dict), "entry must be an object")
+    # Proposers never set system fields; naming them beats the generic unknown-field refusal.
+    named = sorted(SYSTEM & set(entry))
+    require(stored or not named, f"{' and '.join(named)} {'is' if len(named) == 1 else 'are'} set by ClaudeX, "
+                                 f"never by a proposer; remove {'it' if len(named) == 1 else 'them'}")
     allowed = REQUIRED | OPTIONAL | ((SYSTEM | {"feedback"}) if stored else set())
     require(not set(entry) - allowed and REQUIRED <= set(entry), "unknown or missing entry fields")
     item = dict(entry)
@@ -165,6 +197,9 @@ def validate(entry, stored=False):
     for key in PROVENANCE:
         if key in item:
             item[key] = string(item[key], key, maximum=2048)
+    if "basis" in item:
+        require(isinstance(item["basis"], str) and item["basis"] in BASIS,
+                "unknown basis; use one of " + ", ".join(BASIS) + " (docs/pool.md#basis)")
     item.setdefault("status", "active")
     require(isinstance(item["status"], str) and item["status"] in STATES, "unknown status")
     item.setdefault("source_kind", "joint")
@@ -200,6 +235,13 @@ def validate(entry, stored=False):
         require(isinstance(ref["revision"], str) and REVISION.fullmatch(ref["revision"]), "pin the code commit")
         if "symbol" in ref:
             string(ref["symbol"], "symbol", maximum=200)
+    if "refs" in item:
+        refs = item["refs"]
+        require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS,
+                f"invalid refs; list 1-{MAX_REFS} authoritative documents (docs/pool.md#context-refs)")
+        item["refs"] = list(dict.fromkeys(reference(x) for x in refs))
+    if "context" in item:
+        item["context"] = work_context(item["context"])
     if "method" in item:
         require(isinstance(item["method"], dict) and set(item["method"]) == METHOD, "incomplete method")
         item["method"] = {k: string(v, k) for k, v in item["method"].items()}
@@ -207,16 +249,57 @@ def validate(entry, stored=False):
         if "feedback" in item:
             require(isinstance(item["feedback"], list), "invalid feedback log")
             for report in item["feedback"]:
-                require(isinstance(report, dict) and {"event_id", "version", "context", "outcome", "why", "evidence", "attributable", "effect"} == set(report)
-                        and report["effect"] in {"+", "-", "="} and report["outcome"] in {"pass", "error", "unknown", "inapplicable"},
+                require(isinstance(report, dict) and FEEDBACK_KEYS <= set(report) <= FEEDBACK_KEYS | {"channel"}
+                        and report["effect"] in {"+", "-", "="} and report["outcome"] in {"pass", "error", "unknown", "inapplicable"}
+                        and ("channel" not in report or report["channel"] in CHANNELS - OWNER_CHANNELS),
                         "invalid feedback record")
                 for field in ("event_id", "version", "context", "why", "evidence"):
                     string(report[field], field, empty=field == "evidence")
-        for k in SYSTEM:
+        for k in ("proposed_at", "approved_at"):
             string(item.get(k), k)
+        require(item.get("trust", "confirmed") in TRUST and item.get("trust_base", "confirmed") in TRUST
+                and item.get("trust_prior", "provisional") in TRUST[:2], "unknown trust tier")
+        if "trust_after" in item:
+            label(item["trust_after"], "trust_after")
+        require(item.get("disputed", True) is True, "invalid disputed flag")
     require(not SECRET.search(canonical(item)), "remove contact details or credential-like content")
     require(len(canonical(item).encode()) <= ENTRY_LIMIT, "entry exceeds 64 KiB")
     return item
+
+
+def work_context(value, keys=CONTEXT_KEYS):
+    """An entry's (or a search's) work context: some of keys, each 1-8 short labels such as pytest or windows."""
+    require(isinstance(value, dict) and value and set(value) <= set(keys),
+            "invalid context; use some of " + ", ".join(keys) + " (docs/pool.md#context)")
+    result = {}
+    for key in keys:
+        if key in value:
+            items = value[key]
+            require(isinstance(items, list) and 1 <= len(items) <= MAX_CONTEXT_VALUES,
+                    f"invalid context.{key}; list 1-{MAX_CONTEXT_VALUES} labels")
+            result[key] = list(dict.fromkeys(string(x, "context", maximum=60) for x in items))
+            require(not any(c in x for x in result[key] for c in "\n\t|"), f"invalid context.{key}")
+    return result
+
+
+def reference(value):
+    """One refs item: a project-relative path (a/b.md, optional #anchor) or a public https URL without user info or
+    query. The document stays the authority; the entry only points at it."""
+    text = string(value, "refs", maximum=512)
+    if text.startswith("https://"):
+        u = urlsplit(text)
+        require(u.hostname and not u.username and not u.password and not u.query and not re.search(r"\s", text)
+                and re.fullmatch(r"[\w.-]*", u.fragment),
+                "refs URL must be https without user info, query, spaces or a prose anchor")
+        return text
+    # Review finding 2026-12-07: a ref is a pointer, never prose; an anchor is a slug (letters, digits, . _ -). The
+    # path itself passes the sensitive gate like every text field (_texts_of).
+    path, _, anchor = text.partition("#")
+    require(re.fullmatch(r"[\w.-]*", anchor), "a refs anchor holds only letters, digits, '.', '_' and '-'")
+    require(path and not path.startswith("/") and "\\" not in path and ":" not in path and not re.search(r"[\n\t]", path)
+            and all(p not in ("", ".", "..") for p in path.split("/")),
+            "refs must be project-relative paths (no drive, .. or backslash) or https URLs")
+    return text
 
 
 def promotable(item):
@@ -378,6 +461,141 @@ def _find(repo, version, entry_id, hint):
     return result
 
 
+def trust(item):
+    """An entry's trust level (layout.trust_of reads entries stored before the levels)."""
+    return layout.trust_of(item)
+
+
+def basis(item):
+    """An entry's basis (layout.basis_of reads entries stored without one)."""
+    return layout.basis_of(item)
+
+
+def tiers(repo, scopes):
+    """Active entries at HEAD in the given scopes, counted per trust level, plus the disputed ones (hook-status)."""
+    counts = dict.fromkeys((*TRUST, "disputed"), 0)
+    version = _version(repo)
+    for _, text in _texts(repo, version, _files(repo, version)):
+        for item in parse_topic(text):
+            if item["status"] == "active" and item["scope"] in scopes:
+                counts[trust(item)] += 1
+                counts["disputed"] += bool(item.get("disputed"))
+    return counts
+
+
+def _state(item):
+    """The stored trust state (TRUST_STATE) of an entry; one stored before it reads its level as the base."""
+    if "trust_base" in item:
+        state = {"trust_base": item["trust_base"]}
+    else:
+        state = {"trust_base": trust(item)}
+    if state["trust_base"] == "verified":
+        state["trust_prior"] = item.get("trust_prior", "provisional")
+    if item.get("trust_after"):
+        state["trust_after"] = item["trust_after"]
+    return state
+
+
+def _approved_state(item):
+    """What approvals gave an entry (its base and fallback), leaving out where its feedback count starts."""
+    return {k: v for k, v in _state(item).items() if k != "trust_after"}
+
+
+def _authority(state):
+    """What the owner's approvals alone give: the base, or for a verified base the level it falls back to."""
+    return state.get("trust_prior", "provisional") if state["trust_base"] == "verified" else state["trust_base"]
+
+
+def _marker(item):
+    """A new approval counts only feedback recorded after it: the newest record so far marks the start."""
+    log = item.get("feedback", [])
+    return {"trust_after": log[-1]["event_id"]} if log else {}
+
+
+def _context_key(text):
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def evaluate(state, log):
+    """(level, disputed) from a trust state and the feedback log (docs/pool.md#trust).
+
+    Only records after trust_after count (all of them when rotation dropped it). Promotion to verified: attributable
+    passes with evidence (effect +) from TRUST_CONTEXTS distinct contexts with no attributable error after the
+    earliest of them. Demotion: as many errors (effect -) from distinct contexts after the promotion or approval;
+    verified falls back to the level before it, and the entry is marked disputed so the agent asks the owner. A
+    confirmed or provisional entry that keeps failing keeps its level and is marked disputed. One error alone
+    changes nothing; unknown and inapplicable outcomes count for neither."""
+    level = state["trust_base"]
+    prior = _authority(state)
+    ids = [r["event_id"] for r in log]
+    after = state.get("trust_after")
+    records = log[ids.index(after) + 1:] if after in ids else log
+    passes, errors, owner_errors, disputed = set(), set(), set(), False
+    for record in records:
+        key = _context_key(record["context"])
+        owner = "channel" not in record
+        if record["effect"] == "+":
+            # An agent's own pass never verifies: a host cannot promote what it proposed (G-03, C-02).
+            if owner:
+                passes.add(key)
+            if level != "verified" and len(passes) >= TRUST_CONTEXTS:
+                prior, level, disputed = level, "verified", False
+                passes, errors, owner_errors = set(), set(), set()
+        elif record["effect"] == "-":
+            passes = set()
+            errors.add(key)
+            if owner:
+                owner_errors.add(key)
+            if len(errors) >= TRUST_CONTEXTS:
+                # Flagged, never hidden: the agent asks the owner (search keeps a disputed rule in formal lookups).
+                disputed = True
+            if level == "verified" and len(owner_errors) >= TRUST_CONTEXTS:
+                level, errors, owner_errors = prior, set(), set()
+    return level, disputed
+
+
+def _settle_trust(item, row, context, current):
+    """Set the trust fields an applied write gives item; current is the stored entry it replaces (full, or None).
+
+    candidate/long-term: an owner channel's approval gives confirmed, auto-apply provisional (whatever the basis or
+    channel), a passing verifier receipt verified, except for an external method, which only real use verifies; a
+    gate-free revision keeps the state. confirm: the owner's confirmation. undo: the snapshot's state. Feedback, its
+    revert and disable keep the state; every write recomputes the level from the log (evaluate)."""
+    intent = row["intent"]
+    if intent == "undo":
+        state = dict(row["trust_state"]) if isinstance(row.get("trust_state"), dict) else (
+            _state(current) if current else {"trust_base": "provisional"})
+    elif intent == "confirm":
+        state = {"trust_base": "confirmed", **_marker(item)}
+    elif intent not in {"candidate", "long-term"}:
+        state = _state(current) if current else {"trust_base": "provisional"}
+        if intent == "feedback-revert" and current and state.get("trust_after") == row.get("reverts"):
+            # The record the last approval followed is reverted: the one before it marks the start instead.
+            ids = [r["event_id"] for r in current.get("feedback", [])]
+            del state["trust_after"]
+            if row["reverts"] in ids and ids.index(row["reverts"]):
+                state["trust_after"] = ids[ids.index(row["reverts"]) - 1]
+    else:
+        receipt = bool(row.get("verification")) and item.get("basis") != "external-method"
+        if row.get("auto") and current and not receipt:
+            state = _state(current)
+        else:
+            level = "confirmed" if not row.get("auto") and _channel(context) in OWNER_CHANNELS else "provisional"
+            if receipt:
+                kept = _authority(_state(current)) if current else "provisional"
+                state = {"trust_base": "verified", "trust_prior": max(level, kept, key=TRUST.index)}
+            else:
+                state = {"trust_base": level}
+            state.update(_marker(item))
+    for key in ("trust", "disputed", *TRUST_STATE):
+        item.pop(key, None)
+    item.update(state)
+    item["trust"], disputed = evaluate(state, item.get("feedback", []))
+    if disputed:
+        item["disputed"] = True
+    return item
+
+
 def _content(item):
     return {k: v for k, v in item.items() if k not in SYSTEM} if item else None
 
@@ -492,8 +710,9 @@ def _apply_prepared(repo, row, context):
     # and a logged commit HEAD never reaches is never shown.
     # Decision E: a candidate that passed every review gate applies as auto-apply; auto-promotion is the kind
     # older pools logged for receipt-backed promotions and stays readable.
-    kind = row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
-        "revert" if row["intent"] in {"disable", "undo"} else "auto-apply" if row.get("auto") else "approval")
+    # 2026-12-07 trust levels: an owner confirmation, and feedback that promotes or demotes, have their own kinds.
+    kind = row.get("trust_kind") or (row["intent"] if row["intent"] in {"feedback", "feedback-revert"} else (
+        "revert" if row["intent"] in {"disable", "undo"} else "auto-apply" if row.get("auto") else "approval"))
     detail = {"event_id": row["event_id"], "id": row["id"], **({"channel": row["channel"]} if row.get("channel") else {})}
     if current == row["base"]:
         require(gitstore.clean(repo), "working tree changed; preserve and review local edits")
@@ -530,7 +749,8 @@ def _approve(repo, row, context, review_digest):
     require(not row.get("conflict"), "the ID exists in another scope; rebase to a new ID")
     if row.get("remove"):
         return _remove(repo, row, context, view, review_digest)
-    if view["effective"] == row["entry"] and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"]):
+    if (not row.get("trust_only") and view["effective"] == row["entry"]
+            and _match(repo, view["current"], row["entry"], context)[0] == layout.destination(row["entry"])):
         # CORE-5: nothing would change, so record the decision without an empty commit.
         row.update(status="duplicate", version=view["current"], review_digest=review_digest, reviewed_at=now())
         _save(_record(repo, row["event_id"]), row)
@@ -555,11 +775,20 @@ def _approve(repo, row, context, review_digest):
         source = _find(repo, view["base"], source_id, "")
         require(source and source[1]["scope"] in {"global", item["scope"]},
                 f"derived_from names {source_id}, which is not an entry visible in scope {item['scope']}")
-    item["proposed_at"] = row["proposed_at"]
-    item["approved_at"] = now()
-    validate(item, stored=True)
     path = layout.destination(item)
     source = _find(repo, view["base"], item["id"], path)
+    item["proposed_at"] = row["proposed_at"]
+    item["approved_at"] = now()
+    before = trust(source[1]) if source else None
+    _settle_trust(item, row, context, source[1] if source else None)
+    if row["intent"] == "confirm":
+        row["trust_kind"] = "confirm"
+    elif before != "verified" and item["trust"] == "verified" and row["intent"] in {"feedback", "feedback-revert"}:
+        row["trust_kind"] = "verify"
+    elif before == "verified" and item["trust"] != "verified" and row["intent"] in {"feedback", "feedback-revert"}:
+        row["trust_kind"] = "demote"
+    row["applied_trust"] = [item["trust"], bool(item.get("disputed"))]
+    validate(item, stored=True)
     changes = {}
     if source and source[0] != path:
         # Design 2.6: the commit moves the entry out of the file it actually sits in, legacy memory/ included.
@@ -621,6 +850,8 @@ def _subject(row):
         return "Disable " + row["id"]
     if row["intent"] == "undo":
         return f"Undo {row['undoes'][:12]} on {row['id']}"
+    if row["intent"] == "confirm":
+        return "Confirm " + row["id"]
     return "Review memory " + row["id"]
 
 
@@ -641,7 +872,8 @@ def _texts_of(item):
     """Every free-text field of an entry, method fields included, for the sensitive gate."""
     texts = [item.get(k) for k in ("title", "body", "why", "applies", "excludes", "evidence", "background",
                                     "purpose", "source_ref")]
-    texts += list((item.get("method") or {}).values()) + list(item.get("tags", []))
+    texts += list((item.get("method") or {}).values()) + list(item.get("tags", [])) + list(item.get("refs", []))
+    texts += [x for values in (item.get("context") or {}).values() for x in values]
     return [unicodedata.normalize("NFKC", t) for t in texts if isinstance(t, str) and t]
 
 
@@ -666,6 +898,17 @@ def _gates(repo, version, row):
         gates.append("sensitive")
     conflict = bool(row.get("conflict"))
     if original and any(item.get(k) != original.get(k) for k in RULE_FIELDS):
+        conflict = True
+    # The stored entry as read: an entry stored without basis reads by layout.basis_of (review finding 2026-12-07).
+    # Rows saved before original_read existed fall back to the content alone, which reads as confirmed.
+    was = row.get("original_read") or ({"basis": basis(original), "trust": trust(original)} if original else None)
+    if original and item.get("basis", was["basis"]) != was["basis"]:
+        # Condition 1: what the entry rests on (an observed outcome, the owner's decision, an inference) is the
+        # owner's to change, like the rule itself.
+        conflict = True
+    if original and was["trust"] != "provisional" and set(item.get("tags", [])) - set(original.get("tags", [])):
+        # Tags are bilingual aliases weighted above the title: widening where a confirmed or verified rule matches
+        # is the owner's to decide, like its applicability.
         conflict = True
     if not conflict and (item.get("supersedes") or item["status"] == "active"):
         # A project entry meets global ones and its own scope; a global entry meets every scope's entries.
@@ -839,9 +1082,21 @@ def _provenance(item, original):
     if original is None:
         for key in PROVENANCE:
             require(key in item, f"missing {key}")
-        return
-    dropped = [key for key in (*PROVENANCE, "derived_from") if key in original and key not in item]
-    require(not dropped, f"keep {', '.join(dropped)} when revising; edit the text instead of removing it")
+        # Condition 1 (2026-12-07): say what the entry rests on.
+        require("basis" in item, "missing basis; set it to one of " + ", ".join(BASIS) + " (docs/pool.md#basis)")
+    else:
+        dropped = [key for key in (*PROVENANCE, "derived_from", "refs") if key in original and key not in item]
+        require(not dropped, f"keep {', '.join(dropped)} when revising; edit the text instead of removing it")
+    if item["type"] in CONTEXT_TYPES and (original is None or original["type"] not in CONTEXT_TYPES
+                                          or "refs" in original or "refs" in item):
+        # Condition 3: a new context entry (or one following the rule) points at the project's documents; one
+        # stored before the rule without refs can still be revised or disabled.
+        require("refs" in item, f"{item['type']} needs refs: list the project's authoritative documents (relative "
+                                "paths or https URLs); the project files stay the authority (docs/pool.md#context-refs)")
+        require(len(item["body"]) <= CONTEXT_BODY,
+                f"{item['type']} body holds at most {CONTEXT_BODY} characters of necessary context; point at the "
+                "project's documents with refs and propose reusable decisions or lessons as their own entries "
+                "(docs/pool.md#context-refs)")
 
 
 def _submit(repo, context, args):
@@ -868,6 +1123,10 @@ def _submit(repo, context, args):
             and gitstore.git(repo, "merge-base", base, version) == base, "invalid proposal base")
     found, hidden = _scoped_match(repo, base, item, context)
     original = _content(found[1]) if found else None
+    read = {"basis": basis(found[1]), "trust": trust(found[1])} if found else None
+    if original and "basis" in original and "basis" not in item:
+        # A revision that leaves basis out keeps the stored one; changing it is a conflict (_gates).
+        item["basis"] = original["basis"]
     _provenance(item, original)
     if original and original.get("feedback"):
         # CORE-8: fit the log here so the reviewed diff already shows any record a correction rotates out.
@@ -904,6 +1163,8 @@ def _submit(repo, context, args):
            "status": status, "intent": intent, "reviews": reviews, "base": base,
            "ambiguous": args.get("ambiguous", False), "fingerprint": fingerprint, "proposed_at": now(),
            "channel": _channel(context)}
+    if read:
+        row["original_read"] = read
     if status == "duplicate":
         row["version"] = version
         if duplicate_of:
@@ -962,6 +1223,9 @@ def _feedback(repo, context, args):
     score = {"pass": "+", "error": "-"}.get(outcome, "=") if evidence and attributable else "="
     feedback = {"event_id": event, "version": version, "context": task, "outcome": outcome,
                 "why": why, "evidence": evidence, "attributable": attributable, "effect": score}
+    if _channel(context) not in OWNER_CHANNELS:
+        # Review finding 2026-12-07: an agent's report is kept and shown, but never moves the level (evaluate).
+        feedback["channel"] = _channel(context)
     for previous in original.get("feedback", []):
         if previous["event_id"] == event:
             require(previous == feedback, "feedback event already has different evidence")
@@ -978,7 +1242,10 @@ def _feedback(repo, context, args):
             "feedback too long: with this record the entry would exceed 64 KiB; shorten why or evidence")
     # Feedback context becomes a search exclusion label, so it follows the candidate rule.
     require(not INVISIBLE.search(canonical(feedback)), "invisible or control character in feedback fields")
-    return _reviewed_write(repo, context, event, original, item, "feedback", fingerprint) | {"effect": score}
+    reply = _reviewed_write(repo, context, event, original, item, "feedback", fingerprint) | {"effect": score}
+    # The entry's trust after this record (docs/pool.md#trust): two passes may verify it, two errors dispute it.
+    level = _load(_record(repo, event)).get("applied_trust")
+    return reply | ({"trust": level[0], "disputed": level[1]} if level else {})
 
 
 def _without_feedback(item):
@@ -1037,6 +1304,8 @@ def _rebase(repo, row, context, args):
     else:
         require(revised["id"] == row["id"], "retain the stable ID when revising")
     if "entry" in args:
+        if effective and "basis" in effective and "basis" not in revised:
+            revised = dict(revised, basis=effective["basis"])
         _provenance(revised, effective)
     row.update(id=revised["id"], entry=_carry_feedback(row, revised, effective),
                base=preview["current"], original=effective, status="pending")
@@ -1138,18 +1407,65 @@ def _disable(repo, context, args):
                            fingerprint, revert_reason=why)
 
 
+def _trust_view(item):
+    """The stored trust fields of an entry, so a commit that changes only them (confirm) is a change too."""
+    return {k: item[k] for k in ("trust", "disputed", *TRUST_STATE) if k in item} if item else None
+
+
+def entry_digest(item):
+    """What review-plan shows for a provisional entry and confirm checks: its content without feedback."""
+    return digest(_without_feedback(_content(item)))
+
+
+def _confirm(repo, context, args):
+    """Owner condition 1: the owner confirms a provisional (or disputed) entry as a rule to follow, in its own commit.
+
+    Only an owner channel confirms (owner-cli, or owner-prompt through decide); confirmed is not verified. The digest
+    is the one review-plan showed, so the owner confirms the content they saw."""
+    require(isinstance(args, dict) and set(args) <= {"event_id", "id", "digest", "why"},
+            "confirm takes event_id, id, digest and why")
+    require(_channel(context) in OWNER_CHANNELS,
+            "only the owner confirms an entry: run confirm in your own terminal, or let the owner type 確認 N and "
+            "run decide (docs/pool.md#owner-choices)")
+    event = _event_id(args.get("event_id"), context)
+    entry_id = label(args.get("id"), "id")
+    shown = args.get("digest")
+    require(isinstance(shown, str) and shown, "digest missing; run review-plan and pass the entry's digest")
+    why = string(args.get("why", "owner confirmed"), "why", maximum=2048)
+    fingerprint = digest(["confirm", entry_id, shown])
+    if _record(repo, event).exists():
+        row = _event(repo, event, context)
+        require(row.get("intent") == "confirm" and row["fingerprint"] == fingerprint,
+                "event already used; use a new event ID")
+        return _resume(repo, row, context)
+    found = _find(repo, _version(repo), entry_id, "")
+    require(found and found[1]["scope"] in context.get("scopes", []), "entry not found in the allowed scopes")
+    stored = found[1]
+    require(stored["status"] == "active", "only an active entry can be confirmed")
+    require(entry_digest(stored) == shown, "the entry changed since it was shown; run review-plan again")
+    require(trust(stored) != "verified" and (trust(stored) == "provisional" or stored.get("disputed")),
+            "the entry is already confirmed or verified")
+    original = _content(stored)
+    reply = _reviewed_write(repo, context, event, original, dict(original), "confirm", fingerprint, trust_only=True,
+                            review_reason=why)
+    return reply | {"trust": "confirmed"}
+
+
 def _changed(repo, parent, commit):
-    """[(id, before, after)] for every entry whose content differs between two commits."""
+    """[(id, before, after)] full stored entries, for every entry whose content or trust differs between commits."""
     def entries(version):
         found = {}
         for _, text in _texts(repo, version, _files(repo, version)):
             for item in parse_topic(text):
                 require(item["id"] not in found, "duplicate stable ID in committed data")
-                found[item["id"]] = _content(item)
+                found[item["id"]] = item
         return found
     before, after = entries(parent), entries(commit)
-    return [(key, before.get(key), after.get(key)) for key in sorted({*before, *after})
-            if before.get(key) != after.get(key)]
+
+    def key(item):
+        return (_content(item), _trust_view(item)) if item else None
+    return [(k, before.get(k), after.get(k)) for k in sorted({*before, *after})
+            if key(before.get(k)) != key(after.get(k))]
 
 
 def _undone_since(repo, row):
@@ -1203,15 +1519,22 @@ def _undo(repo, context, args):
     changed = _changed(repo, parents[0], commit)
     require(changed, "that commit changes no entry")
     require(len(changed) == 1, "that commit changes more than one entry; use revert-preview to restore a whole snapshot")
-    entry_id, before, after = changed[0]
-    require(all(e["scope"] in scopes for e in (before, after) if e), "entry not found in the allowed scopes")
-    require(not (before and after and _without_feedback(before) == _without_feedback(after)),
+    entry_id, before_full, after_full = changed[0]
+    require(all(e["scope"] in scopes for e in (before_full, after_full) if e), "entry not found in the allowed scopes")
+    before, after = _content(before_full), _content(after_full)
+    # A commit that changed only the trust fields (a confirm) is undone by restoring the snapshot's trust state.
+    trust_only = before is not None and before == after
+    require(trust_only or not (before and after and _without_feedback(before) == _without_feedback(after)),
             "that commit changed only feedback; use feedback-revert with the feedback event_id")
     found = _find(repo, version, entry_id, "")
     current = _content(found[1]) if found else None
     require(not current or current["scope"] in scopes, "entry not found in the allowed scopes")
+    # A later confirm, receipt verification or other change of the trust state counts as a later change too
+    # (review finding 2026-12-07: undoing an earlier revision must not drop the owner's later confirm).
     require((current is None) == (after is None)
-            and (after is None or _without_feedback(current) == _without_feedback(after)),
+            and (after is None or _without_feedback(current) == _without_feedback(after))
+            and (after is None or _approved_state(found[1]) == _approved_state(after_full))
+            and (not trust_only or _state(found[1]) == _state(after_full)),
             "the entry changed after that commit; undo the later change first")
     fingerprint = digest(["undo", commit])
     if before is None:
@@ -1222,7 +1545,18 @@ def _undo(repo, context, args):
         # Feedback recorded since is kept; feedback-revert removes a record.
         item = _without_feedback(before) | ({"feedback": current["feedback"]} if current.get("feedback") else {})
         item = _rotate(item, limit=ENTRY_LIMIT - SYSTEM_ROOM)
-    return _reviewed_write(repo, context, key, current, item, "undo", fingerprint, undoes=commit, revert_reason=why)
+    # The entry gets back the trust state it had in that snapshot; its level is recomputed with the feedback kept.
+    state = _state(before_full)
+    earlier = {r["event_id"] for r in before_full.get("feedback", [])}
+    kept = item.get("feedback", [])
+    if not trust_only and any(r["event_id"] not in earlier for r in kept):
+        # Review finding 2026-12-07: feedback recorded against the content being undone never counts for the
+        # restored content. Keep the level the snapshot had and count only feedback recorded from now on.
+        level = trust(before_full)
+        state = {"trust_base": level, **({"trust_prior": _authority(_state(before_full))} if level == "verified" else {}),
+                 "trust_after": kept[-1]["event_id"]}
+    return _reviewed_write(repo, context, key, current, item, "undo", fingerprint, undoes=commit, revert_reason=why,
+                           trust_state=state, **({"trust_only": True} if trust_only else {}))
 
 
 def _listed(row, context):
@@ -1280,6 +1614,32 @@ def _card(repo, row, context):
     return _shown(card)
 
 
+# At most this many provisional entries are listed for confirmation at once; numbers stay within 999.
+PROVISIONAL_LIMIT = 50
+
+
+def _provisional(repo, context, gated):
+    """Active provisional or disputed (not verified) entries in the caller's scopes, disputed first, then newest,
+    numbered from gated + 1 (docs/pool.md#owner-choices)."""
+    version, found = _version(repo), []
+    for path, text in _texts(repo, version, _files(repo, version)):
+        for item in parse_topic(text):
+            level = trust(item)
+            if (item["status"] == "active" and item["scope"] in context.get("scopes", []) and level != "verified"
+                    and (level == "provisional" or item.get("disputed"))):
+                found.append((path, item))
+    found.sort(key=lambda pair: pair[1]["id"])
+    found.sort(key=lambda pair: pair[1]["approved_at"], reverse=True)
+    found.sort(key=lambda pair: not pair[1].get("disputed"))
+    room = max(0, min(PROVISIONAL_LIMIT, 999 - gated))
+    return [_shown({"n": gated + n, "id": item["id"], "title": item["title"], "scope": item["scope"],
+                    "type": item["type"], "basis": basis(item), "trust": trust(item),
+                    "disputed": bool(item.get("disputed")), "path": path, "summary": item["body"][:240],
+                    "evidence": item["evidence"][:160], "changed_at": item["approved_at"],
+                    "digest": entry_digest(item)})
+            for n, (path, item) in enumerate(found[:room], 1)]
+
+
 def _review_plan(repo, context):
     """Pending candidates grouped by session, topic and entry, with the commits made around ClaudeX (design 4.5)."""
     groups = {}
@@ -1288,11 +1648,16 @@ def _review_plan(repo, context):
         if row["status"] == "pending" and "original" in row and _listed(row, context):
             groups.setdefault((_session(row), row["entry"]["topic"], row["id"]), []).append(row)
     order = sorted(groups, key=lambda key: (key[0] is not None, key[0] or "", key[1], key[2]))
+    listed = [{"session": key[0], "topic": key[1], "id": key[2],
+               "candidates": [_card(repo, row, context) for row in
+                              sorted(groups[key], key=lambda r: (r["proposed_at"], r["event_id"]))]}
+              for key in order]
+    gated = sum(1 for group in listed for card in group["candidates"] if card.get("gates"))
     return {"version": _version(repo),
-            "groups": [{"session": key[0], "topic": key[1], "id": key[2],
-                        "candidates": [_card(repo, row, context) for row in
-                                       sorted(groups[key], key=lambda r: (r["proposed_at"], r["event_id"]))]}
-                       for key in order],
+            "groups": listed,
+            # 2026-12-07: entries the owner may confirm (確認 N), numbered after the gated cards so a number never
+            # means both (owner.decide).
+            "provisional": _provisional(repo, context, gated),
             "unlisted_commits": gitstore.unlisted_commits(repo),
             "auto_promotions": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-promotion"],
             "auto_applied": [row for row in gitstore.commit_log(repo) if row["kind"] == "auto-apply"][-20:]}
@@ -1371,7 +1736,9 @@ READS = frozenset({"pending", "review-plan", "preview", "feedback-list"})
 
 def dispatch(action, repo, context, args):
     require(isinstance(args, dict) and isinstance(context, dict), "object required")
-    require(context.get("actor") == "owner" or (context.get("actor") == "host" and action in {"propose", "settle"}),
+    # 2026-12-07: hosts (the MCP feedback tool) record outcomes too; feedback never approves or confirms anything.
+    require(context.get("actor") == "owner" or (context.get("actor") == "host"
+                                                 and action in {"propose", "settle", "feedback"}),
             "owner review required")
     repo = gitstore.require_memory(Path(repo))
     with gitstore.lock(repo, min(context.get("lock_wait", gitstore.LOCK_WAIT), gitstore.LOCK_WAIT_MAX)):
@@ -1436,6 +1803,8 @@ def _dispatch(action, repo, context, args):
         return {"id": entry_id, "status": "authorized", "scope": found[1]["scope"]}
     if action == "feedback":
         return _feedback(repo, context, args)
+    if action == "confirm":
+        return _confirm(repo, context, args)
     if action == "disable":
         return _disable(repo, context, args)
     if action == "undo":

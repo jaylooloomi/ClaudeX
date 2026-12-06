@@ -43,12 +43,14 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 | --- | --- |
 | 「記下來」「把這段對話記進記憶」 | 整理成 1–3 筆經驗送出，大多直接生效，不用你做任何事 |
 | 「把以前的對話沉澱成經驗」 | 列出你以前的對話讓你挑，讀完整理成 2–5 筆經驗送出 |
-| 「有什麼待審」「審查」 | 只列出命中審查關卡的幾筆，編號說明並給建議；你打「第 1 筆核准，第 2 筆退回」，它再套用 |
+| 「有什麼待審」「審查」 | 只列出命中審查關卡的幾筆，編號說明並給建議；你打「第 1 筆核准，第 2 筆退回」，它再套用。暫定條目接在後面編號，你打「確認 3」就轉成你的規則 |
 | 「同步記憶」 | 生效後本來就會自動推送；它會檢查推送狀態，必要時替你推一次。第一次會先帶你設好私有遠端（這一步要你貼一行） |
 | 「上次怎麼做的」「記憶裡有沒有…」 | 直接回答，附條目 ID 和版本；查不到就說沒有 |
 | 「ClaudeX 有在跑嗎」「停用這條」「剛剛那條不要」「回到上週那版」 | 檢查狀態給一行結論；停用、撤銷照你的話做，整個記憶庫回到舊版前會先讓你確認 |
 
 一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
+
+**依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證（由你自己回報或驗證者收據；Claude 自報的結果只能標有爭議，不會升級）。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
 
 匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級仍由你貼上執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
 
@@ -96,7 +98,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 
 | 欄位 | 看到什麼 | 意思 |
 | --- | --- | --- |
-| `work.gates` | `few-tools`、`no-outcome` 的次數 | 那段工作太短，或沒有「改檔＋檢查通過」，所以不提煉 |
+| `work.gates` | `few-tools`、`no-outcome` 的次數 | 那段工作太短，或沒有「改檔＋檢查通過」，也沒有明確的失敗，所以不提煉；明確的失敗會提煉成教訓 |
 | `work.gates` | `no-handoff-value` | 交接時沒有值得接手的進度 |
 | `work.queue.count` | 大於 0 | 有工作在等排程任務提煉 |
 | `events.UserPromptSubmit.codes` | `skip-machine`、`skip-headless` | 訊息不是你親自輸入的（Agent 代送或 `claude -p`） |

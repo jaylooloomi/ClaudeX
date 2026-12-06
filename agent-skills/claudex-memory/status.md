@@ -18,12 +18,13 @@
 | `pool.available` 是 `false` | 讀不到記憶庫 | 照實說，請擁有者檢查 `pool.path` |
 | `events` 沒有最近的紀錄 | hooks 沒觸發 | 確認會話是在允許清單的專案資料夾開的新會話 |
 | `events.UserPromptSubmit.codes` 有 `skip-machine`、`skip-headless` | 那則訊息不是擁有者親手輸入的（Agent 代送或 `claude -p`） | 長期指示和交接只認擁有者親手打的字 |
-| `work.gates` 有 `few-tools`、`no-outcome` | 那段工作太短，或沒有「改檔＋檢查通過」 | 不是錯誤；想留下來就說「記下來」 |
+| `work.gates` 有 `few-tools`、`no-outcome` | 那段工作太短，或沒有「改檔＋檢查通過」，也沒有明確的失敗（檢查最後失敗、改了又還原、明說放棄） | 不是錯誤；想留下來就說「記下來」 |
 | `work.gates` 有 `no-handoff-value` | 交接時沒有值得接手的進度 | 不是錯誤 |
 | `work.queue.count` 大於 0 | 在等排程提煉 | 等每小時的排程，或擁有者在排程任務頁對「ClaudeX 排程提煉」按「立即執行」 |
 | `pending.gated` 大於 0 | 有候選命中審查關卡，等擁有者決定 | 說「審查」（見 [review.md](review.md)） |
 | `pending.incomplete` 大於 0 | 有送出的草稿還缺欄位 | 送件的 Agent 補齊後用新的 `event_id` 重送；不用擁有者處理 |
 | `auto_applied.latest` | 最近直接生效的條目 | 擁有者覺得哪條不對，照第 3、4 節停用或撤銷 |
+| `trust` | 範圍內 active 條目依信任層級計數：`provisional`（暫定候選）、`confirmed`（擁有者的規則）、`verified`（實際使用證明有效），另列 `disputed`（有爭議） | 暫定的多是正常的；擁有者想轉正時說「審查」，照 [review.md](review.md) 第 2.5 節；`disputed` 大於 0 時告訴擁有者有規則最近失敗過 |
 | `push.due` 是 `true` | 有 commit 還沒推上 GitHub | 你照 [sync.md](sync.md) 第 0 節跑 `sync-due` |
 | `version.mismatch` 是 `true` | Claude Code 版本和安裝時核對的不同 | 只是提醒，仍會擷取 |
 | `blocked_captures`、`inbox.errors`、`inbox.quarantined`、`unlisted_commits` 不是空的 | 有擷取被擋、inbox 檔有錯、或記憶庫有不是 ClaudeX 做的 commit | 照內容說明，不要自己修 |

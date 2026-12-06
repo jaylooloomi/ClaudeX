@@ -227,7 +227,7 @@ class SkillFlowTest(unittest.TestCase):
                  "why": "反斜線要跳脫，漏掉時找不到檔案。", "applies": "在 Windows 上寫指令或 JSON",
                  "excludes": "", "source_ref": "conversation-2026-12-06", "evidence": "改成正斜線後指令成功",
                  "domains": ["engineering"], "source_kind": "agent",
-                 "background": "在 Windows 上用 Git Bash 執行含路徑的指令", "purpose": "讓指令在各種殼層都找得到檔案"}
+                 "background": "在 Windows 上用 Git Bash 執行含路徑的指令", "basis": "observed", "purpose": "讓指令在各種殼層都找得到檔案"}
         # Decision E: the conversation's lesson applies at once; a web page's advice waits behind the external gate.
         guide = dict(entry, id="windows-quoting-guide", topic="windows-quoting", title="引號包住含空白的路徑",
                      body="含空白的路徑要用引號包起來。", source_kind="external", source_ref="public-shell-guide",

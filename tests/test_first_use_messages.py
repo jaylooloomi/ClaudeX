@@ -15,7 +15,7 @@ ENTRY = {
     "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
     "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
     "evidence": "synthetic output existence check",
-    "background": "A synthetic delivery run", "purpose": "Catch missing artifacts before delivery",
+    "background": "A synthetic delivery run", "basis": "observed", "purpose": "Catch missing artifacts before delivery",
 }
 
 

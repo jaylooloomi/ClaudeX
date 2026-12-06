@@ -22,7 +22,7 @@ ENTRY = {
     "title": "Check artifact", "body": "Confirm the output exists.", "why": "Catch missing files",
     "source_ref": "synthetic-file-test", "applies": "delivery", "excludes": "draft",
     "evidence": "synthetic output existence check",
-    "background": "A synthetic delivery run", "purpose": "Catch missing artifacts before delivery",
+    "background": "A synthetic delivery run", "basis": "observed", "purpose": "Catch missing artifacts before delivery",
 }
 
 
@@ -79,7 +79,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(frames[0]["error"]["code"], -32700)
         self.assertEqual(frames[1]["error"]["code"], -32002)
         self.assertEqual(frames[2]["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual({t["name"] for t in frames[3]["result"]["tools"]}, {"search", "get", "propose"})
+        self.assertEqual({t["name"] for t in frames[3]["result"]["tools"]}, {"search", "get", "propose", "feedback"})
         self.assertFalse(frames[4]["result"]["isError"])
         # Decision E: the proposal hits no review gate, so it applied at once and the next search finds it.
         approved = json.loads(frames[4]["result"]["content"][0]["text"])["data"]
@@ -271,10 +271,12 @@ class InterfaceTests(unittest.TestCase):
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
                                          "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
-                                         "import", "sync", "settle", "revert", "disable", "undo", "decide"})
-        # Deciding a gated candidate stays the owner's own.
+                                         "import", "sync", "settle", "revert", "disable", "undo", "decide",
+                                         "feedback"})
+        # Deciding a gated candidate and confirming an entry stay the owner's own; 2026-12-07: the agent records
+        # feedback, which never approves or confirms.
         self.assertTrue({"approve", "return", "reject", "review", "rebase", "authorize", "remote-set", "init",
-                         "connect", "feedback", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
+                         "connect", "confirm", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)

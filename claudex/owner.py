@@ -23,8 +23,12 @@ import time
 from . import distill, hook, pool, session, worker
 
 WINDOW = 600
-ACTIONS = ("approve", "return", "reject", "skip")
+ACTIONS = ("approve", "return", "reject", "skip", "confirm")
+# Verbs for gated cards; confirm applies to the provisional entries review-plan numbers after them (2026-12-07).
+CARD_ACTIONS = ("approve", "return", "reject")
 LIMIT = 50
+# A number's map value for a provisional entry: this prefix and the entry ID, then the entry digest.
+ENTRY = "entry:"
 
 
 def _key(text):
@@ -102,14 +106,20 @@ def _save(path, data):
 def decide(config_path, args, repo=None, env=None, now=None, **sources):
     """Apply the owner's typed choices to the gated cards the agent showed (shown, in review-plan order)."""
     env = os.environ if env is None else env
-    pool.require(set(args) <= {"config", "version", "shown"}, "decide takes version and shown only; the owner's "
-                 "words decide, so no verdict or why is accepted")
-    version, shown = args.get("version"), args.get("shown")
+    pool.require(set(args) <= {"config", "version", "shown", "provisional"}, "decide takes version, shown and "
+                 "provisional only; the owner's words decide, so no verdict or why is accepted")
+    version, shown, entries = args.get("version"), args.get("shown"), args.get("provisional")
     pool.require(isinstance(version, str) and version, "give the review-plan version the owner saw")
-    pool.require(isinstance(shown, list) and 0 < len(shown) <= 1000 and len(set(map(str, shown))) == len(shown),
-                 "give shown: the gated event IDs in the numbered order shown to the owner")
+    pool.require(isinstance(shown, list) and len(shown) <= 1000 and len(set(map(str, shown))) == len(shown)
+                 and (shown or entries), "give shown: the gated event IDs in the numbered order shown to the owner")
     for event in shown:
         pool.label(event, "event_id")
+    # 2026-12-07: the provisional entry IDs shown after the gated cards, in review-plan's numbered order.
+    pool.require(entries is None or (isinstance(entries, list) and len(entries) <= pool.PROVISIONAL_LIMIT
+                                     and len(set(map(str, entries))) == len(entries)),
+                 "give provisional: the provisional entry IDs in the numbered order shown to the owner")
+    for ident in entries or []:
+        pool.label(ident, "id")
     config = worker.load(config_path)
     if repo is not None:
         pool.require(os.path.normcase(os.path.realpath(repo)) == os.path.normcase(os.path.realpath(config["repo"])),
@@ -131,39 +141,76 @@ def decide(config_path, args, repo=None, env=None, now=None, **sources):
     context = {"actor": "owner", "channel": "owner-prompt", "scopes": scopes(config)}
     plan = pool.dispatch("review-plan", config["repo"], context, {})
     cards = [card for group in plan["groups"] for card in group["candidates"] if card.get("gates")]
-    if plan["version"] != version or [c["event_id"] for c in cards] != shown:
+    listed = plan.get("provisional", [])
+    confirming = any(c[1] == "confirm" for c in todo)
+    if (plan["version"] != version or [c["event_id"] for c in cards] != shown
+            or (entries is not None and [p["id"] for p in listed] != entries)):
         return {"status": "stale", "ok": False, "version": plan["version"],
-                "reason": "the gated cards changed since they were shown; run review-plan, show them again, "
-                          "and ask the owner"}
+                "reason": "the gated cards or provisional entries changed since they were shown; run review-plan, "
+                          "show them again, and ask the owner"}
+    pool.require(entries is not None or not confirming,
+                 "the owner typed 確認: give provisional, the provisional entry IDs shown, with version and shown")
     numbers = data.get("map")
     if numbers is None:
         # The first decide: every card must be older than the owner's prompt, so the numbers mean what the owner saw.
-        if any(_stamp(c.get("changed_at")) > data["at"] for c in cards):
+        shown_entries = listed if entries is not None else []
+        if any(_stamp(c.get("changed_at")) > data["at"] for c in [*cards, *shown_entries]):
             return {"status": "stale", "ok": False, "version": plan["version"],
-                    "reason": "a gated card was proposed or changed after the owner typed; run review-plan, show "
-                              "the cards again, and ask the owner"}
-        numbers = data["map"] = {str(n): [c["event_id"], c["review_digest"]] for n, c in enumerate(cards, 1)}
+                    "reason": "a gated card or provisional entry was proposed or changed after the owner typed; run "
+                              "review-plan, show them again, and ask the owner"}
+        numbers = {str(n): [c["event_id"], c["review_digest"]] for n, c in enumerate(cards, 1)}
+        # review-plan numbers provisional entries after the gated cards, so a number never means both.
+        numbers.update({str(p["n"]): [ENTRY + p["id"], p["digest"]] for p in shown_entries})
+        data["map"] = numbers
         _save(path, data)
-    waiting = {c["event_id"] for c in cards}
+    waiting = {c["event_id"] for c in cards} | {ENTRY + p["id"] for p in listed}
     why = f"擁有者在對話中決定（prompt {_key(data['prompt'])}）"
     chosen = {c[0]: c[1] for c in todo if c[0] != "all"}
     every = next((c[1] for c in todo if c[0] == "all"), None)
     picks, results = [], []
     for n in sorted(chosen):
+        target = numbers.get(str(n), [""])[0]
         if str(n) not in numbers:
-            results.append({"n": n, "status": "error", "error": f"there is no gated card {n}"})
-        elif numbers[str(n)][0] not in waiting:
-            results.append({"n": n, "status": "error", "event_id": numbers[str(n)][0],
-                            "error": f"gated card {n} is no longer waiting for review"})
+            results.append({"n": n, "status": "error", "error": f"there is no gated card {n}" if entries is None
+                            else f"there is no gated card or provisional entry {n}"})
+        elif target not in waiting:
+            results.append({"n": n, "status": "error", "event_id": target,
+                            "error": f"{n} is no longer waiting for review or confirmation"})
+        elif target.startswith(ENTRY) and chosen[n] in CARD_ACTIONS:
+            results.append({"n": n, "status": "error", "id": target[len(ENTRY):],
+                            "error": f"{n} is a provisional entry, already applied; the owner confirms it with 確認 {n}"})
+        elif not target.startswith(ENTRY) and chosen[n] == "confirm":
+            results.append({"n": n, "status": "error", "event_id": target,
+                            "error": f"{n} is a gated card; the owner decides it with 核准, 退回 or 拒絕"})
         else:
             picks.append((n, chosen[n]))
     if every:
+        # 全部確認 confirms every provisional entry shown; 全部核准 and the others decide every gated card.
         picks += [(int(n), every) for n in sorted(numbers, key=int) if int(n) not in chosen and n not in used
-                  and numbers[n][0] in waiting]
+                  and numbers[n][0] in waiting and numbers[n][0].startswith(ENTRY) == (every == "confirm")]
     decisions = [{"event_id": numbers[str(n)][0], "decision": action, "digest": numbers[str(n)][1], "why": why}
-                 for n, action in picks]
+                 for n, action in picks if not numbers[str(n)][0].startswith(ENTRY)]
     reply = pool.dispatch("review", config["repo"], context, {"decisions": decisions}) if decisions else {}
     by_event = {r["event_id"]: r for r in reply.get("results", [])}
+    for n, action in picks:
+        target, shown_digest = numbers[str(n)]
+        if not target.startswith(ENTRY):
+            continue
+        if action == "skip":
+            by_event[target] = {"event_id": target, "status": "skipped"}
+            continue
+        try:
+            confirmed = pool.dispatch("confirm", config["repo"], context, {
+                # One event per prompt, entry and shown content, so a retry resumes the same confirmation.
+                "event_id": f"confirm-{_key(data['prompt'] + target + shown_digest)}", "id": target[len(ENTRY):],
+                "digest": shown_digest, "why": why})
+            by_event[target] = {"id": target[len(ENTRY):], "status": confirmed["status"],
+                                "version": confirmed.get("version"), "trust": confirmed.get("trust", "confirmed")}
+            if confirmed.get("push"):
+                reply["push"] = confirmed["push"]
+            reply["version"] = confirmed.get("version", reply.get("version"))
+        except (ValueError, OSError) as exc:
+            by_event[target] = {"id": target[len(ENTRY):], "status": "error", "error": str(exc).split("\n")[0]}
     done = set()
     for n, action in picks:
         row = by_event[numbers[str(n)][0]]

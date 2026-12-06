@@ -14,7 +14,7 @@ def entry(ident, kind, topic, domains, **changes):
     return dict(dict(id=ident, topic=topic, type=kind, scope="global", domains=domains,
                      title="Synthetic " + ident, body="Synthetic body for " + ident + " deliveries.",
                      source_ref="fixture", why="cross-line check", applies="synthetic pools", excludes="",
-                     evidence="fixture run", background="synthetic pool setup", purpose="cross-line delivery"),
+                     evidence="fixture run", background="synthetic pool setup", basis="observed", purpose="cross-line delivery"),
                 **changes)
 
 

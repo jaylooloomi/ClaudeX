@@ -22,7 +22,7 @@ def entry(id, scope, **changes):
     return dict(dict(id=id, topic="delivery", type="acceptance", scope=scope, title=f"Check {id}",
                      body=f"Confirm the {id} artifact exists.", why="Catch missing files", source_ref="synthetic",
                      applies="delivery", excludes="draft", evidence="synthetic check",
-                     background="A synthetic delivery run", purpose="Catch missing artifacts"), **changes)
+                     background="A synthetic delivery run", basis="observed", purpose="Catch missing artifacts"), **changes)
 
 
 def request(request_id, method, params):
@@ -92,6 +92,34 @@ class McpScopeTests(unittest.TestCase):
     def found(self, result):
         return sorted(r["id"] for r in json.loads(result["content"][0]["text"])["data"]["results"])
 
+    def test_feedback_tool_records_outcomes_in_the_resolved_scopes_but_never_verifies(self):
+        # 2026-12-07: hosts record how an entry worked out. Review 2026-12-07: a host's own passes, even from two
+        # contexts, never verify (G-03); the record names its channel. The project scope is resolved per call.
+        live, text = self.open()
+        self.assertIn("feedback", text)
+        version = repository.head(self.repo)
+
+        def feedback(n, ident, context, **changes):
+            args = dict(event_id=f"mcp-fb-{n}", id=ident, version=version, context=context, outcome="pass",
+                        why="followed it", evidence="artifact present", attributable=True) | changes
+            reply = self.call(live, "feedback", args, n + 10)
+            return reply if reply["isError"] else json.loads(reply["content"][0]["text"])["data"]
+        self.assertEqual(feedback(1, "artifact-1", "nightly delivery")["trust"], "provisional")
+        self.assertEqual(feedback(2, "artifact-1", "release delivery")["trust"], "provisional")
+        found = json.loads(self.call(live, "get", {"id": "artifact-1"}, 30)["content"][0]["text"])["data"]["entry"]
+        self.assertEqual((found["trust"], found["basis"]), ("provisional", "observed"))
+        self.assertEqual({r["channel"] for r in found["feedback"]}, {"mcp"})
+        # Outside the project only global is visible; an unknown outcome is refused by the schema.
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.other)}
+        self.assertTrue(feedback(3, "artifact-1", "elsewhere")["isError"])
+        self.assertTrue(feedback(4, "artifact-0", "elsewhere", outcome="great")["isError"])
+        self.assertEqual(feedback(5, "artifact-0", "elsewhere")["status"], "approved")
+        # A read-only server lists no feedback tool and refuses a call to it.
+        reader, text = self.open(read_only=True)
+        self.assertNotIn("feedback", {t["name"] for t in reader.receive(request(9, "tools/list", {}))["result"]["tools"]})
+        refused = reader.receive(request(10, "tools/call", {"name": "feedback", "arguments": {}}))
+        self.assertEqual(refused["error"]["message"], "unknown tool")
+
     def test_each_call_resolves_the_project_and_outside_reads_global_only(self):
         live, _ = self.open()
         self.assertEqual(self.found(self.call(live, "search", {"query": "artifact"})), ["artifact-0", "artifact-1"])
@@ -131,7 +159,7 @@ class McpScopeTests(unittest.TestCase):
         self.config.write_text("{broken", encoding="utf-8")
         self.assertEqual(self.call(live, "search", {"query": "artifact"})["content"][0]["text"], mcp.NOT_ENABLED)
         self.assertEqual({t["name"] for t in live.receive(request(9, "tools/list", {}))["result"]["tools"]},
-                         {"search", "get", "propose"})
+                         {"search", "get", "propose", "feedback"})
 
     def test_an_applied_proposal_is_pushed_by_a_detached_child_after_the_reply(self):
         # Decision E: propose only queues the push; a detached sync-due child pushes after the request returns.
@@ -230,7 +258,7 @@ class McpScopeTests(unittest.TestCase):
                                request(3, "tools/call", {"name": "search", "arguments": {"query": "artifact"}}),
                                request(4, "nope", {}), 7, INITIALIZE])
         self.assertEqual([r["id"] for r in replies], [2, 3, 4, None, 1])
-        self.assertEqual({t["name"] for t in replies[0]["result"]["tools"]}, {"search", "get", "propose"})
+        self.assertEqual({t["name"] for t in replies[0]["result"]["tools"]}, {"search", "get", "propose", "feedback"})
         self.assertEqual(self.found(replies[1]["result"]), ["artifact-0"])
         self.assertEqual([r["error"]["code"] for r in replies[2:]], [-32601, -32600, -32600])
         self.assertIsNone(live.handle([{"jsonrpc": "2.0", "method": "notifications/x"}]))

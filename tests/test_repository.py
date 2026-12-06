@@ -525,7 +525,7 @@ class MemoryGitTests(GitFixture):
         owner = {"actor": "owner", "scopes": ["global"]}
         item = {k: v for k, v in stored("gate", "acceptance").items()
                 if k not in {"approved_at", "proposed_at", "status", "source_kind", "tags", "links"}}
-        item.update(background="synthetic gate check", purpose="product checks cover the origin")
+        item.update(background="synthetic gate check", basis="observed", purpose="product checks cover the origin")
         # Decision E: the entry applies at once.
         self.assertEqual(pool.dispatch("propose", self.one, owner, {"event_id": "gate", "entry": item})["status"],
                          "approved")
@@ -626,7 +626,7 @@ class PushDueTests(GitFixture):
         self.online()
         item = {"id": "cli-push", "topic": "delivery", "type": "lesson", "scope": "global", "title": "CLI push",
                 "body": "Synthetic body.", "why": "fixture", "source_ref": "synthetic", "applies": "fixture",
-                "excludes": "", "evidence": "fixture", "background": "a synthetic run", "purpose": "test the push"}
+                "excludes": "", "evidence": "fixture", "background": "a synthetic run", "basis": "observed", "purpose": "test the push"}
         proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.one), "propose", "--json",
                                json.dumps({"event_id": "cli-push", "entry": item})],
                               cwd=r.PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=120)

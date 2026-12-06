@@ -29,7 +29,8 @@ ANSWERS = {
                                          domains=[], title="Commit messages in English",
                                          body="Write every commit message in English.",
                                          why="The owner asked for it as a standing rule.", applies="all commits",
-                                         excludes="", evidence_note="Stated by the owner."),
+                                         excludes="", evidence_note="Stated by the owner.",
+                                         basis="owner-decision"),
 }
 BODY = """
 kind = next(line.split(":", 1)[1].strip() for line in stdin.splitlines() if line.startswith("Job kind:"))
@@ -176,6 +177,8 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(report["pending"], {"total": waiting, "claude-code-hook": waiting, "gated": waiting,
                                              "incomplete": 0, "apply_failed": 0})
         self.assertEqual(report["auto_applied"]["total"], 3 - waiting)
+        # Trust levels: every capture that applied at once is provisional until confirmed or verified.
+        self.assertEqual(report["trust"], {"provisional": 3 - waiting, "confirmed": 0, "verified": 0, "disputed": 0})
         self.assertEqual((report["work"]["blocked"], report["work"]["failures"], report["work"]["outbox"]), (None, 0, 0))
         self.assertEqual(report["ledger"], {"candidate": 1})
         self.assertEqual(report["unlisted_commits"], [])

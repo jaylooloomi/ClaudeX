@@ -203,7 +203,7 @@ def hook_args(event="cc-" + "1" * 40, **changes):
                  why="A missing column shipped once.", source_ref="claude-code:3f2a1b2c1d2e:done:abcdef12",
                  applies="CSV exports", excludes="drafts", evidence="Claude Code 2.1.309 stop window",
                  source_kind="joint", tags=["claude-code", "auto-capture"], links=[],
-                 background="A CSV export task with a column spec.", purpose="Report only checked exports.")
+                 background="A CSV export task with a column spec.", basis="observed", purpose="Report only checked exports.")
     return {"event_id": event, "entry": dict(entry, **changes), "intent": "candidate", "ambiguous": False}
 
 

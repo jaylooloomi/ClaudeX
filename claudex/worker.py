@@ -1271,6 +1271,8 @@ def hook_status(config_path, now=None):
         day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(0, now - 86400)))
         report["auto_applied"] = {"total": len(applied), "last_24h": sum(row.get("at", "") >= day for row in applied),
                                   "latest": applied[-5:]}
+        # Trust tiers (2026-12-07): how much of the memory in these scopes is still a hypothesis.
+        report["trust"] = pool.tiers(repo, scopes)
     except ValueError as exc:
         report["pool"]["error"] = str(exc).split("\n")[0]
     return report

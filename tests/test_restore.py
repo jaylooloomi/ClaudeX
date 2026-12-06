@@ -426,7 +426,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse(marker.exists())
         replies = [json.loads(line) for line in run.stdout.splitlines()]
-        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]}, {"search", "get", "propose"})
+        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]}, {"search", "get", "propose", "feedback"})
 
     def test_plan_refuses_interpreter_without_isolated_claudex(self):
         probe = subprocess.run([sys.executable, "-I", "-c", "import claudex"], cwd=self.root, env=ENV,
