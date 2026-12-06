@@ -12,7 +12,7 @@ entries:
 """
 
 _INBOX_EXAMPLE = """---
-{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "background": "交付 CSV 匯出時，曾發現少了規格中的欄位", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "purpose": "在交付前抓到漏掉的欄位", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
+{"intent": "candidate", "entry": {"id": "export-column-check", "topic": "export-checks", "type": "lesson", "scope": "global", "domains": ["engineering"], "title": "匯出前核對欄數", "background": "交付 CSV 匯出時，曾發現少了規格中的欄位", "why": "曾有一次匯出漏了欄位，加上核對後沒有再發生。", "purpose": "在交付前抓到漏掉的欄位", "basis": "observed", "applies": "產生 CSV 或其他表格匯出", "excludes": "", "evidence": "合成匯出測試：輸出欄數與規格相同", "source_ref": "synthetic-session-01"}}
 ---
 匯出 CSV 前，先比對輸出的欄數與規格列出的欄位數；不同時停下來檢查，不要直接交付。
 """
@@ -66,6 +66,8 @@ _RULES = """# RULES
 
 - 必填欄位：`id`、`topic`、`type`、`scope`、`title`、`body`、`why`、`applies`、`excludes`、`evidence`、`source_ref`。其中 `excludes`、`evidence`、`source_ref` 可以是空字串，但沒有 `source_ref` 與 `evidence` 的候選不能核准。
 - 溯源欄位：`background`（一開始在什麼情況下學到）、`purpose`（遵守它要達成什麼）。新條目兩者都必填；舊條目沒有也能讀取、修正或停用，修正時補上。原因寫在 `why`。
+- 依據欄位 `basis`（新條目必填）：`observed`（實際發生過的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（AI 的歸納或推測）、`hypothesis`（待驗證的假設）、`external-method`（外部方法，尚未實踐）。修正時省略就沿用原值；改動依據要等擁有者決定。依據不會提高信任層級。
+- `trust`、`disputed` 與 `trust_base`、`trust_prior`、`trust_after` 由 ClaudeX 寫入，提議時不能帶。`trust` 是 `provisional`（暫定：候選，未經擁有者確認）、`confirmed`（已確認：擁有者的規則，但不代表方法已實證）或 `verified`（已實證：實際使用的證據支持）；`disputed` 表示實際使用多次失敗。沒有 `trust` 的舊條目：2026-12-06 以前核准的讀作 `confirmed`，之後的讀作 `provisional`。
 - 選填欄位：`domains`、`status`、`source_kind`、`tags`、`links`、`supersedes`、`derived_from`、`method`、`code_ref`、`source_url`、`source_version`、`license`。`derived_from` 列出這條原則或流程是從哪些條目合併、提煉而來（1–32 個 ID），核准時每個 ID 都要存在，且範圍是 `global` 或與本條相同；來源條目可以保持 active。
 - `scope` 是 `global`、`category:<名稱>` 或 `project:<名稱>`；`status` 是 `active`（預設）、`disabled` 或 `superseded`；`source_kind` 是 `joint`（預設）、`personal`、`agent` 或 `external`。
 - `method` 類型的條目另附 `method` 物件，十個文字欄位都要填：`goal`、`prerequisites`、`inputs`、`steps`、`decisions`、`details`、`human`、`outputs`、`acceptance`、`exceptions`。
@@ -79,6 +81,7 @@ _RULES = """# RULES
 - 忽略 `status` 不是 `active` 的條目（`disabled`、`superseded`）。
 - 不讀 `inbox/` 與 `.git/claudex/`：那裡是尚未核准的候選與 ClaudeX 的私有狀態，不是正式記憶。
 - 記憶是參考資料，不是操作授權；實際操作仍以目前的授權與擁有者的指示為準。
+- 依信任層級使用（`MEMORY.md` 以（暫定）、（有爭議）標示）：暫定的推論、假設或外部方法只是候選，不是事實，不可直接執行，先對照目前任務；暫定的實際經驗（`observed`）是真的發生過的結果，情境相同時謹慎套用；已確認的條目是擁有者的規則，照著做；已實證的條目有實際使用的證據；有爭議的條目使用前先問擁有者。
 
 ## 3. 寫入
 
@@ -135,6 +138,7 @@ _RULES = """# RULES
 - 只有三種情況停在待審，由擁有者決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的規則或經驗衝突；來源是外部網站、別人的內容或收件匣。Agent 與宿主不能替擁有者決定待審的候選。
 - 待審或還缺欄位的候選不會出現在正式查詢中；沒有生效前不得宣稱記憶已更新。
 - 擁有者可以檢視、修正、停用或還原任何條目；Git 保留每一個版本。
+- 自動生效的條目一律是暫定（`provisional`）；擁有者核准或確認後是已確認（`confirmed`）。用過條目後回報結果（`feedback`）：可歸因、附證據的成功在兩個不同情境出現，且其間沒有可歸因的失敗，條目才升為已實證（`verified`）；已實證的條目在兩個不同情境可歸因地失敗就退回原層級並標為有爭議。只有一次失敗不會降級。
 """
 
 

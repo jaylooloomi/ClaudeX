@@ -19,7 +19,7 @@ def entry(ident, topic, **changes):
     return dict(dict(id=ident, topic=topic, type="lesson", scope="global", domains=["engineering"],
                      title="Synthetic " + ident, body="Synthetic body for " + ident + ".", source_ref="fixture",
                      why="review check", applies="synthetic pools", excludes="", evidence="fixture run",
-                     background="synthetic review setup", purpose="review check"), **changes)
+                     background="synthetic review setup", basis="observed", purpose="review check"), **changes)
 
 
 class ReviewTest(unittest.TestCase):

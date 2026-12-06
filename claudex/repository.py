@@ -26,7 +26,9 @@ LOCK_WAIT = 10.0
 LOCK_WAIT_MAX = 30.0
 COMMIT_LOG = "commits.jsonl"
 COMMIT_KINDS = frozenset({"init", "approval", "feedback", "feedback-revert", "auto-promotion", "revert",
-                          "sync-merge", "fetched", "layout-migrate", "auto-apply"})
+                          "sync-merge", "fetched", "layout-migrate", "auto-apply",
+                          # 2026-12-07 trust levels: an owner confirmation, and feedback that verifies or demotes.
+                          "confirm", "verify", "demote"})
 # Owner decision E: every commit is pushed in the background. The marker says a push is due; push_due clears it.
 PUSH_DUE = "push-due.json"
 # The worker's retry spacing (worker.BACKOFF), kept here because the worker imports this module.

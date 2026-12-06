@@ -26,7 +26,7 @@ def entry(ident, **changes):
     return dict(dict(id=ident, topic=ident, type="lesson", scope="global", title="Synthetic " + ident,
                      body="Synthetic body for " + ident + ".", source_ref="fixture", why="decide check",
                      applies="synthetic pools", excludes="", evidence="fixture run",
-                     background="synthetic decide setup", purpose="decide check"), **changes)
+                     background="synthetic decide setup", basis="observed", purpose="decide check"), **changes)
 
 
 class DecideTest(unittest.TestCase):
@@ -84,6 +84,38 @@ class DecideTest(unittest.TestCase):
     def row(self, event):
         return json.loads((repository.private_dir(self.repo) / "pool" / f"event-{event}.json").read_text("utf-8"))
 
+    def test_owner_confirms_provisional_entries_numbered_after_the_gated_cards(self):
+        # 2026-12-07: 確認 N turns a provisional entry into the owner's confirmed rule; numbers never collide.
+        pool.dispatch("propose", self.repo, OWNER, {"event_id": "plain2", "entry": entry("epsilon")})
+        listed = pool.dispatch("review-plan", self.repo, OWNER, {})["provisional"]
+        self.assertEqual([(p["n"], p["id"], p["trust"], p["basis"]) for p in listed],
+                         [(3, "epsilon", "provisional", "observed"), (4, "beta", "provisional", "observed")])
+        self.assertEqual(hook._choices("確認 3，轉正 #4，confirm all"), [["all", "confirm"], [3, "confirm"],
+                                                                     [4, "confirm"]])
+        self.type("第 4 筆核准，第 3 筆確認，第 1 筆確認")
+        with self.assertRaisesRegex(ValueError, "give provisional"):
+            self.decide()
+        reply = self.decide(provisional=["epsilon", "beta"])
+        self.assertFalse(reply["ok"])
+        self.assertEqual([(r["n"], r.get("decision"), r["status"]) for r in reply["results"]],
+                         [(1, None, "error"), (3, "confirm", "approved"), (4, None, "error")])
+        self.assertIn("gated card", reply["results"][0]["error"])
+        self.assertIn("確認 4", reply["results"][2]["error"])
+        head = repository.head(self.repo)
+        self.assertEqual({i: pool._find(self.repo, head, i, "")[1]["trust"] for i in ("epsilon", "beta")},
+                         {"epsilon": "confirmed", "beta": "provisional"})
+        self.assertEqual(repository.commit_log(self.repo)[-1]["kind"], "confirm")
+        self.assertEqual(repository.git(self.repo, "log", "-1", "--format=%s"), "Confirm epsilon")
+        self.assertEqual(self.row("g-one")["status"], "pending")
+        # 全部確認 confirms every provisional entry shown and leaves the gated cards alone.
+        self.type("全部確認")
+        reply = self.decide(provisional=["beta"])
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual([(r["n"], r["status"], r["trust"]) for r in reply["results"]], [(3, "approved", "confirmed")])
+        self.assertEqual(pool.dispatch("review-plan", self.repo, OWNER, {})["provisional"], [])
+        self.assertEqual((self.row("g-one")["status"], self.row("g-two")["status"]), ("pending", "pending"))
+        self.assertEqual(repository.unlisted_commits(self.repo), [])
+
     def test_typed_choices_apply_to_the_shown_gated_cards_once(self):
         version, shown = self.plan()
         self.assertEqual(shown, ["g-one", "g-two"])
@@ -97,10 +129,11 @@ class DecideTest(unittest.TestCase):
             self.assertEqual((self.row(event)["review_channel"], self.row(event)["review_reason"]),
                              ("owner-prompt", why))
         self.assertEqual(self.row("held")["status"], "pending")
-        # Trust tiers: the owner's typed choice verifies the entry; the one that applied at once stays provisional.
+        # Trust levels: the owner's typed choice confirms the entry (not verified: no real use yet); the one that
+        # applied at once stays provisional.
         head = repository.head(self.repo)
         self.assertEqual({i: pool._find(self.repo, head, i, "")[1].get("trust") for i in ("alpha", "beta")},
-                         {"alpha": "verified", "beta": "provisional"})
+                         {"alpha": "confirmed", "beta": "provisional"})
         # One-shot: the same prompt cannot decide again.
         with self.assertRaisesRegex(ValueError, "already applied"):
             owner.decide(str(self.config), {"version": version, "shown": shown},
@@ -115,7 +148,7 @@ class DecideTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be identified"):
             owner.decide(str(self.config), {"version": "x", "shown": ["g-one"]}, env={},
                          sessions=self.base / "none", processes={}.get, pid=1, home=self.base / "home")
-        with self.assertRaisesRegex(ValueError, "version and shown only"):
+        with self.assertRaisesRegex(ValueError, "version, shown and provisional only"):
             self.decide(decisions=[{"event_id": "g-one", "decision": "approve"}])
         version, shown = self.plan()
         stale = owner.decide(str(self.config), {"version": version, "shown": shown[::-1]},

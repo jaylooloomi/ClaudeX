@@ -112,6 +112,39 @@ class LayoutTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             layout.memory_index([("MEMORY.md", item("index", "lesson", "index"))])
 
+    def test_trust_levels_and_bases_as_read(self):
+        # Owner decisions 2026-12-07 (docs/pool.md#trust): stored values win; older entries read by approval time.
+        before, after = "2026-12-05T23:59:59.000000+00:00", "2026-12-06T00:00:00.000000+00:00"
+        self.assertEqual([layout.trust_of(e) for e in ({"approved_at": before}, {"approved_at": after}, {},
+                                                       {"approved_at": "2026-12-06T07:59:00+08:00"},
+                                                       {"approved_at": "garbage"})],
+                         ["confirmed", "provisional", "confirmed", "confirmed", "confirmed"])
+        self.assertEqual(layout.trust_of({"trust": "verified", "approved_at": after}), "confirmed")  # c1 field
+        self.assertEqual(layout.trust_of({"trust": "verified", "trust_base": "provisional"}), "verified")
+        self.assertEqual([layout.basis_of(e) for e in ({"approved_at": before}, {"approved_at": after},
+                                                       {"basis": "hypothesis", "approved_at": before})],
+                         ["owner-decision", "inference", "hypothesis"])
+        notes = {(trust, basis, disputed): layout.trust_note(dict(trust=trust, trust_base=trust, basis=basis,
+                                                                  **({"disputed": True} if disputed else {})))
+                 for trust in layout.TRUST_LEVELS for basis in layout.BASES for disputed in (False, True)}
+        for (trust, basis, disputed), note in notes.items():
+            self.assertTrue(note.endswith(f"（{trust}/{basis}）"), note)
+            if disputed:
+                self.assertIn("先問擁有者", note)
+            elif trust == "provisional" and basis in {"inference", "hypothesis", "external-method"}:
+                self.assertIn("不是事實，不可直接執行", note)
+            elif trust == "provisional" and basis == "owner-decision":
+                self.assertIn("擁有者尚未確認", note)
+            elif trust == "confirmed":
+                self.assertIn("不代表方法已實證有效", note)
+        # The index marks provisional and disputed entries.
+        lines = layout.memory_index([("rules/a.md", dict(id="a", topic="a", type="acceptance", scope="global",
+                                                          title="A", status="active", approved_at=after)),
+                                     ("rules/b.md", dict(id="b", topic="b", type="acceptance", scope="global",
+                                                          title="B", status="active", trust="confirmed",
+                                                          trust_base="confirmed", disputed=True))])
+        self.assertIn("- `a` A (global) （暫定）\n- `b` B (global) （有爭議）\n", lines)
+
 
 class TreeTest(unittest.TestCase):
     def setUp(self):

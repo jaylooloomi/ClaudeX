@@ -807,6 +807,12 @@ def proposal(item, job, n, scope, facts, base=None, event_scope=None):
         # Left out when blank: pool refuses a new ID without it, and an older entry may still lack it.
         if item[key].strip():
             entry[key] = item[key]
+    if not item["target_id"]:
+        # Condition 1 (2026-12-07): a new entry says what it rests on; a revision keeps the stored basis. Until the
+        # distiller names it, a correction is the owner's stated rule, a finished window an observed outcome and a
+        # handoff summary an inference. Every capture still applies provisional (docs/pool.md#trust).
+        entry["basis"] = item.get("basis") or {"correction": "owner-decision", "stop": "observed"}.get(
+            job["kind"], "inference")
     if item["domains"]:
         entry["domains"] = list(item["domains"])
     if item["method"]:

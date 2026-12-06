@@ -18,7 +18,7 @@ COMMANDS = {
                    "remote-set", "revert-preview", "revert"),
     "pool": ("propose", "preview", "approve", "pending", "return", "reject", "import", "rebase",
              "authorize", "feedback", "feedback-list", "feedback-revert", "review-plan", "review", "settle",
-             "disable", "undo"),
+             "disable", "undo", "confirm"),
     "search": ("search", "get", "index", "export", "reindex"),
     "restore": ("hosts", "restore-plan", "restore-apply", "adapter-plan", "adapter-apply", "distiller-login",
                 "distiller-check"),
@@ -43,6 +43,9 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
              # owner's, as do remote, identity, setup and verifier changes.
              "import", "sync", "settle", "revert", "disable", "undo",
+             # 2026-12-07 trust levels: the agent records task outcomes. Feedback never approves or confirms; an
+             # entry is verified only by attributable evidence from distinct contexts (docs/pool.md#trust).
+             "feedback",
              # Owner decision E: decide applies only the choices the owner typed in this session's prompt, which the
              # hook recorded; the agent passes the cards it showed, never a verdict.
              "decide",
@@ -114,7 +117,11 @@ HELP = {
                  "(2-100); or id with revoke: true.\nSee docs/pool.md#live-correction",
     "feedback": "Record a task outcome for an approved entry version.\n"
                 "JSON: event_id, id, version, context, outcome (pass, error, unknown, inapplicable), why, evidence, "
-                "attributable.\nSee docs/pool.md#feedback",
+                "attributable. Two attributable passes with evidence from different contexts verify the entry; two "
+                "such errors dispute it (docs/pool.md#trust).\nSee docs/pool.md#feedback",
+    "confirm": "Confirm a provisional or disputed entry as the owner's rule (confirmed is not verified by use).\n"
+               "JSON: event_id, id, digest (from review-plan's provisional list), optional why.\n"
+               "See docs/pool.md#trust",
     "feedback-list": "List feedback records in the allowed scopes.\nJSON: optional id.\n"
                      "See docs/pool.md#feedback",
     "feedback-revert": "Remove the effect of one feedback event in a new commit.\nJSON: event_id, why.\n"
@@ -131,19 +138,20 @@ HELP = {
               "applies or shows its gates.\nJSON: none.\nSee docs/pool.md#review-gates",
     "decide": "Apply the choices the owner typed in this session's latest prompt (第 1 筆核准, approve 2, 全部核准) "
               "to the gated cards shown, numbered from 1 in review-plan order (owner decision E).\n"
-              "JSON: version (from review-plan), shown (the gated cards' event IDs in the order shown). The agent "
+              "JSON: version (from review-plan), shown (the gated cards' event IDs in the order shown), and provisional (the provisional entry IDs shown, numbered after the cards, when the owner typed 確認 N). The agent "
               "gives no verdict or why; a choice older than choice_window (600 s) or already used is refused.\n"
               "See docs/pool.md#owner-choices",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
-    "search": "Find entries for a task.\nJSON: query, optional task, limit (default 5), since, until, domains.\n"
+    "search": "Find entries for a task.\nJSON: query, optional task, limit (default 5), since, until, domains, "
+              "min_trust (provisional, confirmed or verified; confirmed drops provisional and disputed entries).\n"
               "See docs/usage.md#propose-review-read",
     "get": "Read one entry, or an older version of it.\nJSON: id, optional task, version (full commit SHA).\n"
            "See docs/usage.md#propose-review-read",
     "index": "Print a short Markdown index of the allowed scopes.\nJSON: optional limit, task.\n"
              "See docs/usage.md#propose-review-read",
-    "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains.\n"
+    "export": "Print matching entries as Markdown.\nJSON: query, optional task, limit, since, until, domains, min_trust.\n"
               "See docs/usage.md#propose-review-read",
     "reindex": "Rebuild the search index.\nJSON: none.\nSee docs/usage.md#propose-review-read",
     "hosts": "List detected hosts, versions and capabilities.\nJSON: none.\nSee docs/restore.md#host-setup",
@@ -382,7 +390,7 @@ def main(argv=None):
                  "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else (
             "; inside a Claude Code session, show the gated cards, let the owner type the choice (approve 1) "
             "and run decide (docs/pool.md#owner-choices)") if opts.action in {"approve", "return", "reject",
-                                                                            "review"} else ""
+                                                                            "review", "confirm"} else ""
         print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
               f"run it from your own terminal{other}", file=sys.stderr)
         return 2

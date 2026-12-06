@@ -9,7 +9,7 @@
     "body": "Verify that the expected file exists before delivery.",
     "why": "A missing deliverable cannot be reviewed.",
     "background": "A delivery handoff where the expected file was missing.",
-    "purpose": "Every delivery can be reviewed from a real file.",
+    "basis": "observed", "purpose": "Every delivery can be reviewed from a real file.",
     "source_kind": "joint",
     "source_ref": "synthetic-delivery-check",
     "applies": "file delivery",

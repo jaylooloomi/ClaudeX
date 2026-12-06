@@ -128,7 +128,7 @@ def verify_adapters(root, python, repo, env):
         else:
             assert json.loads(text)["owner"] == "synthetic setting"
         tools = mcp_tools(plan["stdio"], neutral, env)
-        assert tools == ["get", "propose", "search"], tools
+        assert tools == ["feedback", "get", "propose", "search"], tools
         report[host] = {"installed": result["installed"], "stdio_args": plan["stdio"]["args"], "tools": tools}
 
     project = hosts_dir / "claude-code-project"

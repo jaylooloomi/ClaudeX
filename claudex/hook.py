@@ -32,7 +32,9 @@ CHOICE_RETENTION = 86400
 CHOICE_LIMIT = 50
 CHOICE_TEXT = 500
 CHOICE_VERBS = {"approve": ("核准", "批准", "通過", "approve", "accept"), "return": ("退回", "return"),
-                "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip")}
+                "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip"),
+                # 2026-12-07: the owner confirms a provisional entry review-plan numbered (owner.decide).
+                "confirm": ("確認", "轉正", "confirm")}
 _VERB = "|".join(sorted((re.escape(w) for words in CHOICE_VERBS.values() for w in words), key=len, reverse=True))
 _ITEM = r"(?:第\s*)?#?\s*([0-9]{1,3})\s*(?:筆|項|條|個|號)?"
 _EVERY = r"(?:全部|所有|all)\s*(?:都\s*)?"
@@ -683,8 +685,10 @@ def _entries(run, blobs, name):
 
 
 def _block(item, commit):
+    from .layout import trust_note
     title = " ".join(item["title"].split())
-    return f"- {item['id']}（{item['scope']}，版本 {commit[:12]}）{title}\n{item['body']}"
+    # Owner condition 1: the trust note leads, so truncating a long body never drops it.
+    return f"- {item['id']}（{item['scope']}，版本 {commit[:12]}；{trust_note(item)}）{title}\n{item['body']}"
 
 
 def _versions(items, commit, header):

@@ -14,10 +14,10 @@ from pathlib import Path
 from . import layout, pool, repository
 
 _FIELDS = {
-    "search": {"query", "task", "limit", "since", "until", "domains"},
+    "search": {"query", "task", "limit", "since", "until", "domains", "min_trust"},
     "get": {"id", "task", "version"},
     "index": {"limit", "task"},
-    "export": {"query", "task", "limit", "since", "until", "domains"},
+    "export": {"query", "task", "limit", "since", "until", "domains", "min_trust"},
     "reindex": set(),
 }
 _CJK = r"\u3400-\u9fff\uf900-\ufaff"
@@ -26,8 +26,9 @@ _CJK_RUN = re.compile(fr"^[{_CJK}]+$")
 MAX_QUERY_TERMS = 256
 # The file name carries the index version. A v1 file covered memory/ and rules/ only, so it could
 # claim the current HEAD while missing preferences/, workflows/ and experiences/; it is never opened.
-# A v2 file has no applicability words (BENCH-1), so it is never opened either.
-INDEX_FILE = "search-v3.sqlite3"
+# A v2 file has no applicability words (BENCH-1), so it is never opened either. A v3 file stores entries without
+# their trust level and basis as read (2026-12-07), which ranking needs, so it is never opened either.
+INDEX_FILE = "search-v4.sqlite3"
 # RO-1: a read-only process keeps one in-memory index per pool and refreshes changed topics only.
 _MEMORY = {}
 _MEMORY_LOCK = threading.Lock()
@@ -130,6 +131,8 @@ def _insert_entry(conn, path, entry):
     if entry["status"] == "active":
         pool.promotable(entry)
     stamp = _timestamp(entry["approved_at"])
+    # 2026-12-07: the level and basis as read (pool.trust, pool.basis), so ranking and every answer use them.
+    entry = dict(entry, trust=pool.trust(entry), basis=pool.basis(entry))
     ref = entry.get("code_ref")
     if ref and entry["scope"] != "project:" + ref["repo"]:
         raise ValueError("code references require the matching project scope")
@@ -227,7 +230,8 @@ def _freshness(entry, context):
 
 def _summary(entry, path, context, version):
     result = {key: entry[key] for key in ("id", "title", "scope", "type", "source_ref", "source_kind")}
-    result["trust"] = pool.trust(entry)
+    # Owner condition 1: how far to rely on the entry (docs/pool.md#trust).
+    result.update(trust=pool.trust(entry), basis=pool.basis(entry), disputed=bool(entry.get("disputed")))
     if "domains" in entry:
         result["domains"] = entry["domains"]
     result.update({"summary": entry["body"][:240], "why": entry["why"][:160],
@@ -257,7 +261,7 @@ def _lookup(conn, action, args, context, version):
         if row:
             entry = json.loads(row[0])
             if not _excluded(_exclusions(entry), task):
-                entry["trust"] = pool.trust(entry)
+                entry.update(trust=pool.trust(entry), basis=pool.basis(entry), disputed=bool(entry.get("disputed")))
                 entry.update(_freshness(entry, context))
                 return {"version": version, "entry": entry}
         raise ValueError("entry unavailable in the current scope and context")
@@ -275,7 +279,7 @@ def _lookup(conn, action, args, context, version):
         for path, data in rows:
             entry = json.loads(data)
             brief = " ".join(entry["body"].split())[:120]
-            mark = " （暫定）" if pool.trust(entry) == "provisional" else ""
+            mark = " （有爭議）" if entry.get("disputed") else " （暫定）" if pool.trust(entry) == "provisional" else ""
             lines.append(f"- {entry['title']} ({entry['id']} in {path}){mark} — {brief}")
         return {"version": version, "markdown": "\n".join(lines)}
 
@@ -298,6 +302,17 @@ def _lookup(conn, action, args, context, version):
         marks = ",".join("?" for _ in domains)
         conditions.append(f"EXISTS (SELECT 1 FROM json_each(e.data,'$.domains') WHERE value IN ({marks}))")
         params.extend(domains)
+    if "min_trust" in args:
+        # Owner condition 1: a formal-rule lookup (min_trust confirmed) never returns a provisional candidate, and
+        # verified leaves out confirmed rules not yet proven by use; a disputed entry is left out of either.
+        level = args["min_trust"]
+        if level not in pool.TRUST:
+            raise ValueError("min_trust must be provisional, confirmed or verified")
+        allowed = list(pool.TRUST[pool.TRUST.index(level):])
+        conditions.append(f"json_extract(e.data,'$.trust') IN ({','.join('?' for _ in allowed)})")
+        params.extend(allowed)
+        if level != "provisional":
+            conditions.append("json_extract(e.data,'$.disputed') IS NULL")
     ranked = []
     if terms and scopes:
         ranked = _rank(conn, conditions, params, terms, task, query, limit)
@@ -305,8 +320,9 @@ def _lookup(conn, action, args, context, version):
         sections = [
             f"## {e['title']}\n\nID: {e['id']}\nScope: {e['scope']}"
             + (f"\nDomains: {', '.join(e['domains'])}" if "domains" in e else "")
-            + f"\nSource: {e['source_ref']}\nTrust: {pool.trust(e)}"
-            f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
+            + f"\nSource: {e['source_ref']}\nTrust: {pool.trust(e)}\nBasis: {pool.basis(e)}"
+            + ("\nDisputed: failed in real use; ask the owner before relying on it" if e.get("disputed") else "")
+            + f"\nVersion: {version}\nPath: {path}\n\n{e['body']}\n\nWhy: {e['why']}"
             f"\nApplies: {e['applies']}\nExcludes: {e['excludes']}\nEvidence: {e['evidence']}"
             + (f"\nBackground: {e['background']}" if e.get("background") else "")
             + (f"\nPurpose: {e['purpose']}" if e.get("purpose") else "")
@@ -322,18 +338,19 @@ def _lookup(conn, action, args, context, version):
 
 
 def _rank(conn, conditions, params, terms, task, query, limit):
-    """Rank by matched terms, then task fit, then trust (verified first), then term weight, then ID, skipping task
-    exclusions. Trust breaks ties only: a provisional entry is never hidden, and one that fits the task better or
-    matches more terms still ranks first.
+    """Rank by matched terms, then task fit, then trust (verified, confirmed, provisional), then term weight, then
+    ID, skipping task exclusions. Trust breaks ties only: a provisional entry is never hidden, and one that fits the
+    task better or matches more terms still ranks first.
     BENCH-1: SQL only counts and filters. Task fit runs over the applicability words stored at index
     time and exclusions over the candidates that can still reach the limit; payloads are read for the
     kept entries only, so a loose query stays cheap."""
     marks = ",".join("?" for _ in terms)
     applies = ",e.applies" if task else ""
-    # Trust tiers: 1 for a provisional entry; an entry stored without the field is verified.
+    # Trust levels: 0 verified, 1 confirmed, 2 provisional (the index stores the level as read).
     rows = conn.execute(
         f"""SELECT e.id,h.hits,h.weight,e.excluded,
-            coalesce(json_extract(e.data,'$.trust'),'verified')='provisional'{applies} FROM
+            CASE json_extract(e.data,'$.trust') WHEN 'verified' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END{applies}
+            FROM
             (SELECT id,count(*) AS hits,sum(weight) AS weight FROM terms WHERE word IN ({marks}) GROUP BY id) h
             JOIN entries e USING(id) WHERE {" AND ".join(conditions)}""", [*terms, *params]).fetchall()
     excluded = _exclusion_test(task + " " + query)
@@ -385,7 +402,7 @@ def _historical(repo, context, args):
                 found = entry
     if found is None or found["scope"] not in scopes or _excluded(_exclusions(found), task):
         raise ValueError("entry unavailable in the requested scope and revision")
-    found["trust"] = pool.trust(found)
+    found.update(trust=pool.trust(found), basis=pool.basis(found), disputed=bool(found.get("disputed")))
     found.update(_freshness(found, context))
     return {"version": version, "entry": found}
 

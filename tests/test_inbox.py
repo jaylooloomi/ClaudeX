@@ -19,7 +19,7 @@ def entry(**changes):
                      applies="Git Bash commands on Windows", excludes="PowerShell scripts",
                      evidence="verification pattern matched; exit 0", source_ref="agent:demo-session",
                      background="A synthetic Git Bash session on Windows.",
-                     purpose="Keep Windows paths intact in shell commands."), **changes)
+                     basis="observed", purpose="Keep Windows paths intact in shell commands."), **changes)
 
 
 def document(item=None, body="Pass Windows paths with forward slashes inside single quotes.", **front):

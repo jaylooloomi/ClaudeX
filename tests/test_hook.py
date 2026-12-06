@@ -24,6 +24,8 @@ ENV = {k: v for k, v in os.environ.items()
        if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER", "CLAUDE_CODE_ENTRYPOINT"}}
 SESSION = "6f1c2a9e-3b7d-4c55-9a10-2f4e8d6b7c31"
 PROMPT_ID = "0b9e4d2c-1a7f-4e3b-8c6d-5f2a9b8e7d10"
+# How a change notice tells the agent to treat an entry approved before 2026-12-06 (layout.trust_note).
+CONFIRMED = "已確認：擁有者的規則，照著做；不代表方法已實證有效（confirmed/owner-decision）"
 
 
 def transcript_line(kind, uuid, parent, content, cwd):
@@ -851,7 +853,8 @@ class HookTest(unittest.TestCase):
         # One diff, one rev-list for the commit-log check (design 4.5) and one cat-file batch.
         self.assertEqual([call[call.index("-C") + 2] for call in calls], ["diff", "rev-list", "cat-file"])
         self.assertIn("取代先前讀過的內容", context)
-        self.assertIn(f"- tone（global，版本 {second[:12]}）Title tone\n新的語氣規則。", context)
+        # Owner condition 1: the header says how to treat the entry (approved 2026-11-29: the owner's rule).
+        self.assertIn(f"- tone（global，版本 {second[:12]}；{CONFIRMED}）Title tone\n新的語氣規則。", context)
         self.assertIn("- reply（global，版本", context)
         self.assertIn("Reply in zh-TW", context)
         for absent in ("lint", "hidden"):
@@ -950,7 +953,7 @@ class HookTest(unittest.TestCase):
         text = self.start("compact")
         self.assertLessEqual(len(text), 1500)
         self.assertTrue(text.startswith("ClaudeX"), text)
-        self.assertIn(f"- reply（global，版本 {third[:12]}）Title reply\n新版回覆。", text)
+        self.assertIn(f"- reply（global，版本 {third[:12]}；{CONFIRMED}）Title reply\n新版回覆。", text)
         self.assertIn("- tone（global，版本", text)
         self.assertNotIn("lint", text)
         self.assertNotIn("hookSpecificOutput", text)

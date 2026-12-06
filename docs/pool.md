@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`feedback` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`，和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`confirm`、`feedback-revert` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -49,6 +49,47 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 <a id="provenance"></a>
 
 每條新條目都要寫溯源（2026-12-06 擁有者決定 B）：`background` 是一開始在什麼情況下學到，`why` 是原因，`purpose` 是遵守它要達成什麼。三欄都用自己的話寫，換個專案也看得懂，`background` 與 `purpose` 各最多 2048 字元。新 ID 缺任一欄時，`propose` 回 `missing background` 或 `missing purpose`。修正既有條目時不能拿掉原本就有的 `background`、`purpose` 或 `derived_from`。決定前存下的舊條目沒有這兩欄也照常讀取、修正或停用；修正時回覆會在 `warnings` 提醒補上。
+
+<a id="basis"></a>
+
+### 依據（basis）
+
+2026-12-07 擁有者條件 1：每條新條目都要寫 `basis`，說明它根據什麼。缺了 `propose` 回 `missing basis; set it to one of …`，值不在下列五種回 `unknown basis`。
+
+| 值 | 意思 |
+|---|---|
+| `observed` | 實際發生過的成功或失敗，有證據記錄 |
+| `owner-decision` | 擁有者明確說的偏好或規則；這是已確認的規則，不代表方法已實證有效 |
+| `inference` | AI 的歸納或推測 |
+| `hypothesis` | 待驗證的假設 |
+| `external-method` | 外部來的方法，還沒實踐過 |
+
+- 修正既有條目時省略 `basis` 就沿用原值。改動已有的 `basis`（例如把 `inference` 改成 `observed`）會命中 `conflict` 關卡，由擁有者決定。
+- `basis` 本身不會提高信任層級：層級只看誰核准、有沒有實際使用的證據（見下方[信任層級](#trust)）。宣稱 `owner-decision` 的候選若不是擁有者自己核准或確認，仍是暫定。Claude Code 背景擷取的長期修正也一樣：hook 能證明那句話是擁有者打的，但候選的文字是提煉模型改寫的，直接算已確認等於讓模型的措辭變成擁有者的規則而擁有者沒看過；所以它以暫定生效，擁有者看過後用「確認 N」轉正（見[在對話中決定](#owner-choices)）。
+- 沒有 `basis` 的舊條目照常讀取：不是暫定的（2026-12-06 以前核准、或經擁有者核准的）讀作 `owner-decision`，暫定的讀作 `inference`。`search`、`get`、`export` 與 MCP 都回傳讀出的值。
+
+<a id="trust"></a>
+
+### 信任層級（trust）
+
+2026-12-07 擁有者決定（條件 1）：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只是候選，正式規則取用時不得把它當事實或直接執行；實際使用後依證據改善、提升。條目有三個層級，由 ClaudeX 寫入，提議時不能帶（帶了回 `trust is set by ClaudeX, never by a proposer; remove it`）：
+
+| 層級 | 意思 | 怎麼得到 |
+|---|---|---|
+| `provisional`（暫定） | 候選：推論、假設、外部方法，或只觀察到一次的經驗 | 自動生效的一律是暫定，不論 `basis` 或通道 |
+| `confirmed`（已確認） | 擁有者的規則，照著做；不代表方法已實證有效 | 擁有者在終端機核准（`owner-cli`），或在對話中核准、確認（`owner-prompt`，見[在對話中決定](#owner-choices)）；或擁有者執行 `confirm` |
+| `verified`（已實證） | 實際使用證明有效 | 通過的驗證者收據（`authorize`），或下方的提升規則 |
+
+- **提升**：在上次核准或確認之後，可歸因（`attributable: true`）、附證據的 `pass` 回饋來自至少兩個不同的 `context`（大小寫與空白不計），而且其間沒有可歸因的 `error`，條目就升為 `verified`，不論原本是暫定或已確認。重複同一個情境、沒有證據或不可歸因的回饋都不算。
+- **降級**：`verified` 條目在提升之後有兩個不同情境、可歸因、附證據的 `error`，就退回提升前的層級，並標上 `disputed: true`（有爭議）。已確認或暫定的條目一直失敗時層級不變，但同樣標為有爭議，讓 Agent 先問擁有者。只有一次失敗不會降級。`unknown` 與 `inapplicable` 兩邊都不算。
+- 外部方法（`external-method`）只有實際使用才能升為 `verified`；驗證者收據對它不算數，擁有者核准最多到 `confirmed`。
+- 每次寫入都從回饋紀錄重算層級。`feedback-revert` 拿掉一筆回饋後重算，可能因此回到 `verified` 或解除有爭議。不改規則的自動修正（只改 `why`、`evidence` 等）、停用與回饋保留原狀態；規則修正經擁有者核准後重新從 `confirmed` 起算，之前的回饋不再計入。
+- **擁有者確認**：`confirm {event_id, id, digest, why}` 把暫定或有爭議的條目改為 `confirmed`，自成一個 commit（標題 `Confirm <id>`，紀錄種類 `confirm`）。只有擁有者通道能做：Agent 的 CLI（`agent-cli`）、MCP 與宿主都被拒。`digest` 取自 `review-plan` 的 `provisional` 清單，條目在那之後改過就回 `the entry changed since it was shown`。已是 `confirmed`（且沒有爭議）或 `verified` 時回 `the entry is already confirmed or verified`。確認後只計算確認之後的回饋。
+- **撤銷**：`confirm` 只改信任欄位。`undo` 這種 commit 時放回之前的信任狀態（例如回到暫定），回饋保留並重算。
+- 系統欄位：`trust`、`disputed`（只在為真時存在），以及重算用的 `trust_base`（上次核准給的層級）、`trust_prior`（`verified` 退回的層級）、`trust_after`（上次核准時最後一筆回饋的 `event_id`，之後的回饋才計入）。
+- **舊條目**：沒有 `trust` 的條目，2026-12-06（UTC）以前核准的讀作 `confirmed`（當時都經擁有者審查），之後的讀作 `provisional`（可能在決定 E 下自動生效）。2026-12-07 第一版兩層欄位存的 `verified` 沒有 `trust_base`，那是擁有者核准，讀作 `confirmed`。
+- **讀取時**：`search`、`get`、`export`、`index` 與 MCP 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export`（CLI 與 MCP）可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選與有爭議的條目；值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，MCP 的說明也一樣：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
+- `hook-status` 的 `trust` 依層級計數，另列 `disputed`。commit 紀錄的種類多了 `confirm`、`verify`（回饋讓條目升為已實證）與 `demote`（回饋讓條目降級）。
 
 `derived_from` 列出這條原則或流程是從哪些條目合併、提煉出來的（1–32 個 ID），供日後優化或合併時溯源。它和另外兩種連結不同：`links` 只是相關條目的參考，不檢查是否存在；`supersedes` 表示取代一條舊條目，舊條目必須先改為 `superseded`。`derived_from` 在核准時檢查每個 ID 都存在，且範圍是 `global` 或與本條相同；來源條目不必停用，可以繼續 active。
 
@@ -131,9 +172,11 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 擁有者可以在 Claude Code 的對話裡決定待審候選，例如輸入「第 1 筆核准，第 2 筆退回」（擁有者決定 E）。系統只接受擁有者親手輸入的決定，Agent 不能替擁有者決定。
 
 1. Agent 跑 `review-plan`，只把帶 `gates` 的卡片依出現順序編號 1、2、3… 給擁有者看。
-2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整則訊息都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。多一個字就不算，例如「不要，第 1 筆核准」「第 1 筆核准，順便看看」。問句（含 `?`、`？` 或「嗎」）、引用或貼上的內容，以及超過 500 字的訊息也不算。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip）。同一編號給了兩種動作時，那一筆不算。
+2. 擁有者在對話裡打字決定。UserPromptSubmit hook 只在整則訊息都是「編號加動作」時記錄，例如 `第1筆核准`、`1 核准 2 退回`、`approve 1`、`skip #2`、`全部核准`。多一個字就不算，例如「不要，第 1 筆核准」「第 1 筆核准，順便看看」。問句（含 `?`、`？` 或「嗎」）、引用或貼上的內容，以及超過 500 字的訊息也不算。動作有核准（核准、批准、通過、approve、accept）、退回（退回、return）、拒絕（拒絕、駁回、reject）、略過（跳過、略過、skip），以及確認暫定條目（確認、轉正、confirm，見下方）。同一編號給了兩種動作時，那一筆不算。
 3. 紀錄放在 `<state_dir>/owner-choices/<session 雜湊>.json`，只有提示 ID、對話紀錄路徑、時間和編號動作，不存提示文字。一天後清除。斜線指令、機器包裝的訊息和 `claude -p`／SDK 的提示不寫也不刪。擁有者下一句沒有決定的話會刪掉舊紀錄。允許清單外的資料夾也會記錄，但只記這個，不留其他紀錄。
 4. Agent 執行 `decide {version, shown}`。`version` 是 `review-plan` 的版本，`shown` 是給擁有者看的卡片 `event_id`，依編號順序。Agent 不帶任何決定或理由。
+
+**確認暫定條目（2026-12-07）**：`review-plan` 另有 `provisional` 清單，列出範圍內暫定或有爭議的 active 條目（有爭議的在前，再依核准時間由新到舊，最多 50 筆），編號 `n` 接在帶關卡的卡片後面，所以同一個編號不會同時指卡片和條目。每筆附 `id`、`title`、`basis`、`trust`、`disputed`、摘要、證據與 `digest`。擁有者打「確認 3」「轉正 3」「confirm 3」或「全部確認」；Agent 執行 `decide {version, shown, provisional}`，`provisional` 是顯示給擁有者看的條目 ID，依編號順序（沒有卡片時 `shown` 可以是空清單）。對條目用核准、退回、拒絕，或對卡片用確認，那一筆回 `error`；「全部核准」只處理卡片，「全部確認」只處理條目。條目在擁有者打字之後才核准或改過時回 `stale`。每筆確認以 `owner-prompt` 通道執行 `confirm`，自成一個 commit。
 
 `decide` 會檢查：
 
@@ -141,7 +184,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 紀錄不超過 `choice_window` 秒（`hooks.json`，預設 600），編號還沒用過。
 - 對話紀錄是這個會話自己的（檔名是 `<會話 ID>.jsonl`），裡面那個提示確實是人打的（與擷取的 G3 判斷相同），而且那則提示的文字解析出來的編號和動作與紀錄一樣。
 - 第一次 `decide` 時，每張卡片都比擁有者打字的時間早（送出或最後 rebase 的時間）。有較新的卡片就回 `stale`：編號可能已經不是擁有者看到的那筆。
-- 重新算出的 `review-plan` 版本與帶關卡的卡片，和 `version`、`shown` 一樣；不一樣回 `stale`，要重新顯示卡片再問一次。
+- 重新算出的 `review-plan` 版本與帶關卡的卡片，和 `version`、`shown` 一樣（有帶 `provisional` 時，暫定條目清單也要一樣）；不一樣回 `stale`，要重新顯示卡片再問一次。擁有者打了「確認」卻沒帶 `provisional` 時拒絕。
 
 通過後以 `owner-prompt` 通道照 `review` 套用。理由由系統寫成「擁有者在對話中決定（prompt <雜湊>）」，私有紀錄另記 `review_channel: "owner-prompt"`。超出卡片數的編號回 `error`。套用過的編號記為已用，同一句話不能再用一次。
 
@@ -210,7 +253,7 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 
 ## 版本化回饋
 
-`feedback` 由擁有者或已獲其授權的本機驗證流程送入 `event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。撤銷後該筆不再出現在 `feedback-list` 的 `feedback`（目前生效的回饋），改列在 `revoked`，附 `revoked: true`、撤銷理由 `revert_reason` 與撤銷 commit `reverted_in`。`revoked` 取自本機私有的撤銷紀錄，所以只在執行撤銷的裝置上看得到；在新 clone 上請以 Git 歷史查看。在同一裝置重送已撤銷的 `event_id` 會回 `status: "revoked"`，不會再套用一次；若之後以 `revert` 回到撤銷前的版本、紀錄重新生效，則照常回 `approved`。回饋的 commit 主旨為「Feedback <event_id> on <id>」，撤銷為「Revert feedback <event_id> on <id>」，核准則是「Review memory <id>」，在 `git log` 可以分辨。
+`feedback` 由擁有者、已獲其授權的本機驗證流程，或使用過條目的 Agent（CLI 的 `agent-cli` 通道，或 MCP 的 `feedback` 工具，範圍與 `propose` 相同；2026-12-07）送入。回饋不核准也不確認任何東西，只依[信任層級](#trust)的規則讓條目升為已實證或標為有爭議；回覆附回饋後的 `trust` 與 `disputed`。欄位：`event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。撤銷後該筆不再出現在 `feedback-list` 的 `feedback`（目前生效的回饋），改列在 `revoked`，附 `revoked: true`、撤銷理由 `revert_reason` 與撤銷 commit `reverted_in`。`revoked` 取自本機私有的撤銷紀錄，所以只在執行撤銷的裝置上看得到；在新 clone 上請以 Git 歷史查看。在同一裝置重送已撤銷的 `event_id` 會回 `status: "revoked"`，不會再套用一次；若之後以 `revert` 回到撤銷前的版本、紀錄重新生效，則照常回 `approved`。回饋的 commit 主旨為「Feedback <event_id> on <id>」，撤銷為「Revert feedback <event_id> on <id>」，核准則是「Review memory <id>」，在 `git log` 可以分辨。
 
 系統會拒絕額外欄位、特定憑證樣式和電子郵件字串。回饋被拒時，訊息指出規則與欄位，不回顯原文：
 

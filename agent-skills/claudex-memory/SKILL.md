@@ -27,13 +27,14 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 - 你只能執行這些 claudex 動作（與 `claudex/cli.py` 的 `UNGUARDED` 相同）：
   <!-- unguarded:start -->
-  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due, import, sync, settle, revert, disable, undo, decide
+  search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, mcp, distill-next, distill-submit, sync-due, import, sync, settle, revert, disable, undo, decide, feedback
   <!-- unguarded:end -->
-  以及 MCP 工具 `search`、`get`、`propose`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
+  以及 MCP 工具 `search`、`get`、`propose`、`feedback`，和這個 skill 自帶的唯讀腳本 `sessions.py`（列出、讀取以前的對話）。其中 `distill-next`、`distill-submit` 只屬於排程提煉會話，這個 skill 不使用。
+- 用過一條記憶後用 `feedback` 回報結果（成功、失敗、不確定、不適用）；只有結果確實是照著這條做而來、而且附上證據時才標 `attributable`。回報不會核准或確認任何東西；兩個不同情境可歸因的成功才會讓條目升為已實證，捏造回報等於捏造證據。
 - `import`、`sync`、`settle`、`revert`、`disable`、`undo` 你自己在 bash 執行，不交給擁有者。這些寫入都記成 `agent-cli` 通道，一樣要過審查關卡：命中的候選會待審，等擁有者決定。
 - `decide` 你自己在 bash 執行，但它只套用擁有者在這個會話親手打的決定（例如「第 1 筆核准」），你只帶顯示過的 `version` 和卡片 `event_id`，見 [review.md](review.md)。
 - `revert`（整個記憶庫回到某一版）一次會動很多條。先用白話說明會變什麼，擁有者在對話裡明確說好之後才執行。`disable`、`undo` 只動一條，照擁有者的話直接做，做完說怎麼復原。
-- `review`、`approve`、`return`、`reject`、`rebase`、`remote-set`、`authorize`、`feedback`、`feedback-revert`、CLI 的 `propose`、`init`、`connect`、`layout-migrate` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。平常只會用到 `remote-set`（第一次設遠端）和 `*-apply`（安裝、升級）；`review` 只在擁有者說要自己在終端機審查、或 `decide` 不能用時才給。
+- `review`、`approve`、`return`、`reject`、`rebase`、`remote-set`、`authorize`、`confirm`、`feedback-revert`、CLI 的 `propose`、`init`、`connect`、`layout-migrate` 和各種 `*-apply`，只能出現在交給擁有者貼上的 PowerShell 區塊裡。你自己不執行。平常只會用到 `remote-set`（第一次設遠端）和 `*-apply`（安裝、升級）；`review` 只在擁有者說要自己在終端機審查、或 `decide` 不能用時才給。
 - 不核准、不替擁有者編理由、不捏造擁有者說過的話。不清掉 `CLAUDECODE`，不改 `hooks.json`、hook 狀態資料夾（含 `owner-choices/`）或任何 `settings.json`，不執行你自己寫的 `.cmd`。
 - 不直接對記憶庫跑 `git commit` 或 `git push`；那會變成 `unlisted_commits`。
 - Codex 不會設定 `CLAUDECODE`，CLI 在那裡不會擋這些動作，所以**以這段文字為準**。

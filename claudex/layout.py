@@ -1,4 +1,5 @@
 """Memory repository layout shared by the pool, search, restore and repository modules."""
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -28,8 +29,56 @@ _NAME = r"[a-z0-9][a-z0-9_-]{0,79}"
 TOPIC_PATH = re.compile(rf"(?:(?P<folder>preferences|rules|workflows|memory)|experiences/(?P<domain>{_NAME}))/(?P<topic>{_NAME})\.md\Z")
 INDEX_HEADER = ("# MEMORY\n\nClaudeX regenerates this index from the committed topic files at every approval, "
                 "migration and sync merge; manual edits are overwritten. Each line lists an active entry's ID, "
-                "title, scope and, when it has one, primary domain; （暫定） marks a provisional entry, a hypothesis to "
-                "check before relying on it. Read RULES.md before using or proposing memory.\n")
+                "title, scope and, when it has one, primary domain; （暫定） marks a provisional entry, a candidate to "
+                "check against the task before relying on it, and （有爭議） one that failed in real use and needs the "
+                "owner. Read RULES.md before using or proposing memory.\n")
+# Trust levels and bases (owner decisions 2026-12-07; docs/pool.md#trust, #basis). Kept here so the hook, the index
+# and search read them without importing the pool.
+TRUST_LEVELS = ("provisional", "confirmed", "verified")
+BASES = ("observed", "owner-decision", "inference", "hypothesis", "external-method")
+# Entries stored without a trust field: those approved before this moment were all owner-reviewed (confirmed); later
+# ones may have been applied at once under decision E (2026-12-06), so they read as provisional.
+LEGACY_CUTOFF = datetime(2026, 12, 6, tzinfo=timezone.utc)
+
+
+def trust_of(item):
+    """An entry's trust level; one stored without the field reads by LEGACY_CUTOFF."""
+    if item.get("trust") in TRUST_LEVELS:
+        # The first, two-level trust field (2026-12-07 c1) called an owner approval verified; without trust_base
+        # that is an owner approval, not proof by real use.
+        return "confirmed" if item["trust"] == "verified" and "trust_base" not in item else item["trust"]
+    try:
+        approved = datetime.fromisoformat(str(item["approved_at"]).replace("Z", "+00:00"))
+        if approved.tzinfo is None:
+            raise ValueError("naive timestamp")
+    except (KeyError, ValueError):
+        return "confirmed"  # never stored through an approval, as in hand-written fixtures
+    return "confirmed" if approved < LEGACY_CUTOFF else "provisional"
+
+
+def basis_of(item):
+    """An entry's basis; one stored without it reads as the owner's decision unless it is still provisional."""
+    if item.get("basis") in BASES:
+        return item["basis"]
+    return "inference" if trust_of(item) == "provisional" else "owner-decision"
+
+
+def trust_note(item):
+    """How an agent treats the entry, in Traditional Chinese (hook notices); docs/pool.md#trust."""
+    level, basis = trust_of(item), basis_of(item)
+    if item.get("disputed"):
+        note = "有爭議：實際使用多次失敗，使用前先問擁有者"
+    elif level == "verified":
+        note = "已實證：實際使用的證據支持"
+    elif level == "confirmed":
+        note = "已確認：擁有者的規則，照著做；不代表方法已實證有效"
+    elif basis == "observed":
+        note = "暫定的實際經驗：過去真的發生過，套用前確認情境相同"
+    elif basis == "owner-decision":
+        note = "暫定：說是擁有者的決定，但擁有者尚未確認，不可當事實；先對照任務，必要時問擁有者"
+    else:
+        note = "暫定的推論或假設：不是事實，不可直接執行；先對照目前任務確認"
+    return f"{note}（{level}/{basis}）"
 
 
 def reserved_name(name):
@@ -156,8 +205,10 @@ def memory_index(entries):
                 domain = primary_domain(item)
                 label += ", " + DOMAIN_NAMES.get(domain, domain)
             line = f"- `{item['id']}` {' '.join(item['title'].split())} ({label})"
-            if item.get("trust") == "provisional":
-                # Trust tiers (2026-12-07): applied without owner proof; an entry without the field is verified.
+            if item.get("disputed"):
+                line += " （有爭議）"
+            elif trust_of(item) == "provisional":
+                # Trust levels (2026-12-07): a candidate applied without owner proof (trust_of reads older entries).
                 line += " （暫定）"
             sections[path.split("/")[0]].append((path, item["id"], line))
     text = INDEX_HEADER

@@ -18,7 +18,7 @@ from pathlib import Path
 from claudex import pool
 for n in range(5):
     item = dict(id=f"w{sys.argv[2]}-{n}", topic="export", type="lesson", scope="global", title=f"t{sys.argv[2]}-{n}", body="b",
-                source_ref="s", why="w", applies="a", excludes="", evidence="e", background="g", purpose="p")
+                source_ref="s", why="w", applies="a", excludes="", evidence="e", background="g", basis="observed", purpose="p")
     pool.dispatch("propose", Path(sys.argv[1]), {"actor": "host", "channel": "mcp", "scopes": ["global"], "lock_wait": 30},
                   {"event_id": item["id"], "entry": item})
 print("done")
@@ -30,7 +30,7 @@ def entry(**changes):
                      title="檢查輸出", body="確認合成檔案存在。", source_ref="fixture-a",
                      why="避免空輸出", applies="export", excludes="draft",
                      evidence="fixture-a produced one file", background="a synthetic export run",
-                     purpose="catch empty output before delivery"), **changes)
+                     basis="observed", purpose="catch empty output before delivery"), **changes)
 
 
 class PoolTest(unittest.TestCase):
@@ -1015,7 +1015,7 @@ class PoolTest(unittest.TestCase):
                       "title": "Quote Windows paths in Git Bash",
                       "body": "Pass Windows paths to Git Bash with forward slashes inside single quotes.",
                       "why": "Backslashes were consumed by the shell in a verified run.",
-                      "background": "A Git Bash session on Windows.", "purpose": "Keep Windows paths intact.",
+                      "background": "A Git Bash session on Windows.", "basis": "observed", "purpose": "Keep Windows paths intact.",
                       "applies": "Git Bash commands on Windows", "excludes": "PowerShell scripts",
                       "evidence": "verification pattern matched; exit 0",
                       "source_ref": "claude-code:0123456789ab:done:01234567", "source_kind": "joint",
@@ -1156,7 +1156,8 @@ class PoolTest(unittest.TestCase):
                          + "\n## rules/\n\n- `delivery` 檢查輸出 (global)\n"
                          + "\n## workflows/\n\nNo active entries.\n"
                          + "\n## experiences/\n\n- `win` Quote paths (project:demo, Engineering)\n"
-                         + "\n## memory/ (legacy)\n\n- `old` Legacy note (global, Operations)\n")
+                         # Committed by hand now, without trust: after the 2026-12-06 cutoff that reads provisional.
+                         + "\n## memory/ (legacy)\n\n- `old` Legacy note (global, Operations) （暫定）\n")
         self.assertEqual(self.changed(), ["MEMORY.md", "rules/export.md"])
         self.approved("retire", entry(id="tone", topic="tone", type="preference", title="Plain tone", status="disabled"))
         self.assertNotIn("`tone`", self.index())
@@ -1307,7 +1308,7 @@ class DisableUndoTest(unittest.TestCase):
 
 
 class TrustTest(unittest.TestCase):
-    """Trust tiers (owner request 2026-12-07): entries applied without owner proof are provisional until verified."""
+    """Trust levels (owner decisions 2026-12-07): provisional candidates, confirmed owner rules, verified by real use."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1319,6 +1320,7 @@ class TrustTest(unittest.TestCase):
         self.mcp = {"actor": "host", "channel": "mcp", "scopes": self.scopes}
         repository.dispatch("init", self.repo, self.owner, {})
         self.addCleanup(search.forget)
+        self.events = 0
 
     def act(self, action, as_=None, **args):
         return pool.dispatch(action, self.repo, as_ or self.owner, args)
@@ -1330,112 +1332,168 @@ class TrustTest(unittest.TestCase):
     def index(self):
         return repository.git_bytes(self.repo, "show", "HEAD:MEMORY.md").decode("utf-8")
 
+    def kinds(self):
+        return [row["kind"] for row in repository.commit_log(self.repo)]
+
     def owner_approves(self, event):
         review = self.act("preview", event_id=event)
         return self.act("approve", event_id=event, digest=review["digest"])
 
+    def feedback(self, outcome, context, as_=None, ident="delivery", attributable=True, evidence="exit code 0"):
+        self.events += 1
+        return self.act("feedback", as_ or self.agent, event_id=f"fb-{self.events}", id=ident,
+                        version=repository.head(self.repo), context=context, outcome=outcome, why="used in a task",
+                        evidence=evidence, attributable=attributable)
+
+    def listed(self):
+        return {p["id"]: p for p in self.act("review-plan")["provisional"]}
+
     def test_auto_apply_is_provisional_and_marked_everywhere(self):
         self.assertEqual(self.act("propose", self.mcp, event_id="a", entry=entry())["status"], "approved")
-        self.assertEqual(self.stored()["trust"], "provisional")
+        self.assertEqual((self.stored()["trust"], self.stored()["trust_base"]), ("provisional", "provisional"))
         self.assertIn("- `delivery` 檢查輸出 (global) （暫定）\n", self.index())
         found = search.dispatch("search", self.repo, self.owner, {"query": "export"})["results"]
-        self.assertEqual([(r["id"], r["trust"]) for r in found], [("delivery", "provisional")])
-        self.assertEqual(search.dispatch("get", self.repo, self.owner, {"id": "delivery"})["entry"]["trust"],
-                         "provisional")
-        self.assertIn("Trust: provisional", search.dispatch("export", self.repo, self.owner,
-                                                            {"query": "export"})["markdown"])
+        self.assertEqual([(r["id"], r["trust"], r["basis"], r["disputed"]) for r in found],
+                         [("delivery", "provisional", "observed", False)])
+        got = search.dispatch("get", self.repo, self.owner, {"id": "delivery"})["entry"]
+        self.assertEqual((got["trust"], got["basis"], got["disputed"]), ("provisional", "observed", False))
+        markdown = search.dispatch("export", self.repo, self.owner, {"query": "export"})["markdown"]
+        self.assertIn("Trust: provisional\nBasis: observed", markdown)
         self.assertIn("（暫定）", search.dispatch("index", self.repo, self.owner, {})["markdown"])
         historical = search.dispatch("get", self.repo, self.owner, {"id": "delivery",
                                                                    "version": repository.head(self.repo)})
-        self.assertEqual(historical["entry"]["trust"], "provisional")
-        self.assertEqual(pool.tiers(self.repo, self.scopes), {"provisional": 1, "verified": 0})
+        self.assertEqual((historical["entry"]["trust"], historical["entry"]["basis"]), ("provisional", "observed"))
+        self.assertEqual(pool.tiers(self.repo, self.scopes),
+                         {"provisional": 1, "confirmed": 0, "verified": 0, "disputed": 0})
 
-    def test_agent_import_is_provisional_and_owner_approval_is_verified(self):
+    def test_agent_import_is_provisional_and_owner_approval_is_confirmed(self):
         reply = self.act("import", self.agent, proposals=[{"event_id": "imp", "entry": entry()}])
         self.assertEqual(reply["results"][0]["status"], "approved")
         self.assertEqual(self.stored()["trust"], "provisional")
-        # An owner-cli import applies the same way: auto-apply is never owner proof.
-        self.act("import", proposals=[{"event_id": "imp2", "entry": entry(id="other", title="Other", body="O")}])
+        # An owner-cli import applies the same way: auto-apply is never owner proof, whatever the basis says.
+        self.act("import", proposals=[{"event_id": "imp2", "entry": entry(id="other", title="Other", body="O",
+                                                                          basis="owner-decision")}])
         self.assertEqual(self.stored("other")["trust"], "provisional")
-        # A candidate the owner reviews on the CLI is verified, and the index line has no mark.
+        # A candidate the owner reviews on the CLI is confirmed (the owner's rule), not verified: no real use yet.
         self.act("propose", dict(self.owner, no_auto=True), event_id="kept",
                  entry=entry(id="kept", topic="kept", title="Kept", body="K"))
         self.assertEqual(self.owner_approves("kept")["status"], "approved")
-        self.assertEqual(self.stored("kept")["trust"], "verified")
+        self.assertEqual(self.stored("kept")["trust"], "confirmed")
         self.assertIn("- `kept` Kept (global)\n", self.index())
-        self.assertEqual(pool.tiers(self.repo, self.scopes), {"provisional": 2, "verified": 1})
-        self.assertEqual(pool.tiers(self.repo, ["project:demo"]), {"provisional": 0, "verified": 0})
+        self.assertEqual(pool.tiers(self.repo, self.scopes),
+                         {"provisional": 2, "confirmed": 1, "verified": 0, "disputed": 0})
+        self.assertEqual(pool.tiers(self.repo, ["project:demo"]),
+                         {"provisional": 0, "confirmed": 0, "verified": 0, "disputed": 0})
 
     def test_channel_mapping(self):
         row = {"intent": "candidate"}
+
+        def level(row, context, current=None, item=None):
+            return pool._settle_trust(dict(item or entry()), row, context, current)["trust"]
         for channel in sorted(pool.CHANNELS) + [None]:
-            expected = "verified" if channel in {"owner-cli", "owner-prompt", None} else "provisional"
+            expected = "confirmed" if channel in {"owner-cli", "owner-prompt", None} else "provisional"
             context = {"actor": "owner", "channel": channel}
-            self.assertEqual(pool._trust(row, context, None), expected, channel)
+            self.assertEqual(level(row, context), expected, channel)
             # Auto-apply never proves the owner acted, whichever channel ran it; a receipt does verify.
-            self.assertEqual(pool._trust(dict(row, auto=True), context, None), "provisional", channel)
-            self.assertEqual(pool._trust(dict(row, auto=True, verification={"evidence": "e"}), context, None),
-                             "verified")
-        self.assertEqual(pool._trust(dict(row, intent="long-term"), {"channel": "owner-prompt"}, None), "verified")
+            self.assertEqual(level(dict(row, auto=True), context), "provisional", channel)
+            self.assertEqual(level(dict(row, auto=True, verification={"evidence": "e"}), context), "verified")
+            # An external method is verified only by real use, never by a receipt at apply time.
+            self.assertEqual(level(dict(row, auto=True, verification={"evidence": "e"}), context,
+                                   item=entry(basis="external-method")), "provisional")
+        self.assertEqual(level(dict(row, intent="long-term"), {"channel": "owner-prompt"}), "confirmed")
+        # A receipt on a confirmed entry falls back to confirmed, not provisional.
+        current = dict(entry(), trust="confirmed", trust_base="confirmed")
+        settled = pool._settle_trust(dict(entry()), dict(row, auto=True, verification={"e": 1}), {"channel": "mcp"},
+                                     current)
+        self.assertEqual((settled["trust"], settled["trust_prior"]), ("verified", "confirmed"))
 
     def test_back_compat_and_proposers_cannot_set_trust(self):
-        old = dict(pool.validate(entry()), proposed_at=pool.now(), approved_at=pool.now())
-        path = self.repo / "rules" / "export.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(pool.format_topic([old]), encoding="utf-8", newline="\n")
-        repository.git(self.repo, "add", "--", "rules/export.md")
-        repository.git(self.repo, "commit", "-qm", "Entry stored before trust tiers")
-        [parsed] = pool.parse_topic(path.read_text(encoding="utf-8"))
+        def commit(item, path="rules/export.md"):
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(pool.format_topic([item]), encoding="utf-8", newline="\n")
+            repository.git(self.repo, "add", "--", path)
+            repository.git(self.repo, "commit", "-qm", "Entry stored before trust levels")
+        old = dict(pool.validate({k: v for k, v in entry().items() if k != "basis"}),
+                   proposed_at="2026-11-29T00:00:00.000000+00:00", approved_at="2026-11-29T00:00:00.000000+00:00")
+        commit(old)
+        [parsed] = pool.parse_topic((self.repo / "rules/export.md").read_text(encoding="utf-8"))
         self.assertNotIn("trust", parsed)
-        self.assertEqual(pool.trust(parsed), "verified")
-        self.assertEqual(search.dispatch("get", self.repo, self.owner, {"id": "delivery"})["entry"]["trust"],
-                         "verified")
-        self.assertEqual(search.dispatch("search", self.repo, self.owner, {"query": "export"})["results"][0]["trust"],
-                         "verified")
-        for tier in ("verified", "provisional"):
+        # Approved before 2026-12-06 by the owner's review: confirmed, the owner's decision.
+        self.assertEqual((pool.trust(parsed), pool.basis(parsed)), ("confirmed", "owner-decision"))
+        got = search.dispatch("get", self.repo, self.owner, {"id": "delivery"})["entry"]
+        self.assertEqual((got["trust"], got["basis"]), ("confirmed", "owner-decision"))
+        self.assertNotIn("（暫定）", search.dispatch("index", self.repo, self.owner, {})["markdown"])
+        # After the cutoff an entry without the field may have been applied at once under decision E.
+        later = dict(old, id="later", approved_at="2026-12-06T13:00:00.000000+00:00")
+        self.assertEqual((pool.trust(later), pool.basis(later)), ("provisional", "inference"))
+        # The first two-level field called an owner approval verified; without trust_base that reads as confirmed.
+        self.assertEqual(pool.trust(dict(later, trust="verified")), "confirmed")
+        self.assertEqual(pool.trust(dict(later, trust="verified", trust_base="verified")), "verified")
+        for field, value in (("trust", "verified"), ("trust", "confirmed"), ("disputed", True),
+                             ("trust_base", "verified"), ("trust_after", "x")):
             for context in (self.mcp, self.agent, self.owner):
-                with self.assertRaisesRegex(ValueError, "^trust is set by ClaudeX, never by a proposer; remove it$"):
-                    self.act("propose", context, event_id="forged-" + tier, entry=entry(id="forged", trust=tier))
-        with self.assertRaisesRegex(ValueError, "^approved_at and proposed_at are set by ClaudeX, never by a proposer; remove them$"):
-            pool.validate(dict(entry(), proposed_at="x", approved_at="y"))
+                with self.assertRaisesRegex(ValueError, f"^{field} is set by ClaudeX, never by a proposer; remove it$"):
+                    self.act("propose", context, event_id="forged", entry=entry(id="forged", **{field: value}))
         with self.assertRaisesRegex(ValueError, "unknown trust tier"):
             pool.validate(dict(old, trust="owner"), stored=True)
-        # The MCP schema refuses the field before the pool sees it.
-        with self.assertRaisesRegex(ValueError, "unknown tool argument"):
-            mcp.validate_args({"event_id": "m", "entry": entry(trust="verified")}, mcp.TOOLS["propose"]["inputSchema"])
+        with self.assertRaisesRegex(ValueError, "invalid disputed flag"):
+            pool.validate(dict(old, disputed=False), stored=True)
+        # The MCP schema refuses the fields before the pool sees them.
+        for field in ("trust", "disputed", "trust_base"):
+            with self.assertRaisesRegex(ValueError, "unknown tool argument"):
+                mcp.validate_args({"event_id": "m", "entry": entry(**{field: "verified"})},
+                                  mcp.TOOLS["propose"]["inputSchema"])
 
-    def test_revisions_keep_or_change_the_tier(self):
+    def test_basis_is_required_kept_and_gated(self):
+        with self.assertRaisesRegex(ValueError, "^missing basis; set it to one of observed, owner-decision"):
+            self.act("propose", self.mcp, event_id="none", entry={k: v for k, v in entry().items() if k != "basis"})
+        with self.assertRaisesRegex(ValueError, "unknown basis"):
+            self.act("propose", self.mcp, event_id="odd", entry=entry(basis="fact"))
+        with self.assertRaisesRegex(ValueError, "invalid basis"):
+            mcp.validate_args({"event_id": "m", "entry": entry(basis="fact")}, mcp.TOOLS["propose"]["inputSchema"])
+        self.act("propose", self.mcp, event_id="a", entry=entry(basis="inference"))
+        # A revision that leaves basis out keeps the stored one and still applies at once.
+        reply = self.act("propose", self.mcp, event_id="why",
+                         entry={k: v for k, v in entry(why="Seen again.").items() if k != "basis"})
+        self.assertEqual(reply["status"], "approved")
+        self.assertEqual((self.stored()["basis"], self.stored()["why"]), ("inference", "Seen again."))
+        # Claiming a stronger basis is the owner's call: it waits behind the conflict gate and changes no trust.
+        gated = self.act("propose", self.mcp, event_id="claim", entry=entry(why="Seen again.", basis="observed"))
+        self.assertEqual((gated["status"], gated["gates"]), ("pending", ["conflict"]))
+        self.assertEqual((self.stored()["basis"], self.stored()["trust"]), ("inference", "provisional"))
+
+    def test_revisions_keep_or_change_the_level(self):
         self.act("propose", self.mcp, event_id="a", entry=entry())
-        # A why-only revision applies at once and keeps the provisional tier.
+        # A why-only revision applies at once and keeps the provisional level.
         self.act("propose", self.mcp, event_id="why", entry=entry(why="Seen twice in fixture runs."))
         self.assertEqual((self.stored()["why"], self.stored()["trust"]), ("Seen twice in fixture runs.", "provisional"))
-        # A rule revision goes through the conflict gate; the owner's approval makes it verified.
+        # A rule revision goes through the conflict gate; the owner's approval makes it confirmed.
         gated = self.act("propose", self.mcp, event_id="rule", entry=entry(body="Check the file size too."))
         self.assertEqual(gated["gates"], ["conflict"])
         self.assertEqual(self.owner_approves("rule")["status"], "approved")
-        verified_at = repository.head(self.repo)
-        self.assertEqual(self.stored()["trust"], "verified")
+        confirmed_at = repository.head(self.repo)
+        self.assertEqual(self.stored()["trust"], "confirmed")
         self.assertIn("- `delivery` 檢查輸出 (global)\n", self.index())
         # Undo of the owner's approval restores the snapshot before it, provisional again; undoing that undo
-        # brings the verified snapshot back.
-        self.act("undo", self.agent, commit=verified_at, why="the owner wants the old rule")
+        # brings the confirmed snapshot back.
+        self.act("undo", self.agent, commit=confirmed_at, why="the owner wants the old rule")
         provisional_at = repository.head(self.repo)
         self.assertEqual((self.stored()["body"], self.stored()["trust"]), (entry()["body"], "provisional"))
         self.assertIn("- `delivery` 檢查輸出 (global) （暫定）\n", self.index())
         self.act("undo", self.agent, commit=provisional_at, why="the new rule was right")
-        self.assertEqual((self.stored()["body"], self.stored()["trust"]), ("Check the file size too.", "verified"))
-        # A gate-free revision of a verified entry keeps it verified.
+        self.assertEqual((self.stored()["body"], self.stored()["trust"]), ("Check the file size too.", "confirmed"))
+        # A gate-free revision of a confirmed entry keeps it confirmed.
         self.act("propose", self.mcp, event_id="why2", entry=entry(body="Check the file size too.", why="Third run."))
-        self.assertEqual((self.stored()["why"], self.stored()["trust"]), ("Third run.", "verified"))
-        # Feedback, disable and the undo of a disable keep the tier.
-        self.act("feedback", self.owner, event_id="fb", id="delivery", version=repository.head(self.repo),
-                 context="fixture export", outcome="pass", why="it held", evidence="file present", attributable=True)
-        self.assertEqual((len(self.stored()["feedback"]), self.stored()["trust"]), (1, "verified"))
+        self.assertEqual((self.stored()["why"], self.stored()["trust"]), ("Third run.", "confirmed"))
+        # Feedback, disable and the undo of a disable keep the level.
+        self.feedback("pass", "fixture export", as_=self.owner)
+        self.assertEqual((len(self.stored()["feedback"]), self.stored()["trust"]), (1, "confirmed"))
         self.act("disable", self.agent, event_id="off", id="delivery", why="pause it")
-        self.assertEqual((self.stored()["status"], self.stored()["trust"]), ("disabled", "verified"))
+        self.assertEqual((self.stored()["status"], self.stored()["trust"]), ("disabled", "confirmed"))
         self.act("undo", self.agent, target_event="off", why="back on")
-        self.assertEqual((self.stored()["status"], self.stored()["trust"]), ("active", "verified"))
-        # A snapshot revert restores whatever tier the snapshot had.
+        self.assertEqual((self.stored()["status"], self.stored()["trust"]), ("active", "confirmed"))
+        # A snapshot revert restores whatever level the snapshot had.
         review = repository.dispatch("revert-preview", self.repo, self.owner, {"version": provisional_at})
         repository.dispatch("revert", self.repo, self.owner, review)
         self.assertEqual(self.stored()["trust"], "provisional")
@@ -1450,18 +1508,136 @@ class TrustTest(unittest.TestCase):
                                            evidence="four bytes present")))
         self.act("authorize", id="delivery", receipt_file=str(receipt))
         self.assertEqual(self.act("propose", self.mcp, event_id="r", entry=new)["status"], "approved")
-        self.assertEqual(self.stored()["trust"], "verified")
+        self.assertEqual((self.stored()["trust"], self.stored()["trust_prior"]), ("verified", "provisional"))
 
-    def test_search_ranks_verified_first_on_a_tie_only(self):
+    def test_search_ranks_verified_then_confirmed_then_provisional_on_a_tie_only(self):
         self.act("propose", self.mcp, event_id="p", entry=entry(id="aaa", topic="aaa", title="Export check A",
                                                                  applies="export nightly"))
-        self.act("propose", dict(self.owner, no_auto=True), event_id="v",
-                 entry=entry(id="zzz", topic="zzz", title="Export check Z"))
-        self.owner_approves("v")
-        self.assertEqual((self.stored("aaa")["trust"], self.stored("zzz")["trust"]), ("provisional", "verified"))
+        for ident in ("mmm", "zzz"):
+            self.act("propose", dict(self.owner, no_auto=True), event_id=ident,
+                     entry=entry(id=ident, topic=ident, title="Export check " + ident))
+            self.owner_approves(ident)
+        self.feedback("pass", "nightly export", ident="zzz")
+        self.feedback("pass", "weekly export", ident="zzz")
+        self.assertEqual([self.stored(i)["trust"] for i in ("aaa", "mmm", "zzz")],
+                         ["provisional", "confirmed", "verified"])
         found = search.dispatch("search", self.repo, self.owner, {"query": "export check"})["results"]
-        # Without tiers the ID would order aaa first; the verified entry wins the tie and nothing is hidden.
-        self.assertEqual([r["id"] for r in found], ["zzz", "aaa"])
+        # Without levels the ID would order aaa first; nothing is hidden.
+        self.assertEqual([r["id"] for r in found], ["zzz", "mmm", "aaa"])
         # Task fit outranks trust.
         found = search.dispatch("search", self.repo, self.owner, {"query": "export check", "task": "nightly"})
-        self.assertEqual([r["id"] for r in found["results"]], ["aaa", "zzz"])
+        self.assertEqual([r["id"] for r in found["results"]], ["aaa", "zzz", "mmm"])
+        # A formal-rule lookup never returns a provisional candidate (condition 1).
+        for level, expected in (("provisional", ["zzz", "mmm", "aaa"]), ("confirmed", ["zzz", "mmm"]),
+                                ("verified", ["zzz"])):
+            for action in ("search", "export"):
+                found = search.dispatch(action, self.repo, self.owner, {"query": "export check", "min_trust": level})
+                ids = [r["id"] for r in found["results"]] if action == "search" else [
+                    line[4:] for line in found["markdown"].splitlines() if line.startswith("ID: ")]
+                self.assertEqual(ids, expected, (action, level))
+        with self.assertRaisesRegex(ValueError, "min_trust must be"):
+            search.dispatch("search", self.repo, self.owner, {"query": "export", "min_trust": "owner"})
+        mcp.validate_args({"query": "x", "min_trust": "confirmed"}, mcp.TOOLS["search"]["inputSchema"])
+        with self.assertRaisesRegex(ValueError, "invalid min_trust"):
+            mcp.validate_args({"query": "x", "min_trust": "owner"}, mcp.TOOLS["search"]["inputSchema"])
+
+    def test_feedback_promotes_after_two_contexts_and_demotes_after_two_errors(self):
+        self.act("propose", self.mcp, event_id="a", entry=entry(basis="inference"))
+        # Unattributable passes, passes without evidence and repeats of one context never promote.
+        self.feedback("pass", "export A", attributable=False)
+        self.feedback("pass", "export B", evidence="")
+        self.feedback("pass", "export A")
+        self.assertEqual(self.feedback("pass", "  EXPORT   a ")["trust"], "provisional")
+        self.assertNotIn("verify", self.kinds())
+        reply = self.feedback("pass", "export B")
+        self.assertEqual((reply["trust"], reply["disputed"]), ("verified", False))
+        self.assertEqual(self.kinds()[-1], "verify")
+        self.assertEqual((self.stored()["trust"], self.stored()["trust_base"]), ("verified", "provisional"))
+        self.assertIn("- `delivery` 檢查輸出 (global)\n", self.index())
+        # One error alone never demotes.
+        self.assertEqual(self.feedback("error", "export C")["trust"], "verified")
+        # A second error from another context demotes to the level before promotion and marks it disputed.
+        reply = self.feedback("error", "export D")
+        self.assertEqual((reply["trust"], reply["disputed"]), ("provisional", True))
+        self.assertEqual(self.kinds()[-1], "demote")
+        self.assertIn("- `delivery` 檢查輸出 (global) （有爭議）\n", self.index())
+        found = search.dispatch("search", self.repo, self.owner, {"query": "export"})["results"]
+        self.assertEqual((found[0]["trust"], found[0]["disputed"]), ("provisional", True))
+        self.assertIn("Disputed:", search.dispatch("export", self.repo, self.owner, {"query": "export"})["markdown"])
+        self.assertEqual(pool.tiers(self.repo, self.scopes)["disputed"], 1)
+        # feedback-revert recomputes from the log: without the second error the entry is verified again.
+        self.act("feedback-revert", event_id=f"fb-{self.events}", why="that error came from a broken fixture")
+        self.assertEqual((self.stored()["trust"], self.stored().get("disputed")), ("verified", None))
+        self.assertEqual(self.kinds()[-1], "verify")
+        self.assertEqual(repository.unlisted_commits(self.repo), [])
+
+    def test_an_error_after_the_first_pass_restarts_the_count(self):
+        self.act("propose", self.mcp, event_id="a", entry=entry())
+        self.feedback("pass", "export A")
+        self.feedback("error", "export X")
+        self.assertEqual(self.feedback("pass", "export B")["trust"], "provisional")
+        self.assertEqual(self.feedback("pass", "export C")["trust"], "verified")
+
+    def test_a_confirmed_rule_that_keeps_failing_is_disputed_until_the_owner_confirms_it(self):
+        self.act("propose", dict(self.owner, no_auto=True), event_id="kept", entry=entry(basis="owner-decision"))
+        self.owner_approves("kept")
+        self.feedback("error", "export A")
+        self.assertNotIn("delivery", self.listed())
+        reply = self.feedback("error", "export B")
+        self.assertEqual((reply["trust"], reply["disputed"]), ("confirmed", True))
+        shown = self.listed()["delivery"]
+        self.assertEqual((shown["n"], shown["trust"], shown["disputed"], shown["basis"]),
+                         (1, "confirmed", True, "owner-decision"))
+        # A disputed rule drops out of formal-rule lookups until the owner confirms it again.
+        self.assertEqual(search.dispatch("search", self.repo, self.owner,
+                                         {"query": "export", "min_trust": "confirmed"})["results"], [])
+        # Only an owner channel confirms; an agent's CLI, MCP and a stale digest are refused.
+        for context in (self.agent, dict(self.owner, channel="mcp")):
+            with self.assertRaisesRegex(ValueError, "only the owner confirms"):
+                self.act("confirm", context, event_id="c0", id="delivery", digest=shown["digest"])
+        with self.assertRaisesRegex(ValueError, "changed since it was shown"):
+            self.act("confirm", event_id="c1", id="delivery", digest="0" * 64)
+        reply = self.act("confirm", event_id="c2", id="delivery", digest=shown["digest"], why="still my rule")
+        self.assertEqual((reply["status"], reply["trust"]), ("approved", "confirmed"))
+        self.assertEqual((self.stored()["trust"], self.stored().get("disputed")), ("confirmed", None))
+        self.assertEqual(self.kinds()[-1], "confirm")
+        self.assertEqual(repository.git(self.repo, "log", "-1", "--format=%s"), "Confirm delivery")
+        self.assertEqual(self.listed(), {})
+        self.assertEqual([r["id"] for r in search.dispatch("search", self.repo, self.owner,
+                                                            {"query": "export", "min_trust": "confirmed"})["results"]],
+                         ["delivery"])
+        with self.assertRaisesRegex(ValueError, "already confirmed or verified"):
+            self.act("confirm", event_id="c3", id="delivery", digest=shown["digest"])
+
+    def test_confirm_and_its_undo_change_only_the_trust_fields(self):
+        self.act("propose", self.mcp, event_id="a", entry=entry(basis="hypothesis"))
+        self.feedback("pass", "export A")
+        before = self.stored()
+        shown = self.listed()["delivery"]
+        self.assertEqual((shown["trust"], shown["basis"], shown["disputed"]), ("provisional", "hypothesis", False))
+        self.act("confirm", event_id="c", id="delivery", digest=shown["digest"])
+        confirmed_at = repository.head(self.repo)
+        after = self.stored()
+        self.assertEqual(pool._content(after), pool._content(before))
+        self.assertEqual((after["trust"], after["trust_base"], after["trust_after"]), ("confirmed", "confirmed", "fb-1"))
+        # Only passes after the confirmation count: one more pass is not two contexts yet.
+        self.assertEqual(self.feedback("pass", "export B")["trust"], "confirmed")
+        # The undo of a trust-only commit restores the earlier trust state; the agent may run it like any undo.
+        with self.assertRaisesRegex(ValueError, "changed only feedback"):
+            self.act("undo", self.agent, commit=repository.head(self.repo), why="x")
+        self.act("feedback-revert", event_id="fb-2", why="recorded too early")
+        self.act("undo", self.agent, commit=confirmed_at, why="the owner did not mean that one")
+        self.assertEqual((self.stored()["trust"], self.stored()["trust_base"]), ("provisional", "provisional"))
+        self.assertEqual(self.kinds()[-1], "revert")
+        self.assertEqual(repository.unlisted_commits(self.repo), [])
+
+    def test_hosts_record_feedback_in_their_scopes_only(self):
+        self.act("propose", self.mcp, event_id="a", entry=entry(scope="project:demo"))
+        reply = self.feedback("pass", "export A", as_=self.mcp)
+        self.assertEqual((reply["status"], reply["effect"], reply["trust"]), ("approved", "+", "provisional"))
+        with self.assertRaisesRegex(ValueError, "outside configured scope"):
+            self.feedback("pass", "export B", as_=dict(self.mcp, scopes=["global"]))
+        # Hosts still cannot approve, confirm or disable.
+        for action in ("approve", "confirm", "disable", "review-plan"):
+            with self.assertRaisesRegex(ValueError, "owner review required"):
+                self.act(action, self.mcp, event_id="a")

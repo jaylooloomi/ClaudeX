@@ -54,7 +54,7 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 
 預設 scope 為 `global`。一旦提供 `--scope`，只開放明列的範圍。例如允許 `--scope global --scope category:work --scope project:demo`。每個項目隸屬單一 scope。可用 `--revision demo=完整提交SHA` 告知當前程式專案版本，供檢索標示程式引用的新鮮度。若無新鮮度資料，需在原專案授權範圍內查證。
 
-在唯讀掛載的記憶庫上，將 `--read-only` 放在動作之前，例如 `claudex --repo "$pool" --scope global --read-only search --json '{"query":"deliverable"}'`。CLI 與以相同旗標啟動的 MCP 會拒絕提案及管理寫入。查詢沿用同一 Git 版本的可讀索引；索引缺少、過期或無法讀取時，該程序在記憶體保留一份索引（以過期的磁碟索引為起點，若有），之後 HEAD 移動時只重讀有變動的主題檔，不會每次查詢都重建整個索引。同一程序最多保留 4 個記憶庫的索引，程序結束即釋放；唯讀模式從不寫入磁碟索引。大型庫可由具寫入權的擁有人先執行 `reindex`，縮短第一次唯讀查詢。具寫入權時若磁碟索引 `.git/claudex/search-v3.sqlite3` 損壞，查詢與 `reindex` 會自動刪除並重建；索引正被其他程序鎖住時則回報錯誤，不會刪檔。舊版留下的 `search-v1.sqlite3`、`search-v2.sqlite3` 不再開啟，可直接刪除。唯讀查詢保留 scope、狀態及任務條件，使用者須有 Git 檔案讀取權。唯讀 `status` 可查看目前工作樹，並保留原有 Git 索引與鎖檔狀態。
+在唯讀掛載的記憶庫上，將 `--read-only` 放在動作之前，例如 `claudex --repo "$pool" --scope global --read-only search --json '{"query":"deliverable"}'`。CLI 與以相同旗標啟動的 MCP 會拒絕提案及管理寫入。查詢沿用同一 Git 版本的可讀索引；索引缺少、過期或無法讀取時，該程序在記憶體保留一份索引（以過期的磁碟索引為起點，若有），之後 HEAD 移動時只重讀有變動的主題檔，不會每次查詢都重建整個索引。同一程序最多保留 4 個記憶庫的索引，程序結束即釋放；唯讀模式從不寫入磁碟索引。大型庫可由具寫入權的擁有人先執行 `reindex`，縮短第一次唯讀查詢。具寫入權時若磁碟索引 `.git/claudex/search-v4.sqlite3` 損壞，查詢與 `reindex` 會自動刪除並重建；索引正被其他程序鎖住時則回報錯誤，不會刪檔。舊版留下的 `search-v1.sqlite3`、`search-v2.sqlite3`、`search-v3.sqlite3` 不再開啟，可直接刪除。唯讀查詢保留 scope、狀態及任務條件，使用者須有 Git 檔案讀取權。唯讀 `status` 可查看目前工作樹，並保留原有 Git 索引與鎖檔狀態。
 
 ### 連接既有庫及匯入
 
