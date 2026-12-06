@@ -49,7 +49,7 @@ python acceptance/git_transports.py --out /absolute/new-record.json
 python -m benchmarks.retrieval
 ```
 
-Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。完整測試在 Windows 約需 18 分鐘。
+Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。逐一執行的完整測試在 Windows 約需 30 分鐘；`python scripts/run_tests.py --full` 同時開多個程序跑同一批測試，約 4 分鐘。
 
 `acceptance/git_transports.py` 在一個新暫存資料夾內以 loopback 重跑 GIT-08 的 HTTPS、SSH 與 GIT-09 的備份還原，需要 Git for Windows 隨附的 openssl 與 Windows OpenSSH sshd。原型與 M4 實測需要宿主與擁有者操作，步驟見 [M4 擁有者實測套件](m4-owner-kit.md)。`acceptance/demo.py` 只建立新合成庫。欲保留資料，可加 `--keep-new /absolute/new-test-pool`。安裝、建庫、連接、歷史沉澱、設定 MCP 及人工審查請依[操作手冊](usage.md)。規格內部允許替代技術，採 Python 標準函式庫與系統 Git，免公共服務或套件註冊表。Git 是正式版本；索引可重建。宿主負責理解自然語言、動態選取經驗。外部材料按來源、版本及授權進候選，宿主讀取經驗並不取得新的外部操作權限。
 
