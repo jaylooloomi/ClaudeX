@@ -8,12 +8,12 @@
 
 在 Claude app 的 Code 分頁對 Claude 說：
 
-> 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
+> 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/agents-neuron-hands 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
 
 Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install skill](../agent-skills/claudex-install/SKILL.md)：先把 `agent-skills/` 裡可安裝的 skill（claudex-memory、claudex-install）複製到 `%USERPROFILE%\.claude\skills\`，也複製一份到 `%USERPROFILE%\.agents\skills\` 給其他 Agent 工具（原有的先備份），然後：
 
 1. 先問你要自動擷取哪個專案資料夾，以及這是第一台電腦、還是記憶庫已經在 GitHub 上（第二台電腦要先照[第二台電腦](#second-computer)第 2 步設好 `GithubSelfToken` 環境變數）。
-2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/claudex-pool.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
+2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/agents-neuron-hands-memory.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
 3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、再從執行環境的版本核對並複製一次 `agent-skills/` 底下每個可安裝的 skill（claudex-memory、claudex-install，`_drafts/` 不裝）到 `%USERPROFILE%\.claude\skills\<名稱>` 和 `%USERPROFILE%\.agents\skills\<名稱>`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、[預先允許的 ClaudeX 指令](#agent-permissions)、專案 `CLAUDE.md`；以前登記過的 ClaudeX MCP 會一併移除）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
 4. Claude 用排程任務工具建立「ClaudeX 排程提煉」並執行一次（提示與[排程任務](scheduled-distill.md#排程任務)相同，路徑已代入）。
 5. 請你在專案資料夾開一個新對話說一句話，Claude 跑 `hook-status` 確認掛鉤有觸發。
@@ -38,7 +38,7 @@ Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install
 
 ## 手動步驟（參考）
 
-把這份指南交給 Claude Code，對它說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」。**你不用開 PowerShell 或任何終端機**（[擁有者決定 E](owner-decisions-2026-12-06.md)，2026-12-08 再確認）。分工如下：
+把這份指南交給 Claude Code，對它說「幫我照 https://github.com/jaylooloomi/agents-neuron-hands 的 docs/install.md 安裝 ClaudeX」。**你不用開 PowerShell 或任何終端機**（[擁有者決定 E](owner-decisions-2026-12-06.md)，2026-12-08 再確認）。分工如下：
 
 - **Claude 做**：clone、查版本、產生計畫（`runtime-plan`、`adapter-plan`）、寫計畫用的 JSON、檢查狀態（`hosts`、`health`、`hook-status`）、建立排程任務，以及在你同意後執行只有你能同意的步驟。
 - **只有你能同意的步驟**：安裝與設定的寫入（`runtime-apply`、`init`、`connect`、`adapter-apply`、切換擷取模式的 `hooks-mode`），以及第一次設定 GitHub 遠端的 `remote-set`。Claude 直接執行這些會被拒絕（`refused inside Claude Code`），這是刻意的防護。所以每到這種步驟，Claude 會先用一兩句白話告訴你會改什麼，附一個四個字母的代碼，例如：
@@ -68,7 +68,7 @@ Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install
 你會看到：Claude 下載 ClaudeX 並回報版本 `claudex 0.1.0`。
 
 ```bash
-git clone https://github.com/jaylooloomi/ClaudeX D:/ClaudeX
+git clone https://github.com/jaylooloomi/agents-neuron-hands D:/ClaudeX
 cd D:/ClaudeX && python -m claudex --version
 ```
 
@@ -221,7 +221,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 
 ## 第二台電腦：連接既有的私有 GitHub 記憶庫
 
-第一台電腦已經把記憶庫推到私有 GitHub 庫（例如 `https://github.com/jaylooloomi/claudex-pool.git`）時，第二台電腦（例如公司電腦）不要 `init`，改用 `connect` 下載同一個庫，兩台之後透過 GitHub 互相同步。這裡用環境變數提供 token，不必在這台電腦的 credential manager 登入 GitHub；細節見[認證](git.md#git-auth)。
+第一台電腦已經把記憶庫推到私有 GitHub 庫（例如 `https://github.com/jaylooloomi/agents-neuron-hands-memory.git`）時，第二台電腦（例如公司電腦）不要 `init`，改用 `connect` 下載同一個庫，兩台之後透過 GitHub 互相同步。這裡用環境變數提供 token，不必在這台電腦的 credential manager 登入 GitHub；細節見[認證](git.md#git-auth)。
 
 照[擁有者決定 E](owner-decisions-2026-12-06.md)，你不用開 PowerShell：每個只有你能同意的步驟（`runtime-apply`、`connect`、`adapter-apply`、切換擷取模式的 `hooks-mode`），Claude 都會先用一兩句白話說明會改什麼並給代碼，你打「同意 代碼」它才執行（見本頁開頭）。只說「好」不算。token 一律由你自己在視窗裡設定，不要貼進對話。
 
@@ -239,7 +239,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
    給 Claude 的細節：選一個新的空資料夾（上層要存在、不在任何 Git checkout 裡），例如 `D:/claudex-pool`。用 Write 工具把下面內容以 UTF-8 存成 `D:/claudex-install/connect.json`（`private_confirmed: true` 前先問擁有者「這是你自己的私有庫嗎？」，明確回答是才寫）：
 
    ```json
-   {"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken", "private_confirmed": true}
+   {"remote": "https://github.com/jaylooloomi/agents-neuron-hands-memory.git", "branch": "main", "token_env": "GithubSelfToken", "private_confirmed": true}
    ```
 
    `token_env` 填變數的**名稱**，不是 token。然後：

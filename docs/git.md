@@ -62,13 +62,13 @@ python -m claudex --repo /absolute/path/second-pool health --json '{"remote":tru
 
 不想把 token 存進 credential manager，或第二台電腦（例如公司電腦）不方便登入時，可以讓記憶庫在**每次**連到遠端時從一個環境變數讀 token：
 
-1. 在 GitHub 建一個 fine-grained personal access token：Repository access 只選記憶庫那一個 repo（例如 `jaylooloomi/claudex-pool`），權限只給 **Contents: Read and write**（Metadata: Read 會自動帶上）。其他權限都不要給。
+1. 在 GitHub 建一個 fine-grained personal access token：Repository access 只選記憶庫那一個 repo（例如 `jaylooloomi/agents-neuron-hands-memory`），權限只給 **Contents: Read and write**（Metadata: Read 會自動帶上）。其他權限都不要給。
 2. 把 token 存成**使用者環境變數**，名稱自己取，例如 `GithubSelfToken`：按「開始」搜尋「編輯您帳戶的環境變數」，在「使用者變數」按「新增」，名稱填 `GithubSelfToken`、值貼上 token，按「確定」兩次。這一步由擁有者自己在視窗裡做，不經過對話，也不要用指令設（指令列與殼層歷史檔會以純文字留下 token）。token 只放在這裡，不要貼進對話、JSON 檔或遠端網址。
 3. **完全關掉 Claude app 再打開**（系統匣也要結束）。環境變數只有在程序啟動時讀進來；hooks、MCP 與排程任務都是 Claude app 啟動的程序，舊的程序看不到新變數。一般終端機也要重開。
 4. 在 `remote-preview`／`remote-set` 或 `connect` 的 JSON 加上 `"token_env": "GithubSelfToken"`（變數的**名稱**）。在 Claude Code 裡由 Claude 寫好 JSON、用 `owner-plan` 說明（說明會寫「用環境變數 GithubSelfToken 裡的 token 登入（只記名稱，不記 token）」），擁有者打「同意 代碼」後執行。
 
 ```json
-{"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken"}
+{"remote": "https://github.com/jaylooloomi/agents-neuron-hands-memory.git", "branch": "main", "token_env": "GithubSelfToken"}
 ```
 
 規則與行為：
