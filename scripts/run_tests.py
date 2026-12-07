@@ -1,4 +1,4 @@
-"""Run the ClaudeX tests in parallel, one process per test.
+"""Run the Agents Neuron Hands tests in parallel, one process per test.
 
     python scripts/run_tests.py          quick tier: core logic, skips end-to-end modules
     python scripts/run_tests.py --full   every test (run this before merging to main)

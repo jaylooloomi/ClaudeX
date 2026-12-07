@@ -316,7 +316,7 @@ class InterfaceTests(unittest.TestCase):
         # Git Bash rewrites /d/... in argv but not in file contents; Windows Python reads /d/x as not absolute.
         text = (PRODUCT / "docs" / "restore.md").read_text(encoding="utf-8")
         recipe = text.split("### 在沙箱試用", 1)[1].split("### 提煉程序", 1)[0]
-        self.assertIn("SB=$(cygpath -m /d/claudex-sandbox)", recipe)
+        self.assertIn("SB=$(cygpath -m /d/neuron-hands-sandbox)", recipe)
         self.assertIn("cygpath -m", recipe.split("neuron_hands.pth", 1)[0].rsplit("\n", 1)[1])
         self.assertIn("D:/", recipe)
         self.assertNotIn("SB=/d/", recipe)
@@ -350,7 +350,7 @@ class InterfaceTests(unittest.TestCase):
         repository.git(checkout, "commit", "-qm", "Synthetic product")
         commit = repository.head(checkout)
         env = dict(ENV, LOCALAPPDATA=str(self.repo.parent / "localappdata"),
-                   CLAUDEX_HOME=str(self.repo.parent / "claudex-home"))
+                   NEURON_HANDS_HOME=str(self.repo.parent / "neuron-hands-home"))
         planned = self.neuron_hands("runtime-plan", "--commit", commit, "--checkout", str(checkout), "--root", str(root), env=env)
         self.assertEqual(planned.returncode, 0, planned.stderr)
         plan = json.loads(planned.stdout)

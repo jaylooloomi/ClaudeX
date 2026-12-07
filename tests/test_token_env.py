@@ -39,7 +39,7 @@ class TokenEnvTests(unittest.TestCase):
         self.addCleanup(self.sandbox.cleanup)
         self.base = Path(self.sandbox.name).resolve()
         self.repo = self.base / "pool"
-        self.name = "ClaudexTestToken" + uuid.uuid4().hex[:8]
+        self.name = "NeuronHandsTestToken" + uuid.uuid4().hex[:8]
         env = patch.dict(os.environ, {self.name: FAKE})
         env.start()
         self.addCleanup(env.stop)
@@ -257,13 +257,13 @@ class TokenEnvTests(unittest.TestCase):
         self.assert_no_secret_on_disk(self.repo)
         # Without token_env the helper is not configured at all.
         helpers = r._run(self.repo, "config", "--get-all", "credential.helper", check=False).stdout.decode()
-        self.assertNotIn("CLAUDEX_REMOTE_TOKEN", helpers)
+        self.assertNotIn("NEURON_HANDS_REMOTE_TOKEN", helpers)
 
     # --- background push processes ------------------------------------------------------------------------------
 
     def test_background_push_processes_get_the_variable_and_the_distiller_does_not(self):
         self.configure()
-        other = "ClaudexUnrelatedSecret" + uuid.uuid4().hex[:8]
+        other = "NeuronHandsUnrelatedSecret" + uuid.uuid4().hex[:8]
         hooks = self.base / "hooks.json"
         hooks.write_text(json.dumps({"repo": str(self.repo), "state": str(self.base / "state")}), encoding="utf-8")
         started = []

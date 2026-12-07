@@ -25,7 +25,7 @@ sys.addaudithook(_audit)
 
 class AllowlistTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-session-")
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-session-")
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.demo = self.base / "claudex-m1" / "demo"
@@ -97,7 +97,7 @@ class AllowlistTests(unittest.TestCase):
 
 class ProjectTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-project-")
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-project-")
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.home = self.base / "home"

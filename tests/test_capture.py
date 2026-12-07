@@ -14,7 +14,7 @@ import test_distill
 
 
 ENV = {k: v for k, v in os.environ.items()
-       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER"}}
+       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "NEURON_HANDS_WORKER", "NEURON_HANDS_DISTILLER"}}
 SCOPE = "project:m1-demo"
 CORRECTION = "以後 commit 訊息一律用英文"
 # The stand-in distiller answers by job kind and appends each kind to CALLS; the texts never copy the transcript.
@@ -80,7 +80,7 @@ class CaptureTest(unittest.TestCase):
         self.transcript.parent.mkdir(parents=True)
         self.records = []
         self.env = dict(ENV, USERPROFILE=str(self.home), HOME=str(self.home), LOCALAPPDATA=str(self.root / "local"),
-                        CLAUDEX_HOME=str(self.root / "claudex-home"), CLAUDE_PROJECT_DIR=str(self.demo))
+                        NEURON_HANDS_HOME=str(self.root / "neuron-hands-home"), CLAUDE_PROJECT_DIR=str(self.demo))
         for name, value in (("WATCHDOG", dict.fromkeys(hook.WATCHDOG, 60.0)),):
             patcher = patch.object(hook, name, value)
             patcher.start()

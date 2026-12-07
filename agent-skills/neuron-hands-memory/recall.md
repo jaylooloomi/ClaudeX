@@ -4,7 +4,7 @@
 
 ## 0. 掛鉤自動帶來的記憶
 
-在擷取模式下，擁有者每送出一則訊息，ClaudeX 的掛鉤會用那則訊息查記憶庫，把最相關的幾筆（預設 3 筆）放進對話脈絡，開頭是「ClaudeX 記憶」：每筆有 ID、標題、`trust`、`basis`、是否有爭議，和一行內容。同一個會話裡同一筆沒改過就不會再出現。允許清單以外的資料夾只會帶 `global` 的條目。
+在擷取模式下，擁有者每送出一則訊息，Agents Neuron Hands 的掛鉤會用那則訊息查記憶庫，把最相關的幾筆（預設 3 筆）放進對話脈絡，開頭是「Agents Neuron Hands 記憶」：每筆有 ID、標題、`trust`、`basis`、是否有爭議，和一行內容。同一個會話裡同一筆沒改過就不會再出現。允許清單以外的資料夾只會帶 `global` 的條目。
 
 - 這些只是候選線索，照下面的信任層級判斷，需要細節時用 `get` 展開。
 - 沒帶來任何記憶不代表記憶庫沒有；任務需要時照第 1 節自己查。
@@ -14,26 +14,26 @@
 
 把查詢寫成 UTF-8 檔（Write 工具），用 `--file` 傳入；指令開頭照 SKILL.md「執行方式」的 `config.agent_call.repo` 一字不差。範圍帶 `global`，在允許清單內的專案再加這個專案的範圍：
 
-`D:/claudex-install/search.json`：
+`D:/neuron-hands-install/search.json`：
 
 ```json
 {"query": "<關鍵字>", "task": "<現在在做什麼>", "limit": 5}
 ```
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/search.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --scope project:<名稱> --read-only --file 'D:/neuron-hands-install/search.json'
 ```
 
-有用的結果再用 `get` 展開，`D:/claudex-install/get.json` 寫 `{"id": "<條目 ID>", "task": "<現在在做什麼>"}`：
+有用的結果再用 `get` 展開，`D:/neuron-hands-install/get.json` 寫 `{"id": "<條目 ID>", "task": "<現在在做什麼>"}`：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' get --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/get.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' get --scope global --scope project:<名稱> --read-only --file 'D:/neuron-hands-install/get.json'
 ```
 
 不在允許清單的資料夾只帶 `--scope global`（帶別的專案範圍會回 `not open to the agent`）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --read-only --file 'D:/claudex-install/search.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --read-only --file 'D:/neuron-hands-install/search.json'
 ```
 
 - `limit` 是 1–10；可加 `domains`（例如 `["engineering"]`），但沒有標領域的條目會被排除，一般不要加。
@@ -67,9 +67,9 @@
 
 ## 3. 擁有者糾正之後
 
-下一個相關動作之前，重新 `get` 那條記憶，照最新版本做（同一個會話也一樣）。剛生效或核准的條目，ClaudeX 也會在擁有者下一次輸入時提醒你。
+下一個相關動作之前，重新 `get` 那條記憶，照最新版本做（同一個會話也一樣）。剛生效或核准的條目，Agents Neuron Hands 也會在擁有者下一次輸入時提醒你。
 
 ## 4. 例外
 
-- 指令回「無法讀取 ClaudeX 設定」或記憶庫不在：不要一直重試，也不用特別提；照常工作。
+- 指令回「無法讀取 Agents Neuron Hands 設定」或記憶庫不在：不要一直重試，也不用特別提；照常工作。
 - 擁有者在任何資料夾、包括舊對話裡要你記下來或沉澱對話時，送提煉過的 `global` 條目（[remember.md](remember.md)），不要貼原始對話。

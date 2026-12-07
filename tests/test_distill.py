@@ -241,7 +241,7 @@ class GateTest(unittest.TestCase):
         proposed = [*verified, *tool("mcp__claudex__propose", {"event_id": "e"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
         # Decision F: the agent proposes through the CLI; a search through the same CLI is not a proposal.
-        cli = "'C:/u/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/pool' {} --scope global --file 'x'"
+        cli = "'C:/u/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/pool' {} --scope global --file 'x'"
         proposed = [*verified, *tool("Bash", {"command": cli.format("propose")}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
         searched = [*verified, *tool("Bash", {"command": cli.format("search")}, "p1")]
@@ -516,7 +516,7 @@ class CallTest(unittest.TestCase):
         self.assertEqual({k: env[k] for k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "TEMP", "TMP")},
                          {"CLAUDE_CONFIG_DIR": config["config_dir"], "CLAUDE_CODE_TMPDIR": tmp, "TEMP": tmp, "TMP": tmp})
         for name in ("CLAUDE_CODE_SKIP_PROMPT_HISTORY", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-                     "CLAUDEX_DISTILLER"):
+                     "NEURON_HANDS_DISTILLER"):
             self.assertEqual(env[name], "1")
         self.assertEqual(env["PATH"], self.base["PATH"])
         inside = dict(config, config_dir=str(Path(self.base["USERPROFILE"]) / ".claude" / "distiller"))
@@ -536,7 +536,7 @@ class CallTest(unittest.TestCase):
         self.assertEqual(seen["argv"], distill.command(config)[1:])
         self.assertEqual(seen["stdin"], "excerpt text")
         self.assertEqual(os.path.normcase(seen["cwd"]), os.path.normcase(config["workdir"]))
-        self.assertEqual(seen["env"]["CLAUDEX_DISTILLER"], "1")
+        self.assertEqual(seen["env"]["NEURON_HANDS_DISTILLER"], "1")
         self.assertNotIn("CLAUDECODE", seen["env"])
         self.assertFalse((Path(config["tmp"]) / "run-1").exists())
         fenced = self.configure(result(type="result", subtype="success", is_error=False,
@@ -679,7 +679,7 @@ class ValidateTest(unittest.TestCase):
             self.assertEqual(self.check("stop", item)[1], [{"index": 0, "fields": fields}], item)
         kept, _ = self.check("stop", candidate(body="one" + chr(0x2028) + "two" + chr(0x85) + "three\r\nfour",
                                                why="mail owner@example.com", excludes="see C:/Users/User/proj/x.md",
-                                               applies="src/claudex/worker/tests/fixtures/data/output/files"))
+                                               applies="src/neuron-hands/worker/tests/fixtures/data/output/files"))
         self.assertEqual(kept[0]["body"], "onetwothree\nfour")
         self.assertEqual((kept[0]["why"], kept[0]["excludes"]), ("mail [email]", "see ~/proj/x.md"))
         kept, _ = self.check("stop", candidate(domains=[], target_id="known", related_ids=["rel", "ghost", "known"]),

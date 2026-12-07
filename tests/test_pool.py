@@ -57,7 +57,7 @@ class PoolTest(unittest.TestCase):
         return self.run_action("approve", event_id=event, digest=review["digest"])
 
     def commit_topic(self, path, *items):
-        # A topic file committed outside approval, as an older ClaudeX or a manual edit leaves it.
+        # A topic file committed outside approval, as an older Agents Neuron Hands or a manual edit leaves it.
         stored = [dict(pool.validate(item), proposed_at=pool.now(), approved_at=pool.now()) for item in items]
         target = self.repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1437,7 +1437,7 @@ class TrustTest(unittest.TestCase):
         for field, value in (("trust", "verified"), ("trust", "confirmed"), ("disputed", True),
                              ("trust_base", "verified"), ("trust_after", "x")):
             for context in (self.mcp, self.agent, self.owner):
-                with self.assertRaisesRegex(ValueError, f"^{field} is set by ClaudeX, never by a proposer; remove it$"):
+                with self.assertRaisesRegex(ValueError, f"^{field} is set by Agents Neuron Hands, never by a proposer; remove it$"):
                     self.act("propose", context, event_id="forged", entry=entry(id="forged", **{field: value}))
         with self.assertRaisesRegex(ValueError, "unknown trust tier"):
             pool.validate(dict(old, trust="owner"), stored=True)

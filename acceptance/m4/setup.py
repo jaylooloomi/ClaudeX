@@ -60,13 +60,13 @@ def seed(repo):
     return len(entries)
 
 
-CALL_FILE = "claudex-cli.json"
+CALL_FILE = "neuron-hands-cli.json"
 
 
 def server(pool):
-    """The ClaudeX CLI call both arms use (decision F, 2026-12-08: no MCP server); the agent runs command, args, then
+    """The Agents Neuron Hands CLI call both arms use (decision F, 2026-12-08: no MCP server); the agent runs command, args, then
     the action (search, get, propose --file). -P keeps the task folder off the import path (SEC-1)."""
-    return {"claudex-m4": {
+    return {"neuron-hands-m4": {
         "command": sys.executable,
         "args": ["-P", "-B", "-m", "neuron_hands", "--repo", str(pool), "--scope", "global"],
         "env": {"PYTHONPATH": str(PRODUCT), "PYTHONUTF8": "1"}}}
@@ -98,7 +98,7 @@ def owner_files(folder):
         checklist += [f"## {pair['title']}", ""] + [f"- [ ] {item}：{text}" for item, text in pair["checklist"]] + [""]
     checklist += ["原型的版面與風格另由擁有者在 layout_style 欄記錄主觀判斷（CASE-07），不計入清單分數。", ""]
     (folder / "checklist.md").write_text("\n".join(checklist), encoding="utf-8", newline="\n")
-    rules = ["# 記憶庫已有的規則", "", "ClaudeX 臂的記憶庫已核准下列規則。實測中擁有者每重講或糾正其中一條，",
+    rules = ["# 記憶庫已有的規則", "", "Agents Neuron Hands 臂的記憶庫已核准下列規則。實測中擁有者每重講或糾正其中一條，",
              "retold_rules 加 1；空記憶庫臂照常記錄，作為對照。", "", "| ID | 規則 | 對應清單 |", "|---|---|---|"]
     rules += [f"| {r['entry']['id']} | {r['entry']['body']} | {'、'.join(r['checks'])} |" for r in KIT["rules"]]
     (folder / "rules.md").write_text("\n".join(rules) + "\n", encoding="utf-8", newline="\n")

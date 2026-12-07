@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         self.state = self.root / "state"
         self.config_path = self.root / "hooks.json"
         # Keep hook_status and the default log folder away from the live <root>/hooks/log.
-        home = patch.dict(os.environ, {"CLAUDEX_HOME": str(self.root / "claudex-home")})
+        home = patch.dict(os.environ, {"NEURON_HANDS_HOME": str(self.root / "neuron-hands-home")})
         home.start()
         self.addCleanup(home.stop)
         self.config = {"mode": "capture", "repo": str(self.root / "pool"), "state": str(self.state),
@@ -43,15 +43,15 @@ class SpawnTest(Base):
         source = {"SystemRoot": "C:/Windows", "Path": "C:/bin", "TEMP": "C:/t", "USERPROFILE": "C:/Users/u",
                   "https_proxy": "http://proxy:8080", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
                   "ANTHROPIC_BASE_URL": "http://x", "GITHUB_TOKEN": "t", "PYTHONPATH": "C:/evil",
-                  "CLAUDEX_HOME": "D:/claudex-home"}
-        # CLAUDEX_HOME passes so the worker finds the same default root as the hook that started it.
+                  "NEURON_HANDS_HOME": "D:/neuron-hands-home"}
+        # NEURON_HANDS_HOME passes so the worker finds the same default root as the hook that started it.
         self.assertEqual(worker.environment(source),
                          {"SystemRoot": "C:/Windows", "PATH": "C:/bin", "TEMP": "C:/t", "USERPROFILE": "C:/Users/u",
-                          "HTTPS_PROXY": "http://proxy:8080", "CLAUDEX_HOME": "D:/claudex-home", "CLAUDEX_WORKER": "1"})
+                          "HTTPS_PROXY": "http://proxy:8080", "NEURON_HANDS_HOME": "D:/neuron-hands-home", "NEURON_HANDS_WORKER": "1"})
         self.assertEqual(set(worker.KEEP), {"SystemRoot", "windir", "ComSpec", "PATH", "PATHEXT", "TEMP", "TMP",
                                             "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
                                             "ProgramData", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-                                            "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "CLAUDEX_HOME"})
+                                            "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NEURON_HANDS_HOME"})
         self.assertNotIn("CLAUDECODE", worker.environment())
 
     def test_spawn_starts_a_detached_windowless_pythonw(self):
@@ -63,7 +63,7 @@ class SpawnTest(Base):
         self.assertEqual(options["creationflags"], 0x00000008 | 0x00000200)
         self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL,) * 3)
         self.assertEqual(Path(options["cwd"]), self.state)
-        self.assertEqual(options["env"]["CLAUDEX_WORKER"], "1")
+        self.assertEqual(options["env"]["NEURON_HANDS_WORKER"], "1")
         self.assertNotIn("CLAUDECODE", options["env"])
         self.assertTrue(self.state.is_dir())
         with patch.object(worker.subprocess, "Popen", side_effect=OSError("missing")):
@@ -98,11 +98,11 @@ class ConfigTest(Base):
         self.assertEqual(popen.call_args[0][0][0], str(Path(sys.executable).with_name("pythonw.exe")))
         local = dict(shared, state_dir=None)
         self.config_path.write_text(json.dumps(local), encoding="utf-8")
-        # Without state_dir the state follows the ClaudeX root (CLAUDEX_HOME here), never LOCALAPPDATA.
+        # Without state_dir the state follows the Agents Neuron Hands root (NEURON_HANDS_HOME here), never LOCALAPPDATA.
         with patch.dict(worker.os.environ, {"LOCALAPPDATA": str(self.root / "local"),
-                                            "CLAUDEX_HOME": str(self.root / "claudex-home")}):
-            self.assertEqual(Path(worker.load(self.config_path)["state"]), self.root / "claudex-home" / "hooks" / key)
-            self.assertEqual(worker._log_dir(dict(local, log_dir=None)), self.root / "claudex-home" / "hooks" / "log")
+                                            "NEURON_HANDS_HOME": str(self.root / "neuron-hands-home")}):
+            self.assertEqual(Path(worker.load(self.config_path)["state"]), self.root / "neuron-hands-home" / "hooks" / key)
+            self.assertEqual(worker._log_dir(dict(local, log_dir=None)), self.root / "neuron-hands-home" / "hooks" / "log")
         self.config_path.write_text(json.dumps({"mode": "capture"}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "invalid hooks config"):
             worker.load(self.config_path)
@@ -390,7 +390,7 @@ class ProcessTest(SessionBase):
         self.assertEqual(self.run_jobs(150.0, fake), (set(), None))
         self.assertIn("Job kind: stop", fake.prompts[0])
         self.assertIn("[owner] Fix the export", fake.prompts[0])
-        self.assertEqual(fake.env["CLAUDEX_WORKER"], "1")
+        self.assertEqual(fake.env["NEURON_HANDS_WORKER"], "1")
         (stored,) = self.captured()
         self.assertEqual(stored["status"], "approved")
         self.assertTrue(stored["entry"]["source_ref"].startswith("claude-code:3f2a1b2c1d2e:done:"))
@@ -677,7 +677,7 @@ class HookStatusTest(SessionBase):
         exe = self.root / "distiller-bin" / "claude.exe"
         exe.parent.mkdir()
         exe.write_bytes(b"synthetic executable")
-        config_dir = self.root / "claudex-root" / "distiller" / "config"
+        config_dir = self.root / "neuron-hands-root" / "distiller" / "config"
         config_dir.mkdir(parents=True)
         sha = worker.distill._sha256(exe)
         item = {"exe": str(exe), "sha256": sha, "version": "2.1.322", "config_dir": str(config_dir)}

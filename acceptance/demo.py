@@ -33,6 +33,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-new", type=Path, help="retain the experiment in this new path")
     args = parser.parse_args()
-    with TemporaryDirectory(prefix="claudex-demo-") as directory:
+    with TemporaryDirectory(prefix="neuron-hands-demo-") as directory:
         repo = args.keep_new or Path(directory) / "memory"
         print(json.dumps(run(repo.absolute()),indent=2,ensure_ascii=False))

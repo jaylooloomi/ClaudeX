@@ -20,18 +20,18 @@ ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 class RestoreTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # SEC-1: planned launches use -I, so the interpreter must import ClaudeX without the working directory.
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-venv-")
+        # SEC-1: planned launches use -I, so the interpreter must import Agents Neuron Hands without the working directory.
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-venv-")
         cls.addClassCleanup(tmp.cleanup)
         venv = Path(tmp.name) / "venv"
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], cwd=PRODUCT, env=ENV,
                        check=True, capture_output=True)
         purelib = Path(sysconfig.get_path("purelib", "venv", vars={"base": str(venv), "platbase": str(venv)}))
-        (purelib / "claudex-dev.pth").write_text(str(PRODUCT) + "\n", encoding="utf-8")
+        (purelib / "neuron-hands-dev.pth").write_text(str(PRODUCT) + "\n", encoding="utf-8")
         cls.python = str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-restore-")
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-restore-")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.repo = self.root / "memory"
@@ -187,12 +187,12 @@ class RestoreTests(unittest.TestCase):
         sandbox = self.root / "sandbox"
         sandbox.mkdir()
         env = windows_restore.sandbox_env(sandbox)
-        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "CLAUDEX_HOME"):
+        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "NEURON_HANDS_HOME"):
             self.assertTrue(Path(env[key]).is_relative_to(sandbox), key)
         self.assertFalse([k for k in env if k.upper().startswith(("CLAUDE_", "CLAUDECODE", "PYTHON"))])
         report = windows_restore.verify_adapters(sandbox, self.python, self.repo, env)
         self.assertEqual(set(report), {"claude-code"})  # decision F: no MCP host configurations
-        self.assertTrue((sandbox / "home" / ".claudex" / "claude-code" / "hooks.json").is_file())
+        self.assertTrue((sandbox / "home" / ".neuron-hands" / "claude-code" / "hooks.json").is_file())
 
     def test_rollback_lists_and_removes_files_only_the_newer_revision_installed(self):
         # RESTORE-3: receipts name the files this destination got; one the older manifest lacks is an orphan.
@@ -270,11 +270,11 @@ class RestoreTests(unittest.TestCase):
         self.update(lambda items: items[0].update(sha256=hashlib.sha256(crlf + b"x").hexdigest()))
         self.assertEqual(self.cli("restore-plan", self.inputs, 1)["items"][0]["status"], "hash-mismatch")
 
-    def test_plan_refuses_interpreter_without_isolated_claudex(self):
+    def test_plan_refuses_interpreter_without_isolated_neuron_hands(self):
         probe = subprocess.run([sys.executable, "-I", "-c", "import neuron_hands"], cwd=self.root, env=ENV,
                                capture_output=True)
         if probe.returncode == 0:
-            self.skipTest("this interpreter imports ClaudeX in isolated mode")
+            self.skipTest("this interpreter imports Agents Neuron Hands in isolated mode")
         cfg = self.root / "home" / ".claude" / "settings.json"
         cfg.parent.mkdir(parents=True)
         project = self.root / "project"
@@ -285,7 +285,7 @@ class RestoreTests(unittest.TestCase):
                               input=json.dumps(args),
                               text=True, cwd=PRODUCT, env=ENV, capture_output=True)
         self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertIn("install ClaudeX", proc.stderr)
+        self.assertIn("install Agents Neuron Hands", proc.stderr)
         self.assertFalse(cfg.exists())
 
 
@@ -293,7 +293,7 @@ class PathAndPlatformTests(unittest.TestCase):
     """In-process checks of restore's path and platform rules; no memory pool is needed."""
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-restore-unit-")
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-restore-unit-")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 

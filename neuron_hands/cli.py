@@ -1,4 +1,4 @@
-"""The ClaudeX CLI for the owner and for the agent inside Claude Code (decision F, 2026-12-08: no MCP server).
+"""The Agents Neuron Hands CLI for the owner and for the agent inside Claude Code (decision F, 2026-12-08: no MCP server).
 
 The full MCP server that this module used to launch is kept in branch archive/mcp-server-before-skill-only-2026-12-08.
 """
@@ -174,7 +174,7 @@ HELP = {
     "hooks-mode": "Switch the Claude Code capture between probe (check the hooks only) and capture.\n"
                   "JSON: mode (probe or capture); --config names hooks.json. Inside Claude Code, approve it with "
                   "owner-plan and owner-run.\nSee docs/pool.md#owner-approvals",
-    "install": "Install or update ClaudeX from the plan `python install.py plan` wrote: runtime, memory pool, "
+    "install": "Install or update Agents Neuron Hands from the plan `python install.py plan` wrote: runtime, memory pool, "
                "GitHub sync, Claude Code adapter, capture mode, the agent skills (agent-skills/) and the scheduled "
                "folder, "
                "stopping at the first failure.\nJSON: the install plan (use --file). Inside Claude Code it runs only "
@@ -202,7 +202,7 @@ HELP = {
     "restore-apply": "Apply a reviewed restore plan.\nJSON: the restore-plan input plus plan_id.\n"
                      "See docs/restore.md#restore-cli-example",
     "adapter-plan": "Preview the Claude Code adapter: hooks, hooks.json, project guides, the agent command "
-                    "permissions, and the removal of an older ClaudeX MCP registration.\n"
+                    "permissions, and the removal of an older Agents Neuron Hands MCP registration.\n"
                     "JSON: host (claude-code), config (absolute path of settings.json), allowlist, optional state, "
                     "read_only, claude, root, distill_mode, code_version, claude_json, remove.\n"
                     "See docs/restore.md#host-setup and docs/restore.md#claude-code-setup",
@@ -448,10 +448,10 @@ def main(argv=None):
     inputs.add_argument("--json", metavar="OBJECT")
     inputs.add_argument("--file", metavar="PATH", help="UTF-8 JSON object or - for stdin")
     parser.add_argument("--digest", help="layout-migrate: apply the reviewed preview with this digest")
-    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed ClaudeX commit SHA")
-    parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
+    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed Agents Neuron Hands commit SHA")
+    parser.add_argument("--checkout", help="runtime-plan/apply: the Agents Neuron Hands checkout (default: this product)")
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
-                                       "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
+                                       "(default: NEURON_HANDS_HOME, else %%USERPROFILE%%/.neuron-hands on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
     parser.add_argument("--config", type=Path, help="hook-status, distill-next, distill-submit, decide, "
                                                     "owner-plan, owner-run, hooks-mode: the Claude Code hooks.json")

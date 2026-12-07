@@ -333,7 +333,7 @@ class CliTest(ScheduledBase):
         home = self.root / "home"
         home.mkdir(exist_ok=True)
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_PROJECT_DIR")}
-        env.update(CLAUDEX_HOME=str(self.root / "claudex-home"), LOCALAPPDATA=str(self.root / "local"),
+        env.update(NEURON_HANDS_HOME=str(self.root / "neuron-hands-home"), LOCALAPPDATA=str(self.root / "local"),
                    HOME=str(home), USERPROFILE=str(home), PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(PRODUCT), **extra)
         if claudecode:
             env["CLAUDECODE"] = "1"

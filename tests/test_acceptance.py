@@ -26,7 +26,7 @@ class AcceptanceScripts(unittest.TestCase):
         home.mkdir()
         # The scripts start the CLI with the inherited environment; keep every user folder inside the test.
         self.env = dict(BASE_ENV, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(self.tmp / "local"),
-                        CLAUDEX_HOME=str(self.tmp / "claudex-home"), PYTHONUTF8="0", PYTHONIOENCODING="utf-8")
+                        NEURON_HANDS_HOME=str(self.tmp / "neuron-hands-home"), PYTHONUTF8="0", PYTHONIOENCODING="utf-8")
 
     def run_script(self, path, *args, expect=0):
         result = subprocess.run([sys.executable, "-B", str(path), *map(str, args)], cwd=PRODUCT, env=self.env,
@@ -48,7 +48,7 @@ def hermetic_env(tmp):
     home = Path(tmp) / "home"
     home.mkdir(exist_ok=True)
     return dict(BASE_ENV, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(Path(tmp) / "local"),
-                CLAUDEX_HOME=str(Path(tmp) / "claudex-home"), PYTHONIOENCODING="utf-8")
+                NEURON_HANDS_HOME=str(Path(tmp) / "neuron-hands-home"), PYTHONIOENCODING="utf-8")
 
 
 def script(env, path, *args, expect=0):
@@ -139,7 +139,7 @@ class M4OwnerKit(unittest.TestCase):
             brief = (folder / "brief.md").read_text(encoding="utf-8")
             self.assertIn(KIT["pairs"][row["pair"]]["tasks"][row["task"]]["prompt"], brief)
             # Both arms use the same CLI call (decision F: no MCP server); only the pool behind it differs.
-            server = json.loads((folder / "claudex-cli.json").read_text(encoding="utf-8"))["claudex-m4"]
+            server = json.loads((folder / "neuron-hands-cli.json").read_text(encoding="utf-8"))["neuron-hands-m4"]
             self.assertEqual(server["args"][server["args"].index("--repo") + 1], pools[row["arm"]])
             self.assertNotIn("mcp", server["args"])
             self.assertFalse((folder / ".mcp.json").exists())
@@ -378,7 +378,7 @@ class M4OwnerKit(unittest.TestCase):
             folder.mkdir(parents=True)
         config = {"allowlist": [{"root": str(demo), "scope": "project:m1-demo"}], "repo": str(live)}
         (home / "claude-code" / "hooks.json").write_text(json.dumps(config), encoding="utf-8")
-        env = dict(self.env, CLAUDEX_HOME=str(home))
+        env = dict(self.env, NEURON_HANDS_HOME=str(home))
         self.assertIn("allowlist", script(env, M4 / "setup.py", demo / "m4-trial", expect=1))
         self.assertIn("pool", script(env, M4 / "setup.py", live / "m4-trial", expect=1))
         self.assertFalse((demo / "m4-trial").exists() or (live / "m4-trial").exists())
@@ -555,7 +555,7 @@ class CrossHostTasks(unittest.TestCase):
         tasks = self.original["tasks"]
         self.assertEqual(sorted(tasks), ["estimate", "prototype"])
         for folder in tasks.values():
-            server = json.loads((Path(folder) / "claudex-cli.json").read_text(encoding="utf-8"))["claudex-m4"]
+            server = json.loads((Path(folder) / "neuron-hands-cli.json").read_text(encoding="utf-8"))["neuron-hands-m4"]
             self.assertEqual(server["args"][server["args"].index("--repo") + 1], self.original["pool"])
             self.assertIn("propose", (Path(folder) / "brief.md").read_text(encoding="utf-8"))
         # Nothing ready-made: the prototype folder holds the data, never a deliverable.

@@ -20,7 +20,7 @@ from .session import within
 COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 NAME = re.compile(r'[^\x00-\x1f<>:"\\|?*]*[^\x00-\x1f<>:"\\|?* .]\Z')
 ORIGIN = "_origin.json"
-RECEIPT = "claudex-runtime.json"
+RECEIPT = "neuron-hands-runtime.json"
 PROBE = "import neuron_hands,sys;sys.stdout.buffer.write(neuron_hands.__file__.encode())"
 READY = ("ready", "upgrade", "satisfied")
 DIFFERS = "the archive differs from git ls-tree -r; check export-ignore and export-subst attributes"
@@ -45,7 +45,7 @@ def _read(path):
 
 def _write(path, data):
     """Atomic replace through a temporary file in the same folder."""
-    fd, temp = tempfile.mkstemp(prefix=".claudex-", suffix=".tmp", dir=path.parent)
+    fd, temp = tempfile.mkstemp(prefix=".neuron-hands-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
@@ -69,22 +69,22 @@ def _env():
 
 
 def default_root(env=None):
-    """The ClaudeX root: CLAUDEX_HOME on every OS when set; otherwise %USERPROFILE%/.claudex on Windows, which MSIX
+    """The Agents Neuron Hands root: NEURON_HANDS_HOME on every OS when set; otherwise %USERPROFILE%/.neuron-hands on Windows, which MSIX
     apps such as Claude Desktop do not redirect for the processes they start (they do %LOCALAPPDATA%), and
-    XDG_STATE_HOME/claudex or ~/.local/state/claudex elsewhere (design 4.1)."""
+    XDG_STATE_HOME/neuron-hands or ~/.local/state/neuron-hands elsewhere (design 4.1)."""
     env = os.environ if env is None else env
-    if env.get("CLAUDEX_HOME"):
-        root = Path(env["CLAUDEX_HOME"])
-        require(root.is_absolute(), "set CLAUDEX_HOME to an absolute folder")
+    if env.get("NEURON_HANDS_HOME"):
+        root = Path(env["NEURON_HANDS_HOME"])
+        require(root.is_absolute(), "set NEURON_HANDS_HOME to an absolute folder")
         return root
     if os.name == "nt":
-        root = (Path(env["USERPROFILE"]) if env.get("USERPROFILE") else Path.home()) / ".claudex"
+        root = (Path(env["USERPROFILE"]) if env.get("USERPROFILE") else Path.home()) / ".neuron-hands"
         require(root.is_absolute(), "set USERPROFILE to an absolute folder")
         return root
     base = env.get("XDG_STATE_HOME")
     root = Path(base) if base else Path.home() / ".local" / "state"
     require(root.is_absolute(), "set XDG_STATE_HOME to an absolute folder")
-    return root / "neuron_hands"
+    return root / "neuron-hands"
 
 
 def root_warnings(root, env=None):
@@ -96,10 +96,10 @@ def root_warnings(root, env=None):
     if not local or not os.path.isabs(local):
         return []
     require(not within(root, Path(local) / "Packages"),
-            "keep the ClaudeX root out of %LOCALAPPDATA%/Packages, which MSIX apps such as Claude Desktop virtualize")
+            "keep the Agents Neuron Hands root out of %LOCALAPPDATA%/Packages, which MSIX apps such as Claude Desktop virtualize")
     if os.name == "nt" and within(root, local):
         return [f"the root {root} is under %LOCALAPPDATA% and may be virtualized for MSIX apps such as Claude Desktop;"
-                " prefer %USERPROFILE%/.claudex or set CLAUDEX_HOME"]
+                " prefer %USERPROFILE%/.neuron-hands or set NEURON_HANDS_HOME"]
     return []
 
 
@@ -130,7 +130,7 @@ def _places(args, repo):
     """The checkout and the install root; the root stays apart from the product, checkout and memory, outside Git."""
     checkout = _folder(args.get("checkout", repository.PRODUCT), "checkout")
     root = _folder(args["root"], "root") if "root" in args else default_root()
-    guarded = [(checkout, "the checkout"), *((place, "the running ClaudeX product") for place in product_roots()),
+    guarded = [(checkout, "the checkout"), *((place, "the running Agents Neuron Hands product") for place in product_roots()),
                *([(repo, "the memory repository")] if repo is not None else [])]
     for place, name in guarded:
         # FU-65: name the place and how they collide, never either path.
@@ -236,10 +236,10 @@ def _venv(runtime, cwd):
 
 
 def _probe(python, cwd):
-    """Import ClaudeX the way hooks will: isolated mode, from the state folder."""
+    """Import Agents Neuron Hands the way hooks will: isolated mode, from the state folder."""
     run = subprocess.run([str(python), "-I", "-c", PROBE], cwd=cwd, env=_env(), stdin=subprocess.DEVNULL,
                          capture_output=True, timeout=60)
-    require(run.returncode == 0 and run.stdout, "the runtime cannot import ClaudeX in isolated mode")
+    require(run.returncode == 0 and run.stdout, "the runtime cannot import Agents Neuron Hands in isolated mode")
     return run.stdout.decode("utf-8")
 
 
@@ -272,8 +272,8 @@ def _plan(args, repo):
     try:
         top = repository.git(checkout, "rev-parse", "--show-toplevel")
     except ValueError as exc:
-        raise ValueError("give the top folder of the ClaudeX checkout") from exc
-    require(within(top, checkout) and within(checkout, top), "give the top folder of the ClaudeX checkout")
+        raise ValueError("give the top folder of the Agents Neuron Hands checkout") from exc
+    require(within(top, checkout) and within(checkout, top), "give the top folder of the Agents Neuron Hands checkout")
     require(repository.git(checkout, "cat-file", "-t", commit) == "commit", "the SHA must identify a commit")
     files = _tree(checkout, commit)
     require("neuron_hands/__init__.py" in files and "neuron_hands/" + ORIGIN not in files,
@@ -346,7 +346,7 @@ def runtime_apply(args, repo=None):
                 _write(pth, work["pth"])
                 done("pth")
             module = _probe(python, root)
-            require(within(module, product), "the runtime imports ClaudeX from outside product/" + plan["commit"])
+            require(within(module, product), "the runtime imports Agents Neuron Hands from outside product/" + plan["commit"])
         except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
             if stage == "pth":  # Put the previous neuron_hands.pth and receipt back; the runtime keeps its last snapshot.
                 _restore(pth, kept[0])

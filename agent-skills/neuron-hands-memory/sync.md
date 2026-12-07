@@ -12,7 +12,7 @@
 - `due` 是 `true`：還有 commit 等著推，`at` 是從何時開始。直接替使用者推一次：
 
   ```bash
-  'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync-due
+  'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync-due
   ```
 
   - 回 `synchronized`：說「已推上 GitHub @<version 前 7 碼>」。
@@ -31,7 +31,7 @@
 照 SKILL.md 的「自動取值」跑 `hook-status` 取 `<pool>`，再跑：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' status --read-only
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' status --read-only
 ```
 
 - `remote` 是 `null`：還沒設遠端，走第 2 節。
@@ -42,46 +42,46 @@
 
 1. 請擁有者在 GitHub 網頁建一個**私有、空的** repo：README、.gitignore、License 都不要勾。把網址貼回對話（例如 `https://github.com/<帳號>/<repo>.git`）。
 2. 問一句：「這個 repo 是私有的、而且是空的嗎？」擁有者明確回答「是」之前，不要往下做。
-3. 預覽：把 `{"remote":"<remote>","branch":"main"}` 寫成 `D:/claudex-install/remote-preview.json`，再執行：
+3. 預覽：把 `{"remote":"<remote>","branch":"main"}` 寫成 `D:/neuron-hands-install/remote-preview.json`，再執行：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' remote-preview --file 'D:/claudex-install/remote-preview.json'
+   'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' remote-preview --file 'D:/neuron-hands-install/remote-preview.json'
    ```
 
-4. 把回傳的**整個物件**原樣寫進 `D:/claudex-install/remote.json`（含 `remote`、`branch`、`expected_head`、`expected_old`；第一次 `expected_old` 是 `null`，這個鍵也要保留），再加上 `"private_confirmed": true`。用 Write 工具寫，UTF-8。
-5. 照 SKILL.md 的「擁有者同意」請擁有者同意設遠端（`D:/claudex-install/owner-plan.json` 內容 `{"action":"remote-set","file":"D:/claudex-install/remote.json"}`）：
+4. 把回傳的**整個物件**原樣寫進 `D:/neuron-hands-install/remote.json`（含 `remote`、`branch`、`expected_head`、`expected_old`；第一次 `expected_old` 是 `null`，這個鍵也要保留），再加上 `"private_confirmed": true`。用 Write 工具寫，UTF-8。
+5. 照 SKILL.md 的「擁有者同意」請擁有者同意設遠端（`D:/neuron-hands-install/owner-plan.json` 內容 `{"action":"remote-set","file":"D:/neuron-hands-install/remote.json"}`）：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' owner-plan --file 'D:/claudex-install/owner-plan.json'
+   'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' owner-plan --file 'D:/neuron-hands-install/owner-plan.json'
    ```
 
-   把 `tell_owner` 原樣轉告；擁有者打「同意 代碼」後把 `{"code":"<代碼>"}` 寫成 `D:/claudex-install/owner-run.json` 並執行 `owner-run`，成功（`"changed": true`）再照第 3 節自己做第一次推送：
+   把 `tell_owner` 原樣轉告；擁有者打「同意 代碼」後把 `{"code":"<代碼>"}` 寫成 `D:/neuron-hands-install/owner-run.json` 並執行 `owner-run`，成功（`"changed": true`）再照第 3 節自己做第一次推送：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands owner-run --file 'D:/claudex-install/owner-run.json'
+   'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands owner-run --file 'D:/neuron-hands-install/owner-run.json'
    ```
 
    跟擁有者說的話例如：「接下來要把記憶庫的備份位置設成你剛建的私有 GitHub 庫，之後新的記憶都會自動推上去。」然後原樣轉告 `tell_owner`。
 
-   `owner-plan`／`owner-run` 回「transcript cannot be found」時，先照 SKILL.md 的「找不到對話紀錄時」請擁有者開新對話再試。仍然不行、而且擁有者說要自己做時，先用 Write 工具寫好 `D:/claudex-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`），再給這一行，請擁有者在「命令提示字元」（不是 PowerShell）貼上（設遠端，成功才接著第一次推送）：
+   `owner-plan`／`owner-run` 回「transcript cannot be found」時，先照 SKILL.md 的「找不到對話紀錄時」請擁有者開新對話再試。仍然不行、而且擁有者說要自己做時，先用 Write 工具寫好 `D:/neuron-hands-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`），再給這一行，請擁有者在「命令提示字元」（不是 PowerShell）貼上（設遠端，成功才接著第一次推送）：
 
    ```bat
-   "%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> remote-set --file D:/claudex-install/remote.json && "%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> sync --file D:/claudex-install/push.json
+   "%USERPROFILE%\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> remote-set --file D:/neuron-hands-install/remote.json && "%USERPROFILE%\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> sync --file D:/neuron-hands-install/push.json
    ```
 
    應該會看到：先印出含 `"changed": true` 的結果，再印出 `"status": "synchronized"`。
 
 - `remote-set` 回 `review the current remote preview and confirm private access`：中間 HEAD 變了（例如又核准了一筆），重跑第 3、4 步再給一次。
-- `sync` 回 `is not a ClaudeX memory pool`：那個 repo 不是空的（建立時勾了 README 等），請擁有者換一個空的 repo。
+- `sync` 回 `is not an Agents Neuron Hands memory pool`：那個 repo 不是空的（建立時勾了 README 等），請擁有者換一個空的 repo。
 
 ## 3. 推送（已經有遠端）
 
-你自己執行。`<remote>` 是 `status` 的 `remote.remote`：GitHub 這類網址必須**一字不差**；遠端是本機資料夾時（例如測試用的 bare repo）改寫成正斜線，ClaudeX 接受同一路徑的任何寫法，也免去 JSON 裡反斜線要寫成 `\\` 的麻煩：
+你自己執行。`<remote>` 是 `status` 的 `remote.remote`：GitHub 這類網址必須**一字不差**；遠端是本機資料夾時（例如測試用的 bare repo）改寫成正斜線，Agents Neuron Hands 接受同一路徑的任何寫法，也免去 JSON 裡反斜線要寫成 `\\` 的麻煩：
 
-先用 Write 工具寫 UTF-8 的 `D:/claudex-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`）：
+先用 Write 工具寫 UTF-8 的 `D:/neuron-hands-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync --file 'D:/claudex-install/push.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync --file 'D:/neuron-hands-install/push.json'
 ```
 
 應該會看到：`"status": "synchronized"`。
@@ -91,15 +91,15 @@
 只想拉回遠端的新內容（換電腦後、或另一台推過）時：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' sync
 ```
 
 ## 4. 推送之後確認
 
-把 `{"remote":true}` 寫成 `D:/claudex-install/health.json`：
+把 `{"remote":true}` 寫成 `D:/neuron-hands-install/health.json`：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' health --file 'D:/claudex-install/health.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' health --file 'D:/neuron-hands-install/health.json'
 ```
 
 - 回 `"remote_check": "matching commit"` 才說「已同步到 GitHub @<version 前 7 碼>」。
@@ -113,7 +113,7 @@
 
 ## 5. GitHub 登入失敗：改用 token 環境變數
 
-推送因為 GitHub 登入失敗時（`push-failed`、`git push failed`，或 `hook-status` 的 `push.error` 提到認證），改讓 ClaudeX 從環境變數讀 token，不靠 Windows 的認證視窗：
+推送因為 GitHub 登入失敗時（`push-failed`、`git push failed`，或 `hook-status` 的 `push.error` 提到認證），改讓 Agents Neuron Hands 從環境變數讀 token，不靠 Windows 的認證視窗：
 
 1. 請擁有者**自己**設定環境變數（不要貼進對話）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token；按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在「使用者變數」按「新增」，名稱填 `GithubSelfToken`，值貼上 token，按「確定」兩次；然後完全關掉 Claude app 再打開，回到對話說「好了」。
 2. 新對話裡確認變數看得到，但不印出值：
@@ -125,7 +125,7 @@
 3. 照第 2 節第 3 到 5 步重做一次遠端設定，只是 `remote-preview.json` 多帶 `"token_env":"GithubSelfToken"`（遠端網址不變），例如 `{"remote":"<remote>","branch":"main","token_env":"GithubSelfToken"}`：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' remote-preview --file 'D:/claudex-install/remote-preview.json'
+   'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' remote-preview --file 'D:/neuron-hands-install/remote-preview.json'
    ```
 
    `owner-plan` 的說明會寫「用環境變數 GithubSelfToken 裡的 token 登入（只記名稱，不記 token）」。擁有者打「同意 代碼」、`owner-run` 成功後，照第 3 節推送一次；`status` 的 `remote` 應有 `"token_env_set": true`。

@@ -14,18 +14,18 @@ from neuron_hands.session import within
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-PACKAGE = {"neuron_hands/__init__.py": '"""Synthetic ClaudeX product."""\n__version__ = "0-synthetic"\n',
+PACKAGE = {"neuron_hands/__init__.py": '"""Synthetic Agents Neuron Hands product."""\n__version__ = "0-synthetic"\n',
            "neuron_hands/notes.txt": "first line\nsecond line\n", "README.md": "# Synthetic product\n"}
 
 
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="claudex-runtime-")
+        tmp = tempfile.TemporaryDirectory(prefix="neuron-hands-runtime-")
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         # Default locations must land in this temporary folder, never in the owner's profile or %LOCALAPPDATA%.
         patcher = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.base / "localappdata"),
-                                               "CLAUDEX_HOME": str(self.base / "claudex-home")})
+                                               "NEURON_HANDS_HOME": str(self.base / "neuron-hands-home")})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.checkout = self.base / "checkout"
@@ -81,7 +81,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(plan, runtime.runtime_plan(self.args(self.first)))
         self.assertFalse(self.root.parent.exists())
         default = runtime.runtime_plan({"commit": self.first, "checkout": str(self.checkout)})
-        self.assertTrue(within(default["items"][0]["destination"], self.base / "claudex-home"))
+        self.assertTrue(within(default["items"][0]["destination"], self.base / "neuron-hands-home"))
         self.assertNotIn("warnings", default)
 
     def test_apply_installs_a_verified_snapshot_and_an_isolated_runtime(self):
@@ -168,7 +168,7 @@ class RuntimeTests(unittest.TestCase):
     def test_upgrade_switches_snapshots_and_a_failed_probe_rolls_back(self):
         installed = self.install(self.first)
         pth = Path(installed["items"][2]["destination"])
-        second = self.commit({"neuron_hands/__init__.py": '"""Synthetic ClaudeX, second release."""\n'}, "Second release")
+        second = self.commit({"neuron_hands/__init__.py": '"""Synthetic Agents Neuron Hands, second release."""\n'}, "Second release")
         plan = runtime.runtime_plan(self.args(second))
         self.assertEqual(self.statuses(plan), ["ready", "satisfied", "upgrade"])
         result = runtime.runtime_apply(self.args(second, plan_id=plan["plan_id"]))
@@ -243,7 +243,7 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "product origin", msg=text):
                 runtime.product_roots(product)
 
-    @unittest.skipUnless((repository.PRODUCT / ".git").exists(), "needs the ClaudeX Git checkout")
+    @unittest.skipUnless((repository.PRODUCT / ".git").exists(), "needs the Agents Neuron Hands Git checkout")
     def test_this_checkout_installs_and_runs_from_its_snapshot(self):
         head = repository.head(repository.PRODUCT)
         args = {"commit": head, "root": str(self.root)}
@@ -294,20 +294,20 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "apart"):
             runtime.dispatch("runtime-plan", self.root.parent, owner, self.args(self.first))
 
-    def test_default_root_is_claudex_home_then_the_profile_folder(self):
-        # CLAUDEX_HOME wins on every OS. Windows otherwise takes %USERPROFILE%/.claudex, never %LOCALAPPDATA%,
+    def test_default_root_is_neuron_hands_home_then_the_profile_folder(self):
+        # NEURON_HANDS_HOME wins on every OS. Windows otherwise takes %USERPROFILE%/.neuron-hands, never %LOCALAPPDATA%,
         # which MSIX apps such as Claude Desktop redirect for the processes they start.
         local = {"LOCALAPPDATA": "C:\\Users\\Synthetic\\AppData\\Local", "XDG_STATE_HOME": str(self.base / "xdg")}
-        self.assertEqual(runtime.default_root(dict(local, CLAUDEX_HOME=str(self.base / "home"))), self.base / "home")
-        with self.assertRaisesRegex(ValueError, "CLAUDEX_HOME"):
-            runtime.default_root({"CLAUDEX_HOME": "relative"})
+        self.assertEqual(runtime.default_root(dict(local, NEURON_HANDS_HOME=str(self.base / "home"))), self.base / "home")
+        with self.assertRaisesRegex(ValueError, "NEURON_HANDS_HOME"):
+            runtime.default_root({"NEURON_HANDS_HOME": "relative"})
         if os.name == "nt":
             self.assertEqual(runtime.default_root(dict(local, USERPROFILE="C:\\Users\\Synthetic")),
-                             Path("C:/Users/Synthetic/.claudex"))
+                             Path("C:/Users/Synthetic/.neuron-hands"))
             with self.assertRaisesRegex(ValueError, "USERPROFILE"):
                 runtime.default_root({"USERPROFILE": "relative"})
         else:
-            self.assertEqual(runtime.default_root(local), self.base / "xdg" / "neuron_hands")
+            self.assertEqual(runtime.default_root(local), self.base / "xdg" / "neuron-hands")
 
     def test_plan_refuses_msix_package_folders_and_warns_under_localappdata(self):
         local = self.base / "localappdata"

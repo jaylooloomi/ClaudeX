@@ -1,7 +1,7 @@
 """GIT-08 and GIT-09 on this machine: loopback HTTPS and SSH endpoints and a self-hosted backup restore.
 
 Everything lives in one new folder: certificates, keys, endpoints, pools and the Git configuration the
-clients use (HOME points inside it). Nothing reaches the user's own Git, SSH or ClaudeX settings.
+clients use (HOME points inside it). Nothing reaches the user's own Git, SSH or Agents Neuron Hands settings.
 The run prints one JSON record and, with --out, also saves it as the raw output (ACC-2).
 
 GIT-08  HTTPS (git http-backend behind Python ssl) and SSH (Windows OpenSSH sshd on 127.0.0.1, temporary
@@ -70,7 +70,7 @@ class Roles:
         home = self.work / "homes" / role
         (home / ".ssh").mkdir(parents=True, exist_ok=True)
         return dict(self.base, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home / "local"),
-                    CLAUDEX_HOME=str(home / "neuron_hands"), GIT_CONFIG_NOSYSTEM="1", PYTHONUTF8="1")
+                    NEURON_HANDS_HOME=str(home / "neuron_hands"), GIT_CONFIG_NOSYSTEM="1", PYTHONUTF8="1")
 
     def gitconfig(self, role, text):
         path = Path(self.env(role)["HOME"]) / ".gitconfig"
@@ -515,7 +515,7 @@ if __name__ == "__main__":
                         help="run only these parts (repeat); default: all three")
     parser.add_argument("--out", type=Path, help="also save the JSON record here")
     args = parser.parse_args()
-    with TemporaryDirectory(prefix="claudex-git-", ignore_cleanup_errors=True) as directory:
+    with TemporaryDirectory(prefix="neuron-hands-git-", ignore_cleanup_errors=True) as directory:
         result = main(Path(directory), set(args.only or ("https", "ssh", "backup")))
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:

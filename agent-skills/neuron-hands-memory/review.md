@@ -11,7 +11,7 @@
 照 SKILL.md 的「自動取值」取 `<pool>` 和所有範圍，然後（範圍要帶齊）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' review-plan --scope global --scope project:<名稱>
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' review-plan --scope global --scope project:<名稱>
 ```
 
 卡片在 `groups[].candidates[]`。沒有卡片就說「目前沒有待審」，結束。沒有命中審查關卡的候選早已直接生效，不會出現在這裡；卡片的 `gates` 說明它為什麼停下來（`sensitive`、`conflict`、`external`），沒有 `gates` 但有 `warnings` 的是還缺欄位的草稿，由送件的 Agent 補齊，不給擁有者決定。（`review-plan` 會順便收取 `inbox/`，使用者問「有什麼待審」時這樣做是對的，收進來的候選也該讓擁有者看到。）
@@ -20,10 +20,10 @@
 
 每張卡片在聊天裡寫一行：編號、一句話內容、類型、範圍、為什麼停下（`gates`）、證據強不強、有沒有和既有記憶重複或衝突，最後是建議（核准／退回／拒絕／略過）和一句理由。證據弱、範圍不清楚或像是一次性的內容，建議略過或退回。
 
-需要看差異時（範圍一樣要帶齊），把 `{"event_id":"<event_id>"}` 寫成 `D:/claudex-install/preview.json`：
+需要看差異時（範圍一樣要帶齊），把 `{"event_id":"<event_id>"}` 寫成 `D:/neuron-hands-install/preview.json`：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' preview --scope global --scope project:<名稱> --file 'D:/claudex-install/preview.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' preview --scope global --scope project:<名稱> --file 'D:/neuron-hands-install/preview.json'
 ```
 
 最後告訴擁有者怎麼回：「請直接打，例如『第 1 筆核准，第 2 筆退回』、『approve 1』或『全部核准』。」
@@ -32,10 +32,10 @@
 
 擁有者的那一則訊息要**只有**編號和動作（核准、退回、拒絕、略過，或 approve、return、reject、skip），例如「第 1 筆核准，第 2 筆退回」「1 核准 2 拒絕」「全部核准」。多一個字就不算，例如「第 1 筆核准也可以吧」「不要，第 1 筆核准」；問句（「全部核准？」「第 1 筆核准嗎」）不算；同一編號給兩種動作也不算。不清楚時請擁有者照格式再打一次，不要自己猜。
 
-然後把 `{"version":"<review-plan 的 version>","shown":["<第 1 筆的 event_id>","<第 2 筆的 event_id>"]}` 寫成 `D:/claudex-install/decide.json`（`version`、`shown` 用第 1 節記下的值，`shown` 依編號順序），在 bash 執行：
+然後把 `{"version":"<review-plan 的 version>","shown":["<第 1 筆的 event_id>","<第 2 筆的 event_id>"]}` 寫成 `D:/neuron-hands-install/decide.json`（`version`、`shown` 用第 1 節記下的值，`shown` 依編號順序），在 bash 執行：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands decide --file 'D:/claudex-install/decide.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands decide --file 'D:/neuron-hands-install/decide.json'
 ```
 
 - 不帶決定、不帶理由；理由由系統寫成「擁有者在對話中決定」。擁有者說了退回的原因，就在聊天裡轉述，不要放進指令。
@@ -55,7 +55,7 @@
 3. 擁有者打字後執行 `decide`，`decide.json` 多帶 `provisional`（顯示過的條目 `id`，照編號順序；沒有卡片時 `shown` 給空清單），例如 `{"version":"<review-plan 的 version>","shown":[],"provisional":["<第 1 筆條目 id>"]}`：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands decide --file 'D:/claudex-install/decide.json'
+   'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands decide --file 'D:/neuron-hands-install/decide.json'
    ```
 
 - 確認後的層級是 `confirmed`：擁有者的規則，不代表方法已實證；要升 `verified` 只能靠實際使用的結果：擁有者自己在終端機送的回饋，或驗證者收據；Agent 的回報不算。
@@ -73,10 +73,10 @@
 只在擁有者主動說「我想自己在終端機審查」時才給，平常一律在對話裡審（第 2 節）。請擁有者從開始功能表開「命令提示字元」（搜尋 `cmd`；不要用 PowerShell，Git Bash 也不行，它不是真正的主控台），貼上這一行（每筆顯示一張卡片，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）：
 
 ```bat
-"%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> --scope global --scope project:<名稱> review
+"%USERPROFILE%\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> --scope global --scope project:<名稱> review
 ```
 
 
 ## 以前的每日按鈕
 
-以前做過的 `ClaudeX-review-sync.cmd`（審查加推送的按鈕）已經不需要：生效與推送都是自動的，待審在對話裡決定。擁有者問起時這樣說明；要刪掉由擁有者自己刪，你不要執行它。
+以前做過的 `neuron-hands-review-sync.cmd`（審查加推送的按鈕）已經不需要：生效與推送都是自動的，待審在對話裡決定。擁有者問起時這樣說明；要刪掉由擁有者自己刪，你不要執行它。

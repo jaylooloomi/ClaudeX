@@ -13,7 +13,7 @@ from neuron_hands import hook, owner, pool, repository
 
 PRODUCT = Path(__file__).resolve().parents[1]
 ENV = {k: v for k, v in os.environ.items()
-       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
+       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "NEURON_HANDS_WORKER", "NEURON_HANDS_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
                     "CLAUDE_CODE_SESSION_ID"}}
 SESSION = "7a2d3b0f-4c8e-4d66-8b21-3f5e9c7d8e42"
 OTHER = "1c4e6a8b-0d2f-4a6c-9e1b-3d5f7a9c1e30"
@@ -45,7 +45,7 @@ class DecideTest(unittest.TestCase):
         self.text = "第 1 筆核准"
         self.write_transcript({"kind": "human"})
         self.env = dict(ENV, USERPROFILE=str(self.base / "home"), HOME=str(self.base / "home"),
-                        CLAUDEX_HOME=str(self.base / "claudex-home"))
+                        NEURON_HANDS_HOME=str(self.base / "neuron-hands-home"))
         repository.dispatch("init", self.repo, OWNER, {})
         # Two gated candidates around one that applies at once and one kept pending without a gate.
         for event, item, extra in (("g-one", entry("alpha", body=STEER), {}), ("plain", entry("beta"), {}),

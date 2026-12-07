@@ -354,7 +354,7 @@ class MemoryGitTests(GitFixture):
         with self.assertRaisesRegex(ValueError, "git fetch failed"):
             self.call("connect", self.two, remote=self.remote, private_confirmed=True)
         self.assertFalse(self.two.exists())
-        self.assertFalse(list(self.base.glob(".claudex-setup-*")))
+        self.assertFalse(list(self.base.glob(".neuron-hands-setup-*")))
 
     def test_remote_that_is_not_a_memory_pool_is_named(self):
         # A new GitHub or Forgejo repository created with "Add a README" already has a main branch without the
@@ -367,11 +367,11 @@ class MemoryGitTests(GitFixture):
         r.git(seed, "commit", "-qm", "Initial commit")
         r.git(seed, "push", "-q", self.remote, "main")
         readme = r.git(self.base, "--git-dir=" + self.remote, "rev-parse", "main")
-        hint = "remote branch main is not a ClaudeX memory pool"
+        hint = "remote branch main is not an Agents Neuron Hands memory pool"
         with self.assertRaisesRegex(ValueError, hint + r".*empty repository"):
             self.call("connect", self.two, remote=self.remote, private_confirmed=True)
         self.assertFalse(self.two.exists())
-        self.assertFalse(list(self.base.glob(".claudex-setup-*")))
+        self.assertFalse(list(self.base.glob(".neuron-hands-setup-*")))
         self.configure()
         version = r.head(self.one)
         with self.assertRaisesRegex(ValueError, hint):
@@ -493,7 +493,7 @@ class MemoryGitTests(GitFixture):
         base = r.head(self.one)
 
         def commit(changes=None, records=None):
-            # Reserved names cannot be written by ClaudeX but can arrive in commits made elsewhere.
+            # Reserved names cannot be written by Agents Neuron Hands but can arrive in commits made elsewhere.
             with patch.object(layout, "_component_ok", lambda part: part not in ("", ".", "..")):
                 tree = r.git(self.one, "mktree", "-z", input_bytes=records.encode()) if records else \
                     layout.build_tree(self.one, base, changes)
@@ -509,7 +509,7 @@ class MemoryGitTests(GitFixture):
         r._check_tree(self.one, commit({path: "synthetic\n" for path in legacy}))
         for path in ("inbox/candidate.md", "notes.md", "TASKS.md", "skills", "memory", "experiences/windows.md",
                      "preferences/sub/tone.md", "preferences/README.md", "workflows/notes.txt",
-                     "experiences/aux/tools.md", "skills/.hidden/x.md", ".claudex/x.md", "memory/.hidden.md",
+                     "experiences/aux/tools.md", "skills/.hidden/x.md", ".neuron-hands/x.md", "memory/.hidden.md",
                      "experiences/cc-auto/tools.md"):
             with self.assertRaisesRegex(ValueError, "unapproved paths", msg=path):
                 r._check_tree(self.one, commit({path: "synthetic\n"}))

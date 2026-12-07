@@ -15,7 +15,7 @@ from neuron_hands import approval, cli, hook, repository
 
 PRODUCT = Path(__file__).resolve().parents[1]
 ENV = {k: v for k, v in os.environ.items()
-       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
+       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "NEURON_HANDS_WORKER", "NEURON_HANDS_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
                     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"}}
 SESSION = "7a2d3b0f-4c8e-4d66-8b21-3f5e9c7d8e42"
 OTHER = "1c4e6a8b-0d2f-4a6c-9e1b-3d5f7a9c1e30"
@@ -44,7 +44,7 @@ class ApprovalTest(unittest.TestCase):
         self.config.write_text(json.dumps({"mode": "probe", "repo": str(self.repo), "state_dir": str(self.hooks),
                                            "allowlist": []}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         self.env = {"CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_CONFIG_DIR": str(self.claude),
-                    "CLAUDEX_HOME": str(self.base / "claudex-home"), "USERPROFILE": str(self.base / "home"),
+                    "NEURON_HANDS_HOME": str(self.base / "neuron-hands-home"), "USERPROFILE": str(self.base / "home"),
                     "HOME": str(self.base / "home")}
 
     # -- a synthetic transcript ----------------------------------------------------------------------------------
@@ -283,7 +283,7 @@ class ApprovalTest(unittest.TestCase):
                                                  "D:\\pool", None))
 
     def test_claudecode_still_blocks_owner_only_actions(self):
-        env = dict(ENV, CLAUDECODE="1", PYTHONPATH=str(PRODUCT), CLAUDEX_HOME=str(self.base / "claudex-home"))
+        env = dict(ENV, CLAUDECODE="1", PYTHONPATH=str(PRODUCT), NEURON_HANDS_HOME=str(self.base / "neuron-hands-home"))
         for argv in (["--repo", str(self.repo), "remote-set", "--json", "{}"],
                      ["hooks-mode", "--config", str(self.config), "--json", '{"mode": "capture"}'],
                      ["--repo", str(self.repo), "approve", "--json", "{}"]):
@@ -305,7 +305,7 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "probe or capture"):
             approval.hooks_mode({"config": str(self.config), "mode": "off"})
         # The owner CLI runs it directly outside Claude Code.
-        env = dict(ENV, PYTHONPATH=str(PRODUCT), CLAUDEX_HOME=str(self.base / "claudex-home"))
+        env = dict(ENV, PYTHONPATH=str(PRODUCT), NEURON_HANDS_HOME=str(self.base / "neuron-hands-home"))
         done = subprocess.run([sys.executable, "-m", "neuron_hands", "hooks-mode", "--config", str(self.config),
                                "--json", '{"mode": "probe"}'], cwd=self.base, env=env, capture_output=True)
         self.assertEqual(done.returncode, 0, done.stderr)

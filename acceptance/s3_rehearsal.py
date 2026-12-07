@@ -5,7 +5,7 @@ This is NOT the S3 acceptance. It runs on the owner's existing Windows machine, 
 renamed away for a while. It shows which commands Claude will run on the VM and what they should return.
 
 Everything is written under --root (a new run folder per call): a copy of the product, a venv that imports it,
-HOME, USERPROFILE, LOCALAPPDATA, APPDATA, CLAUDEX_HOME and GIT_CONFIG_GLOBAL, the pools, the bare remote, host
+HOME, USERPROFILE, LOCALAPPDATA, APPDATA, NEURON_HANDS_HOME and GIT_CONFIG_GLOBAL, the pools, the bare remote, host
 configs, receipts, every command with its input, output and exit code (transcript.jsonl) and summary.json.
 No child sees the caller's Claude Code, Codex or Python variables, and the owner's live install is refused as a root.
 """
@@ -23,7 +23,7 @@ import sys
 PRODUCT = Path(__file__).resolve().parents[1]
 EXAMPLES = PRODUCT / "examples"
 LABEL = "simulation: one Windows machine, folders as devices, local bare Git as the private remote"
-PROTECTED = [Path.home() / ".claudex", Path.home() / ".claude", Path("D:/claudex-m1/pool"), Path("D:/claudex-m1/demo")]
+PROTECTED = [Path.home() / ".neuron-hands", Path.home() / ".claude", Path("D:/claudex-m1/pool"), Path("D:/claudex-m1/demo")]
 
 
 def _inside(path, parent):
@@ -41,7 +41,7 @@ class Run:
         self.checks = []
         home = folder / "home"
         self.folders = {"HOME": home, "USERPROFILE": home, "LOCALAPPDATA": home / "AppData" / "Local",
-                        "APPDATA": home / "AppData" / "Roaming", "CLAUDEX_HOME": home / ".claudex",
+                        "APPDATA": home / "AppData" / "Roaming", "NEURON_HANDS_HOME": home / ".neuron-hands",
                         "XDG_STATE_HOME": home / ".local" / "state", "XDG_CONFIG_HOME": home / ".config"}
         for path in self.folders.values():
             path.mkdir(parents=True, exist_ok=True)
@@ -52,7 +52,7 @@ class Run:
                if not k.upper().startswith(("CLAUDE", "CODEX", "PYTHON", "__PYVENV", "GIT_"))
                and k.upper() not in self.folders}
         env.update({k: str(v) for k, v in self.folders.items()})
-        # ClaudeX drops GIT_* variables for its own Git calls and reads HOME/.gitconfig plus the system config; the
+        # Agents Neuron Hands drops GIT_* variables for its own Git calls and reads HOME/.gitconfig plus the system config; the
         # plain Git calls here use the same files (no GIT_CONFIG_NOSYSTEM), so both see the same core.autocrlf.
         env.update(GIT_CONFIG_GLOBAL=str(gitconfig), GIT_TERMINAL_PROMPT="0")
         self.env = env
@@ -75,7 +75,7 @@ class Run:
         return proc.stdout.strip() if proc.returncode == 0 else None
 
     def cli(self, step, repo, action, expect=0, **args):
-        """One ClaudeX CLI call; returns (exit, parsed stdout or stderr text)."""
+        """One Agents Neuron Hands CLI call; returns (exit, parsed stdout or stderr text)."""
         argv = [self.python, "-I", "-B", "-m", "neuron_hands"] + (["--repo", repo] if repo else []) + [action, "--file", "-"]
         proc = self.run(step, argv, json.dumps(args))
         try:
@@ -170,13 +170,13 @@ def readme_remote(run):
     before = run.git(step, bare, "rev-parse", "main")
     code, error = run.cli(step, run.root / "readme-clone", "connect", 1, remote=str(bare), branch="main", private_confirmed=True)
     run.check(step, "connect to a README-only remote names the cause and creates nothing",
-              code == 1 and "not a ClaudeX memory pool" in error and not (run.root / "readme-clone").exists(), error)
+              code == 1 and "not an Agents Neuron Hands memory pool" in error and not (run.root / "readme-clone").exists(), error)
     run.cli(step, pool, "init")
     _, preview = run.cli(step, pool, "remote-preview", remote=str(bare), branch="main")
     run.cli(step, pool, "remote-set", **preview, private_confirmed=True)
     code, error = run.cli(step, pool, "sync", 1, push=True, expected_remote=str(bare))
     run.check(step, "push to a README-only remote names the cause; remote unchanged",
-              code == 1 and "not a ClaudeX memory pool" in error and run.git(step, bare, "rev-parse", "main") == before, error)
+              code == 1 and "not an Agents Neuron Hands memory pool" in error and run.git(step, bare, "rev-parse", "main") == before, error)
     return error
 
 

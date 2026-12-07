@@ -1,7 +1,7 @@
 """S2.4 across hosts: a prototype task in Claude Code and a cost estimate in another host, one shared pool.
 
 prepare  builds a new synthetic pool (the M4 owner rules plus distractors) and one task folder per host.
-         Each folder holds the brief, the task data and claudex-cli.json (the ClaudeX CLI call); no deliverable is shipped.
+         Each folder holds the brief, the task data and neuron-hands-cli.json (the Agents Neuron Hands CLI call); no deliverable is shipped.
 verify   checks what the hosts delivered against the fixed M4 checklist, and that each task wrote back one
          pending lesson naming the few experiences it used, with why and evidence. Hosts cannot approve.
 
@@ -26,8 +26,8 @@ def write_back(deliverable):
     return "\n".join([
         "## 完成後寫回",
         "",
-        f"交付 {deliverable} 後，用 ClaudeX CLI 的 `propose --file` 送出一條教訓（type 用 lesson，scope 用 global；"
-        "指令是同一資料夾 claudex-cli.json 的 command 加 args，再接 `propose --file <JSON 檔>`）：",
+        f"交付 {deliverable} 後，用 Agents Neuron Hands CLI 的 `propose --file` 送出一條教訓（type 用 lesson，scope 用 global；"
+        "指令是同一資料夾 neuron-hands-cli.json 的 command 加 args，再接 `propose --file <JSON 檔>`）：",
         "",
         "- `links`：列出這次實際取用的經驗 ID，只列真的用到的。",
         "- `why`：這條教訓為什麼值得記住。",

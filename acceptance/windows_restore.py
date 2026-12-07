@@ -17,11 +17,11 @@ CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "Sess
 
 
 def sandbox_env(root):
-    """The environment for every child: home, profile, app-data and ClaudeX folders inside the sandbox, without the
+    """The environment for every child: home, profile, app-data and Agents Neuron Hands folders inside the sandbox, without the
     calling Claude Code session's or Python's own variables, so nothing reads or writes the owner's real setup."""
     home = root / "home"
     folders = {"HOME": home, "USERPROFILE": home, "LOCALAPPDATA": home / "AppData" / "Local",
-               "APPDATA": home / "AppData" / "Roaming", "CLAUDEX_HOME": home / ".claudex",
+               "APPDATA": home / "AppData" / "Roaming", "NEURON_HANDS_HOME": home / ".neuron-hands",
                "XDG_STATE_HOME": home / ".local" / "state", "XDG_CONFIG_HOME": home / ".config"}
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
@@ -68,7 +68,7 @@ def verify_adapters(root, python, repo, env):
     settings.parent.mkdir()
     owner = '{\n  "owner": "synthetic setting",\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}\n}\n'
     settings.write_text(owner, encoding="utf-8", newline="")
-    args = dict(host="claude-code", config=str(settings), root=env["CLAUDEX_HOME"], state=str(state),
+    args = dict(host="claude-code", config=str(settings), root=env["NEURON_HANDS_HOME"], state=str(state),
                 allowlist=[{"root": str(project.resolve()), "scope": "project:acceptance"}])
     plan, result = apply(**args)
     assert sorted(result["installed"]) == ["guide:project:acceptance", "hooks", "hooks-json", "inbox-scopes"], result
@@ -79,8 +79,8 @@ def verify_adapters(root, python, repo, env):
     for event in CLAUDE_EVENTS:
         assert plan["commands"][event] in [h["command"] for group in data["hooks"][event] for h in group["hooks"]]
     hooks = json.loads(Path(plan["hooks_config"]).read_text(encoding="utf-8"))
-    assert Path(hooks["repo"]) == Path(repo) and Path(plan["hooks_config"]).is_relative_to(env["CLAUDEX_HOME"])
-    assert "ClaudeX memory pool" in (project / "CLAUDE.md").read_text(encoding="utf-8")
+    assert Path(hooks["repo"]) == Path(repo) and Path(plan["hooks_config"]).is_relative_to(env["NEURON_HANDS_HOME"])
+    assert "Agents Neuron Hands memory pool" in (project / "CLAUDE.md").read_text(encoding="utf-8")
     removed = apply(**args, remove=True)[1]
     assert sorted(removed["installed"]) == ["guide:project:acceptance", "hooks"], removed
     assert settings.read_text(encoding="utf-8") == owner and not (project / "CLAUDE.md").read_text(encoding="utf-8")
@@ -176,7 +176,7 @@ def verify(root, host_version, binary=None):
 
     return dict(windows=platform.platform(), python=platform.python_version(),
                 git=git(root, "--version"), host="codex", host_version=host_version,
-                isolated_environment="fresh venv, directories and home/app-data/ClaudeX folders on existing Windows host",
+                isolated_environment="fresh venv, directories and home/app-data/agents-neuron-hands folders on existing Windows host",
                 revision=revision, entry_id=detail["entry"]["id"], source_ref=detail["entry"]["source_ref"],
                 first_install=[{key: item[key] for key in ("id", "source", "version", "sha256", "status")}
                                for item in first_apply["items"]], repeat_install_count=0,
@@ -193,7 +193,7 @@ def main():
         parser.error("run this verification on Windows")
     if args.codex and not (args.codex.is_absolute() and args.codex.is_file()):
         parser.error("--codex requires an existing absolute executable path")
-    with TemporaryDirectory(prefix="claudex-windows-restore-") as directory:
+    with TemporaryDirectory(prefix="neuron-hands-windows-restore-") as directory:
         print(json.dumps(verify(Path(directory), args.host_version, args.codex), indent=2))
 
 

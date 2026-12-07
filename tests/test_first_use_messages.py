@@ -25,8 +25,8 @@ class FirstUseMessageTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
         self.repo = self.root / "synthetic-pool"
-        # hook-status falls back to <CLAUDEX_HOME>/claude-code/hooks.json; keep it inside the sandbox.
-        self.env = dict(ENV, CLAUDEX_HOME=str(self.root / "claudex-home"))
+        # hook-status falls back to <NEURON_HANDS_HOME>/claude-code/hooks.json; keep it inside the sandbox.
+        self.env = dict(ENV, NEURON_HANDS_HOME=str(self.root / "neuron-hands-home"))
 
     def neuron_hands(self, *args, data=None):
         result = subprocess.run([sys.executable, "-m", "neuron_hands", *args], input=data, cwd=PRODUCT, env=self.env,
@@ -104,7 +104,7 @@ class FirstUseMessageTests(unittest.TestCase):
         for args in (("init",), ("connect", "--json", json.dumps({"remote": str(self.root / "remote.git"),
                                                                    "private_confirmed": True}))):
             err = self.refused("--repo", str(self.repo), *args)
-            self.assertIn("not a ClaudeX memory repository", err)
+            self.assertIn("not an Agents Neuron Hands memory repository", err)
             self.assertIn("empty or new folder", err)
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), [".git", "notes.txt"])
 
@@ -112,8 +112,8 @@ class FirstUseMessageTests(unittest.TestCase):
         self.repo.mkdir()
         subprocess.run(["git", "init", "--quiet"], cwd=self.repo, env=self.env, check=True, capture_output=True)
         err = self.refused("--repo", str(self.repo), "pending")
-        self.assertIn("a standalone ClaudeX memory repository is required", err)
-        self.assertIn("Git repository but not a ClaudeX memory repository", err)
+        self.assertIn("a standalone Agents Neuron Hands memory repository is required", err)
+        self.assertIn("Git repository but not an Agents Neuron Hands memory repository", err)
         self.assertIn(".claudex-memory", err)
         self.assertNotIn("run init", err)
         self.assertNotIn("synthetic-pool", err)
@@ -125,9 +125,9 @@ class FirstUseMessageTests(unittest.TestCase):
         self.assertIn("adapter-apply", err)
         self.assertIn("--config", err)
         # Round two: where it looked, as the documented pattern rather than the resolved path.
-        self.assertIn("<CLAUDEX_HOME>/claude-code/hooks.json", err)
+        self.assertIn("<NEURON_HANDS_HOME>/claude-code/hooks.json", err)
         self.assertNotIn(str(self.root), err)
-        self.assertNotIn("claudex-home", err)
+        self.assertNotIn("neuron-hands-home", err)
 
     def test_distill_names_the_bad_source_and_the_fix(self):  # FU-47
         self.init()

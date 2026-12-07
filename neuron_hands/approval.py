@@ -84,7 +84,7 @@ def _config(path):
 
 
 def _root(config, env):
-    """owner-approvals/ under hooks.json's state_dir, else <ClaudeX root>/hooks, the folder the hooks use."""
+    """owner-approvals/ under hooks.json's state_dir, else <Agents Neuron Hands root>/hooks, the folder the hooks use."""
     from .runtime import default_root
     state = config.get("state_dir") if isinstance(config.get("state_dir"), str) else None
     return Path(state or default_root(env) / "hooks") / "owner-approvals"
@@ -226,10 +226,10 @@ def summary(action, args, repo, extra):
         return (f"把{where}的遠端改成 {_safe_url(args.get('remote'))}（分支 {args.get('branch', 'main')}）{token}；"
                 "之後的自動推送都會推到這裡。")
     if action == "runtime-apply":
-        return (f"把 ClaudeX 執行環境（版本 {str(args.get('commit'))[:12]}）安裝到 "
-                f"{args.get('root') or '預設位置 ~/.claudex'}；{extra}。")
+        return (f"把 Agents Neuron Hands 執行環境（版本 {str(args.get('commit'))[:12]}）安裝到 "
+                f"{args.get('root') or '預設位置 ~/.neuron-hands'}；{extra}。")
     if action == "adapter-apply":
-        return f"套用 {args.get('host')} 的 ClaudeX 連接設定；{extra}。"
+        return f"套用 {args.get('host')} 的 Agents Neuron Hands 連接設定；{extra}。"
     if action == "restore-apply":
         return f"從{where}的版本 {str(args.get('revision'))[:12]} 還原技能與套件到 {args.get('destination')}；{extra}。"
     if action == "authorize":
