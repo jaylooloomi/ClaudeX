@@ -46,9 +46,14 @@ TOKEN_PREFIX = re.compile(r"(?i)(?:gh[pousr]_|github_pat_|glpat)")
 # upper-cased, so the owner's own spelling (GithubSelfToken) would not reach Git's sh. Only the child's environment
 # holds the value; argv, files and Git config hold this name and the helper text.
 TOKEN_VAR = "CLAUDEX_REMOTE_TOKEN"
+# The approved remote's host (and port), in a second fixed variable: the helper answers only an https request for
+# that host, so a redirect to another host or a proxy's own authentication request never receives the token.
+TOKEN_HOST = "CLAUDEX_REMOTE_HOST"
 # Answers only "get"; store and erase are ignored, so the token is never written to a credential store.
-TOKEN_HELPER = ('!f() { test "$1" = get || exit 0; echo username=x-access-token; '
-                "printf 'password=%s\\n' \"$" + TOKEN_VAR + '"; }; f')
+TOKEN_HELPER = ('!f() { test "$1" = get || exit 0; p=; h=; while IFS= read -r l; do case "$l" in '
+                'protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; '
+                'test "$p" = https && test -n "$h" && test "$h" = "$' + TOKEN_HOST + '" || exit 0; '
+                "echo username=x-access-token; printf 'password=%s\\n' \"$" + TOKEN_VAR + '"; }; f')
 
 
 def _looks_like_token(value):
@@ -63,7 +68,8 @@ def _token_env(value, remote):
         return None
     if not isinstance(value, str) or not TOKEN_ENV.fullmatch(value) or _looks_like_token(value):
         raise ValueError("invalid token_env; give the NAME of the environment variable that holds the token "
-                         "(for example GithubSelfToken), never the token itself "
+                         "(for example GithubSelfToken), never the token itself; a name of 30 or more characters "
+                         "that mixes upper case, lower case and digits looks like a token, so use a shorter one "
                          "(token_env 要填環境變數的名稱，不是 token 本身)")
     if value.upper().startswith("GIT_"):
         raise ValueError("token_env cannot start with GIT_: ClaudeX removes GIT_* variables before running Git; "
@@ -85,17 +91,23 @@ def _token(name):
     return value
 
 
-def _run(repo, *args, check=True, input_bytes=None, token_env=None):
+def _run(repo, *args, check=True, input_bytes=None, token_env=None, token_url=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_PROTOCOL_FROM_USER="0",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
                LC_ALL="C")
     auth = []
     if token_env:
-        # The empty value drops every inherited helper (system, global, per-URL), so the OS credential manager is
-        # neither asked nor given the token to store.
+        # The token goes only to the approved https remote named in this command (or token_url).
+        url = token_url or next((a for a in map(str, args) if a.startswith("https://")), None)
+        host = urlsplit(url).netloc if url else ""
+        if not host:
+            raise ValueError("token_env needs an https:// remote")
         env[TOKEN_VAR] = _token(token_env)
-        auth = ["-c", "credential.helper=", "-c", "credential.helper=" + TOKEN_HELPER]
+        env[TOKEN_HOST] = host
+        # The empty value drops every inherited helper (system, global, per-URL), so the OS credential manager is
+        # neither asked nor given the token to store; the helper is then set for the remote's https URL alone.
+        auth = ["-c", "credential.helper=", "-c", f"credential.https://{host}.helper=" + TOKEN_HELPER]
     cmd = ["git", *auth, "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
            "-c", "protocol.file.allow=always", "-c", "protocol.ssh.allow=always",
            "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true",
@@ -656,7 +668,7 @@ def _sync(repo, args):
         update = _run(repo, "-c", f"remote.{probe}.url={remote}",
                       "-c", f"remote.{probe}.pushurl={remote}",
                       "push", "--porcelain", "--", probe, f"HEAD:refs/heads/{branch}", check=False,
-                      token_env=token_env)
+                      token_env=token_env, token_url=remote)
         if update.returncode:
             raise ValueError(f"git push failed ({update.returncode}); local commits retained")
     actual = _remote_head(repo, remote, branch, token_env)
@@ -853,7 +865,9 @@ def dispatch(action, repo, context, args):
             if action == "remote-preview":
                 return preview
             if (args.get("private_confirmed") is not True or "expected_old" not in args or
-                    any(args.get(k) != preview[k] for k in ("expected_head", "expected_old"))):
+                    any(args.get(k) != preview[k] for k in ("expected_head", "expected_old")) or
+                    # A kept token_env must be the one the owner saw: send the preview's token_env back.
+                    (token_env and "token_env" not in args)):
                 raise ValueError("review the current remote preview and confirm private access")
             _save_remote(repo, remote, branch, token_env)
             return {**preview, "changed": old != _policy(remote, branch, token_env)}

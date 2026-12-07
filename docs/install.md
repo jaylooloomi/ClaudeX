@@ -164,10 +164,14 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），把要貼的指令準備好；你說「好」之後，它能代做的就由它執行，只能在一般 PowerShell 跑的（`runtime-apply`、`connect`、`adapter-apply`）由你貼上執行。token 一律由你自己處理，不要貼進對話。
 
 1. **準備與取得程式**：照第 0、1、2 步（Python、Git for Windows、clone、`runtime-plan`／`runtime-apply`、設定 `$py`）。
-2. **設定 token 環境變數**（你自己做）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token。在 PowerShell 執行下面這行，把 `<token>` 換成 token（這台電腦已經有同名變數就跳過）：
+2. **設定 token 環境變數**（你自己做）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token。這台電腦已經有同名變數就跳過。用 Windows 的視窗設定，token 不會留在任何指令紀錄裡：按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在上半部「使用者變數」按「新增」，變數名稱填 `GithubSelfToken`，變數值貼上 token，按「確定」兩次。
+
+   想用 PowerShell 的話，用下面這段：它會等你貼上 token，畫面只顯示星號，token 不會出現在指令上，也不會被 PowerShell 寫進指令歷史檔。**不要**用把 token 直接寫在指令裡的寫法，Windows PowerShell 會把打過的每一行以純文字存進歷史檔（`%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt`）。
 
    ```powershell
-   [Environment]::SetEnvironmentVariable("GithubSelfToken", "<token>", "User")
+   $t = Read-Host "貼上 token" -AsSecureString
+   [Environment]::SetEnvironmentVariable("GithubSelfToken", [Net.NetworkCredential]::new("", $t).Password, "User")
+   Remove-Variable t
    ```
 
    然後**完全關掉 Claude app 再打開**，PowerShell 也重開。檢查變數有設好但不印出值：`[bool]$env:GithubSelfToken` 要是 `True`。
@@ -188,7 +192,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
    `health` 要是 `healthy`，`sync` 的 `status` 要是 `synchronized`；`status` 的 `remote` 要有 `"token_env": "GithubSelfToken"` 和 `"token_env_set": true`。出現「環境變數 GithubSelfToken 未設定或是空的」表示這個程序看不到變數：確認是「使用者」變數，並重開 PowerShell 與 Claude app。
 4. **接上 Claude Code、探測與擷取、排程提煉、最後檢查**：照第 4 到第 8 步，`--repo` 一律用 `D:/claudex-pool`。這台電腦的允許清單可以和第一台不同。
-5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。`hook-status` 的 `push.error` 出現 `token-env` 時，表示背景程序看不到變數，重開 Claude app 即可。
+5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。背景推送的程序（hooks 的 worker 和 MCP 啟動的 `sync-due`）只會多拿到 `token_env` 指定的那一個變數，交給蒸餾用 `claude -p` 的環境不會有它。`hook-status` 的 `push.error` 出現 `token-env` 時，表示 Claude app 是在設定變數之前開的：完全關掉 Claude app 再打開即可。
 
 已經用 credential manager 登入的電腦也可以改用環境變數：先 `remote-preview` 加 `"token_env": "GithubSelfToken"`，再照預覽 `remote-set`（擁有者指令，在一般 PowerShell 執行）。
 

@@ -11,12 +11,12 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from claudex import repository as r
+from claudex import repository as r, worker
 
 
 REMOTE = "https://example.test/owner/pool.git"
 FAKE = "fake-token-" + uuid.uuid4().hex  # a synthetic value; it must never leave the Git child's environment
-HELPER = "credential.helper=" + r.TOKEN_HELPER
+HELPER = "credential.https://example.test.helper=" + r.TOKEN_HELPER
 
 
 def subcommand(argv):
@@ -107,6 +107,11 @@ class TokenEnvTests(unittest.TestCase):
         self.assertEqual(self.call("remote-preview", remote=REMOTE)["token_env"], self.name)
         self.assertIsNone(self.call("remote-preview", remote="https://other.test/owner/pool.git")["token_env"])
         self.assertFalse(self.configure()["changed"])
+        # Keeping a token_env needs it sent back from the preview, so a name changed since then is not saved unseen.
+        kept = self.call("remote-preview", remote=REMOTE)
+        del kept["token_env"]
+        with self.assertRaisesRegex(ValueError, "review the current remote preview"):
+            self.call("remote-set", **kept, private_confirmed=True)
         preview = self.call("remote-preview", remote=REMOTE, token_env=None)
         self.assertNotIn("token_env_set", preview)
         cleared = self.call("remote-set", **preview, private_confirmed=True)
@@ -167,7 +172,7 @@ class TokenEnvTests(unittest.TestCase):
                 # The reset comes first, then the one helper; both precede the subcommand.
                 at = argv.index("credential.helper=")
                 self.assertEqual(argv[at - 1:at + 3], ["-c", "credential.helper=", "-c", HELPER])
-                self.assertEqual(env[r.TOKEN_VAR], FAKE)
+                self.assertEqual((env[r.TOKEN_VAR], env[r.TOKEN_HOST]), (FAKE, "example.test"))
             else:
                 self.assertNotIn(HELPER, argv)
                 self.assertNotIn(r.TOKEN_VAR, env)
@@ -217,23 +222,88 @@ class TokenEnvTests(unittest.TestCase):
         ask = b"protocol=https\nhost=example.test\npath=owner/pool.git\n\n"
         # A stored helper and username for the host are overridden, not consulted.
         r.git(self.repo, "config", "credential.https://example.test.helper", "!echo password=WRONG #")
-        answer = r.git(self.repo, "credential", "fill", input_bytes=ask, token_env=self.name)
+        fill = lambda data, **kw: r._run(self.repo, "credential", "fill", input_bytes=data, token_env=self.name,
+                                         token_url=REMOTE, **kw).stdout.decode()
+        answer = fill(ask)
         self.assertIn("username=x-access-token", answer.splitlines())
         self.assertIn("password=" + FAKE, answer.splitlines())
         self.assertNotIn("WRONG", answer)
         odd = "tok'en\"$HOME`x` \\n%s"
         with patch.dict(os.environ, {self.name: odd}):
-            answer = r.git(self.repo, "credential", "fill", input_bytes=ask, token_env=self.name)
+            answer = fill(ask)
         self.assertIn("password=" + odd, answer.splitlines())
+        # Another host (a redirect target), plain http (a proxy asking for its own login) or another port gets no
+        # password: Git finds no helper for them, and the helper itself checks protocol and host.
+        others = (b"protocol=https\nhost=evil.example.net\n\n", b"protocol=http\nhost=example.test\n\n",
+                  b"protocol=http\nhost=proxy.corp\nusername=bob\n\n", b"protocol=https\nhost=example.test:8443\n\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update({r.TOKEN_VAR: FAKE, r.TOKEN_HOST: "example.test", "GIT_TERMINAL_PROMPT": "0"})
+        direct = lambda data: subprocess.run(
+            ["git", "-c", "credential.helper=", "-c", "credential.helper=" + r.TOKEN_HELPER, "-C", str(self.repo),
+             "credential", "fill"], input=data, capture_output=True, cwd=self.repo, env=env)
+        self.assertIn(b"password=" + FAKE.encode(), direct(ask).stdout)  # the unscoped helper answers its own host
+        for other in others:
+            out = r._run(self.repo, "credential", "fill", input_bytes=other, token_env=self.name, token_url=REMOTE,
+                         check=False)
+            self.assertNotIn(FAKE.encode(), out.stdout + out.stderr)
+            # The helper alone, even where Git would ask it, also refuses.
+            proc = direct(other)
+            self.assertNotIn(FAKE.encode(), proc.stdout + proc.stderr)
         # store and erase do nothing: the helper never writes the token anywhere.
-        r.git(self.repo, "credential", "approve", input_bytes=ask[:-1] + b"username=x\npassword=" + FAKE.encode()
-              + b"\n\n", token_env=self.name)
-        r.git(self.repo, "credential", "reject", input_bytes=ask, token_env=self.name)
+        r._run(self.repo, "credential", "approve", input_bytes=ask[:-1] + b"username=x\npassword=" + FAKE.encode()
+               + b"\n\n", token_env=self.name, token_url=REMOTE)
+        r._run(self.repo, "credential", "reject", input_bytes=ask, token_env=self.name, token_url=REMOTE)
         r.git(self.repo, "config", "--unset", "credential.https://example.test.helper")
         self.assert_no_secret_on_disk(self.repo)
         # Without token_env the helper is not configured at all.
         helpers = r._run(self.repo, "config", "--get-all", "credential.helper", check=False).stdout.decode()
         self.assertNotIn("CLAUDEX_REMOTE_TOKEN", helpers)
+
+    # --- background push processes ------------------------------------------------------------------------------
+
+    def test_background_push_processes_get_the_variable_and_the_distiller_does_not(self):
+        self.configure()
+        other = "ClaudexUnrelatedSecret" + uuid.uuid4().hex[:8]
+        hooks = self.base / "hooks.json"
+        hooks.write_text(json.dumps({"repo": str(self.repo), "state": str(self.base / "state")}), encoding="utf-8")
+        started = []
+        with patch.dict(os.environ, {other: "unrelated"}),                 patch.object(worker.subprocess, "Popen", side_effect=lambda argv, **kw: started.append((argv, kw))):
+            self.assertTrue(worker.spawn_push(self.repo))
+            self.assertTrue(worker.spawn(hooks))
+            base = worker.environment()
+        self.assertEqual([argv[-1] for argv, _ in started], ["sync-due", str(hooks)])
+        for _, kw in started:
+            upper = {k.upper(): v for k, v in kw["env"].items()}
+            self.assertEqual(upper[self.name.upper()], FAKE)
+            self.assertNotIn(other.upper(), upper)
+        # The worker hands the distiller environment() without extra: the token never reaches `claude -p`.
+        self.assertNotIn(self.name.upper(), {k.upper() for k in base})
+        from claudex import distill
+        config = {"config_dir": str(self.base / "distiller"), "tmp": str(self.base / "tmp")}
+        self.assertNotIn(self.name.upper(), {k.upper() for k in distill.environment(base, config, "r" * 32)})
+        # Names match case-insensitively; a pool without token_env, or with a damaged policy, adds nothing.
+        self.assertEqual(worker.environment({self.name.upper(): "v"}, extra=(self.name,))[self.name], "v")
+        self.assertEqual(worker.token_names(self.base), ())
+        (r.private_dir(self.repo) / "remote.json").write_text("{", encoding="utf-8")
+        self.assertEqual(worker.token_names(self.repo), ())
+
+    def test_the_sync_due_child_reads_the_variable_it_was_given(self):
+        self.configure()
+        r.queue_push(self.repo)
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        for extra, code in (((), "token-env"), (worker.token_names(self.repo), None)):
+            child = {**worker.environment(env, extra=extra), "PYTHONPATH": str(r.PRODUCT)}
+            subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "sync-due"],
+                           cwd=r.PRODUCT, env=child, capture_output=True, timeout=120)
+            marker = r.push_marker(self.repo)
+            if code:
+                self.assertEqual(marker["error"], code)
+                (r.private_dir(self.repo) / r.PUSH_DUE).write_text(json.dumps({**marker, "next_at": 0}),
+                                                                    encoding="utf-8")
+            else:
+                # example.test is unreachable, but the variable was found: the failure is no longer token-env.
+                self.assertNotEqual((marker or {}).get("error"), "token-env")
+        self.assert_no_secret_on_disk(self.repo)
 
     def test_cli_status_and_help(self):
         self.configure()
