@@ -376,7 +376,7 @@ class GuideTest(unittest.TestCase):
         pointer = (PRODUCT / "INSTALL-AGENT.md").read_text(encoding="utf-8")
         self.assertLessEqual(len(pointer.splitlines()), 5)
         self.assertIn("agent-skills/claudex-install/SKILL.md", pointer)
-        prompt = "幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\\ClaudeX，照裡面的 INSTALL-AGENT.md 做。"
+        prompt = "幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/agents-neuron-hands 到 D:\\ClaudeX，照裡面的 INSTALL-AGENT.md 做。"
         self.assertIn(prompt, text)
         for doc in ("README.md", "docs/install.md"):
             self.assertIn(prompt, (PRODUCT / doc).read_text(encoding="utf-8"), doc)

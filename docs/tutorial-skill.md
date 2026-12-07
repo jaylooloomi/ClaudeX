@@ -8,7 +8,7 @@
 | --- | --- |
 | `claudex-memory` 與 `claudex-install` skill | 安裝時一起裝在 `%USERPROFILE%\.claude\skills\` 底下，新會話會自動載入（說「更新 ClaudeX」時用 claudex-install；見 [agent-skills/README.md](../agent-skills/README.md)） |
 | 記憶庫 | `D:\claudex-m1\pool`（一個人只用這一個庫，工作與生活用範圍區分） |
-| GitHub 私有庫 | <https://github.com/jaylooloomi/claudex-pool>（私有，已完成第一次推送） |
+| GitHub 私有庫 | <https://github.com/jaylooloomi/agents-neuron-hands-memory>（私有，已完成第一次推送） |
 | 自動擷取的專案資料夾 | `D:\claudex-m1\demo`（只有這裡會自動擷取；查詢與沉澱在任何資料夾都能用） |
 
 `ClaudeX-Memory` 是 11/28 建的舊格式記憶庫，這次沒有動它。
@@ -53,7 +53,7 @@ Claude 再替你套用。系統只接受你在這個會話親手打的決定，C
 
 ## 第 5 步：在 GitHub 看到更新
 
-打開 <https://github.com/jaylooloomi/claudex-pool/commits/main>：
+打開 <https://github.com/jaylooloomi/agents-neuron-hands-memory/commits/main>：
 
 - 最上面會有 `Review memory …` 的 commit，就是剛生效的經驗。
 - 點進 `experiences/` 資料夾可以看到新條目的 Markdown 檔，`MEMORY.md` 是目錄。

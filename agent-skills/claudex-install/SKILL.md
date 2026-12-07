@@ -5,7 +5,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
 
 # 安裝或更新 ClaudeX
 
-擁有者說「幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。」時照這份做。更新（「更新 ClaudeX」「重裝 ClaudeX」）也一樣：從第 0 步開始（pull 後重裝 skill）。clone 預設在 `D:/ClaudeX`；更新時不在那裡就問擁有者 clone 在哪裡。
+擁有者說「幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/agents-neuron-hands 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。」時照這份做。更新（「更新 ClaudeX」「重裝 ClaudeX」）也一樣：從第 0 步開始（pull 後重裝 skill）。clone 預設在 `D:/ClaudeX`；更新時不在那裡就問擁有者 clone 在哪裡。
 
 ## 守則
 
@@ -20,7 +20,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
 0. **先裝 skill**（擁有者要求一開始就裝；只是複製檔案，不改任何設定）：把 `agent-skills/` 底下每個可安裝的 skill（名稱不以 `_` 開頭，目前是 claudex-memory 和 claudex-install；`_drafts/` 是草稿，不裝）複製到 `~/.claude/skills/`，也複製一份到 `~/.agents/skills/` 給其他 Agent 工具用（決定 F），原有的先移到備份資料夾：
 
    ```bash
-   git clone https://github.com/jaylooloomi/ClaudeX D:/ClaudeX   # 已經有就略過；更新時改 git -C D:/ClaudeX pull --ff-only
+   git clone https://github.com/jaylooloomi/agents-neuron-hands D:/ClaudeX   # 已經有就略過；更新時改 git -C D:/ClaudeX pull --ff-only
    B="$USERPROFILE/.claudex/install/backups"; mkdir -p "$USERPROFILE/.claude/skills" "$USERPROFILE/.agents/skills" "$B"
    for S in D:/ClaudeX/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) continue;; esac
      for D in .claude .agents; do T="$USERPROFILE/$D/skills/$N"
@@ -31,7 +31,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
 
 1. **先問兩件事**（一次問完；更新時沿用已裝的設定，不用問）：
    - 要自動擷取哪個（或哪些）專案資料夾？每個給一個名稱，例如 `D:\projects\my-app` 叫 `my-app`。
-   - 這是第一台電腦，還是記憶庫已經在 GitHub 上（預設 `https://github.com/jaylooloomi/claudex-pool.git`，token 放在使用者環境變數 `GithubSelfToken`）？是的話再確認「這是你自己的私有庫嗎？」，明確說是才繼續。
+   - 這是第一台電腦，還是記憶庫已經在 GitHub 上（預設 `https://github.com/jaylooloomi/agents-neuron-hands-memory.git`，token 放在使用者環境變數 `GithubSelfToken`）？是的話再確認「這是你自己的私有庫嗎？」，明確說是才繼續。
 
    沒有 Python 3.11+ 或 Git for Windows 時先請擁有者同意你用 `winget install Python.Python.3.12`／`winget install Git.Git` 安裝，裝完請他完全關掉 Claude app 再打開。
 
@@ -41,7 +41,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
    cd D:/ClaudeX && python install.py plan --project "D:/projects/my-app=project:my-app"
    ```
 
-   - 第二台電腦加 `--remote https://github.com/jaylooloomi/claudex-pool.git`（token 變數名稱預設 `GithubSelfToken`，要改用 `--token-env 名稱`）。
+   - 第二台電腦加 `--remote https://github.com/jaylooloomi/agents-neuron-hands-memory.git`（token 變數名稱預設 `GithubSelfToken`，要改用 `--token-env 名稱`）。
    - 記憶庫預設放 `D:/claudex-pool`（沒有 D 槽時 `C:/claudex-pool`），要換用 `--pool`。專案多個就重複 `--project`。
    - 更新時可以不帶 `--project`：沿用已裝的專案清單和記憶庫；擁有者要加或換專案時才帶。
    - 失敗時把輸出的第一行原因照實轉告。說「環境變數 GithubSelfToken 沒有設定」時：請擁有者自己按「開始」搜尋「編輯您帳戶的環境變數」，在「使用者變數」新增 `GithubSelfToken`、值貼上 token、按「確定」兩次，然後完全關掉 Claude app（含系統匣）再打開，回到對話說「token 設好了」，你再規劃一次。

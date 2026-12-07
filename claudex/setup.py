@@ -39,7 +39,7 @@ from .runtime import default_root
 from .session import within
 
 KIND = "claudex-install"
-DEFAULT_REMOTE = "https://github.com/jaylooloomi/claudex-pool.git"
+DEFAULT_REMOTE = "https://github.com/jaylooloomi/agents-neuron-hands-memory.git"
 DEFAULT_TOKEN_ENV = "GithubSelfToken"
 SKILLS = "agent-skills"
 TASK_NAME = "ClaudeX 排程提煉"
