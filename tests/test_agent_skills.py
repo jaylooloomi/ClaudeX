@@ -1,6 +1,6 @@
 """Static checks for the agent skills in agent-skills/: they must match the CLI they drive.
 
-Every folder directly under agent-skills/ whose name does not start with "_" is an installable skill (claudex/setup.py
+Every folder directly under agent-skills/ whose name does not start with "_" is an installable skill (neuron_hands/setup.py
 copies each one); agent-skills/_drafts/ holds drafts that are never installed."""
 import json
 import os
@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from claudex import cli, restore, schema
+from neuron_hands import cli, restore, schema
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -31,7 +31,7 @@ OWNER_BLOCKS = {"bat"}
 
 
 # Repository paths a skill may mention in text (not only as links); each must exist in the product.
-REPO_PATH = re.compile(r"(?<![\w/.~-])((?:agent-skills|claudex|docs|tests)/[\w./-]*\w\.(?:md|py|csv))")
+REPO_PATH = re.compile(r"(?<![\w/.~-])((?:agent-skills|neuron_hands|docs|tests)/[\w./-]*\w\.(?:md|py|csv))")
 # Paths that name a file in the owner's own project as an example (remember.md: refs such as docs/plan.md).
 EXAMPLE_PATHS = {"docs/plan.md"}
 
@@ -45,10 +45,10 @@ def skill_files():
 
 
 def commands(text):
-    """Each claudex invocation in a fenced block: (block language, flags, action, values by flag)."""
+    """Each neuron_hands invocation in a fenced block: (block language, flags, action, values by flag)."""
     for lang, body in FENCE.findall(text):
         for line in body.splitlines():
-            for chunk in line.split("-m claudex")[1:]:
+            for chunk in line.split("-m neuron_hands")[1:]:
                 lexer = shlex.shlex(chunk, posix=True, punctuation_chars=";|&")
                 lexer.whitespace_split = True
                 tokens = []
@@ -78,8 +78,8 @@ def commands(text):
 class AgentSkillTest(unittest.TestCase):
     def test_installable_skills(self):
         names = [path.name for path in skill_dirs()]
-        self.assertIn("claudex-memory", names)
-        self.assertIn("claudex-install", names)
+        self.assertIn("neuron-hands-memory", names)
+        self.assertIn("neuron-hands-install", names)
         self.assertTrue((SKILLS / "README.md").is_file())
         index = (SKILLS / "README.md").read_text(encoding="utf-8")
         for name in names:
@@ -109,13 +109,14 @@ class AgentSkillTest(unittest.TestCase):
                 self.assertTrue((PRODUCT / mention).is_file(), f"{path}: {mention}")
 
     def test_install_skill_triggers(self):
-        text = (SKILLS / "claudex-install" / "SKILL.md").read_text(encoding="utf-8")
+        text = (SKILLS / "neuron-hands-install" / "SKILL.md").read_text(encoding="utf-8")
         description = re.match(r"---\n(.*?)\n---\n", text, re.S).group(1)
-        for trigger in ("安裝 ClaudeX", "更新 ClaudeX", "重裝 ClaudeX", "install ClaudeX", "update ClaudeX"):
+        for trigger in ("安裝 Agents Neuron Hands", "更新 Agents Neuron Hands", "重裝 Agents Neuron Hands", "install Agents Neuron Hands", "update Agents Neuron Hands",
+                        "安裝 ClaudeX", "更新 ClaudeX", "重裝 ClaudeX", "update ClaudeX"):
             self.assertIn(trigger, description)
-        memory = (SKILLS / "claudex-memory" / "SKILL.md").read_text(encoding="utf-8")
-        route = memory[memory.index("## 更新或重裝 ClaudeX"):]
-        self.assertIn("claudex-install", route.split("\n## ", 1)[0])
+        memory = (SKILLS / "neuron-hands-memory" / "SKILL.md").read_text(encoding="utf-8")
+        route = memory[memory.index("## 更新或重裝 Agents Neuron Hands"):]
+        self.assertIn("neuron-hands-install", route.split("\n## ", 1)[0])
 
     def test_unguarded_list_matches_cli(self):
         declared = []
@@ -125,8 +126,8 @@ class AgentSkillTest(unittest.TestCase):
             if listed:
                 declared.append(folder.name)
                 self.assertEqual({a.strip() for a in listed.group(1).split(",")}, cli.UNGUARDED, folder)
-        # claudex-memory is the skill that runs claudex actions, so it must always declare the list.
-        self.assertIn("claudex-memory", declared)
+        # neuron-hands-memory is the skill that runs neuron_hands actions, so it must always declare the list.
+        self.assertIn("neuron-hands-memory", declared)
 
     def test_commands_parse_and_respect_the_guard(self):
         seen = 0
@@ -151,10 +152,10 @@ class AgentSkillTest(unittest.TestCase):
     def test_agent_commands_use_the_pre_allowed_call_form_and_files(self):
         """Decision F: an agent command starts exactly like the permission rule the install adds (Bash(<prefix>
         <action>:*)), puts every other flag after the action, and passes JSON only through --file."""
-        call = restore.agent_call("C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe", "<pool>")
+        call = restore.agent_call("C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe", "<pool>")
         rules = [rule[len("Bash("):-len(":*)")] for rule in restore.agent_rules(call)]
-        bootstrap = ('"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status',
-                     'cd "D:/ClaudeX" && python -m claudex ')
+        bootstrap = ('"$USERPROFILE/.neuron-hands/runtime/Scripts/python.exe" -I -m neuron_hands hook-status',
+                     'cd "D:/agents-neuron-hands" && python -m neuron_hands ')
         checked = 0
         for path in skill_files():
             for lang, action, values, line in commands(path.read_text(encoding="utf-8")):
@@ -209,7 +210,7 @@ class SessionsScriptTest(unittest.TestCase):
 
     def run_script(self, home, *args):
         env = {**ENV, "CLAUDE_CONFIG_DIR": str(home)}
-        result = subprocess.run([sys.executable, "-I", str(SKILLS / "claudex-memory" / "sessions.py"), *args],
+        result = subprocess.run([sys.executable, "-I", str(SKILLS / "neuron-hands-memory" / "sessions.py"), *args],
                                 capture_output=True, cwd=PRODUCT, env=env)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         return json.loads(result.stdout.decode("utf-8"))
@@ -234,7 +235,7 @@ class SessionsScriptTest(unittest.TestCase):
             (project / "11111111-aaaa.jsonl").write_text(
                 "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nnot json\n", encoding="utf-8")
             (project / "22222222-bbbb.jsonl").write_text(json.dumps(
-                {"type": "user", "message": {"content": "<scheduled-task name=\"claudex-distill\">x</scheduled-task>"
+                {"type": "user", "message": {"content": "<scheduled-task name=\"neuron-hands-distill\">x</scheduled-task>"
                                                         " run"}}) + "\n", encoding="utf-8")
             listed = self.run_script(home, "list")
             self.assertEqual([s["title"] for s in listed["sessions"]], ["麻將遊戲開發"])
@@ -267,7 +268,7 @@ class SkillFlowTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *args, repo=True, scopes=(), data=None, expect=0):
-        cmd = [sys.executable, "-m", "claudex", *(["--repo", str(self.pool)] if repo else [])]
+        cmd = [sys.executable, "-m", "neuron_hands", *(["--repo", str(self.pool)] if repo else [])]
         for scope in scopes:
             cmd += ["--scope", scope]
         result = subprocess.run([*cmd, *args], input=data, capture_output=True, cwd=PRODUCT, env=ENV,

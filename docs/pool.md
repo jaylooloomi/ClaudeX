@@ -75,7 +75,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 2026-12-07 擁有者條件 1–3：
 
 - **只收實際經驗與本人決策**：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只能是候選（`basis: inference`，暫定）。
-- **純知識不進 ClaudeX**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實踐的資訊都不收，屬於擁有者的 Second Brain（另一個知識庫，兩者不整合）。Claude Code 背景提煉的提示把這些判為 `none` 並在理由寫明屬 Second Brain；Agent 手動沉澱時照 [remember.md](../agent-skills/claudex-memory/remember.md) 的同一條規則，並這樣告訴使用者。
+- **純知識不進 Agents Neuron Hands**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實踐的資訊都不收，屬於擁有者的 Second Brain（另一個知識庫，兩者不整合）。Claude Code 背景提煉的提示把這些判為 `none` 並在理由寫明屬 Second Brain；Agent 手動沉澱時照 [remember.md](../agent-skills/neuron-hands-memory/remember.md) 的同一條規則，並這樣告訴使用者。
 - **已知限制（程式不擋）**：Agent 直接用 CLI 送來的摘要，程式認不出是純知識，`basis` 也是送件者自己填的（可能填成 `observed`）。這類條目只會以暫定生效：正式規則查詢（`min_trust`）不回傳，Agent 自己的回饋也無法讓它升級（見[信任層級](#trust)），擁有者在 `review-plan` 的暫定清單看得到、可停用。所以 G-04「摘要被拒收」在程式層只算部分達成，見 [Goal 驗收](goal-acceptance.md)。
 - **外部方法**：沒實際做過的外部方法只能當待實踐候選，`basis` 寫 `external-method`，以暫定生效；擁有者核准最多到 `confirmed`，只有實際使用才升 `verified`（見[信任層級](#trust)）。實際做過之後，記的是做出來的結果（`observed`）。
 - **`resource`**：維持原本已確認的用途，記環境資源（機器、工具、帳號以外的設定、服務位址等）。需要時可用 `links` 指向相關的工作方法，但不強制。
@@ -97,7 +97,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ### 信任層級（trust）
 
-2026-12-07 擁有者決定（條件 1）：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只是候選，正式規則取用時不得把它當事實或直接執行；實際使用後依證據改善、提升。條目有三個層級，由 ClaudeX 寫入，提議時不能帶（帶了回 `trust is set by ClaudeX, never by a proposer; remove it`）：
+2026-12-07 擁有者決定（條件 1）：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只是候選，正式規則取用時不得把它當事實或直接執行；實際使用後依證據改善、提升。條目有三個層級，由 Agents Neuron Hands 寫入，提議時不能帶（帶了回 `trust is set by Agents Neuron Hands, never by a proposer; remove it`）：
 
 | 層級 | 意思 | 怎麼得到 |
 |---|---|---|
@@ -114,7 +114,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - **撤銷**：`confirm` 只改信任欄位。`undo` 這種 commit 時放回之前的信任狀態（例如回到暫定），回饋保留並重算。`undo` 一筆內容修正時，若之後有擁有者確認、收據驗證等改了信任狀態的 commit，回 `the entry changed after that commit; undo the later change first`，不會默默丟掉擁有者的確認。放回舊內容時，針對被撤銷內容所記的回饋不計入舊內容：條目保留快照當時的層級，只計算撤銷之後的新回饋（2026-12-07 審查修正）。
 - 系統欄位：`trust`、`disputed`（只在為真時存在），以及重算用的 `trust_base`（上次核准給的層級）、`trust_prior`（`verified` 退回的層級）、`trust_after`（上次核准時最後一筆回饋的 `event_id`，之後的回饋才計入）。
 - **舊條目**：沒有 `trust` 的條目，2026-12-06（UTC）以前核准的讀作 `confirmed`（當時都經擁有者審查），之後的讀作 `provisional`（可能在決定 E 下自動生效）。2026-12-07 第一版兩層欄位存的 `verified` 沒有 `trust_base`，那是擁有者核准，讀作 `confirmed`。
-- **讀取時**：`search`、`get`、`export`、`index` 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export` 可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選。有爭議的規則照樣回傳並標 `disputed: true`，讓 Agent 先問擁有者；失敗回報（包括 Agent 的）不會讓擁有者的規則從正式查詢消失（2026-12-07 審查修正）。值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，掛鉤[自動帶入記憶](install.md#auto-recall)時每筆也附 `trust`、`basis`、`disputed`，規則只寫在 claudex-memory skill（[recall.md](../agent-skills/claudex-memory/recall.md)）：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
+- **讀取時**：`search`、`get`、`export`、`index` 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export` 可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選。有爭議的規則照樣回傳並標 `disputed: true`，讓 Agent 先問擁有者；失敗回報（包括 Agent 的）不會讓擁有者的規則從正式查詢消失（2026-12-07 審查修正）。值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，掛鉤[自動帶入記憶](install.md#auto-recall)時每筆也附 `trust`、`basis`、`disputed`，規則只寫在 neuron-hands-memory skill（[recall.md](../agent-skills/neuron-hands-memory/recall.md)）：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
 - `hook-status` 的 `trust` 依層級計數，另列 `disputed`。commit 紀錄的種類多了 `confirm`、`verify`（回饋讓條目升為已實證）與 `demote`（回饋讓條目降級）。
 
 <a id="context"></a>
@@ -129,7 +129,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
   - 不含否定的片語：全部依序出現在同一子句、彼此相距不遠時排除。
   - 含否定的片語（`not run tests`、`skip tests`）：任務裡的否定詞要真的管到片語的詞才排除，也就是那些詞緊接在否定後面（中間最多兩個無關詞，「跑」這類輕動詞可省略），例如「這次不用跑測試」、“don't run the tests this time”、“no need for tests”；或詞先出現、否定收尾，例如 “tests are unnecessary”、「測試先不用跑」。中間夾著別的工作動詞就不算（“don't commit until you run the tests”）；同一子句前面已有否定時是雙重否定、意思相反，不排除（“never push without running tests”、“don't say done without running tests”、「不要跳過測試」）。“run the tests, not the linter”、「不要在跑測試前就說完成」也不排除。
   - 片語裡說明誰提出條件的詞（擁有者、說、要求、明確）不算在內。
-- **正規化詞（`claudex/concepts.py`）**：只用標準函式庫，不連網、不用嵌入服務。英文做輕度字尾還原（tests／testing → test，verifying／verified → verify）；內建一份常用工作詞的中英對照（測試／test、驗證／verify／check、修改／edit／change、完成／done、回報／report、提交／commit 等，繁簡皆收），讓中文查詢找得到英文條目、換說法也找得到同一個做法。對照表以外的詞靠條目的 `tags` 當雙語別名：Claude Code 背景提煉會以 `keywords` 同時寫出中英關鍵詞，併入 `tags`（搜尋權重與標題同級以上）。
+- **正規化詞（`neuron_hands/concepts.py`）**：只用標準函式庫，不連網、不用嵌入服務。英文做輕度字尾還原（tests／testing → test，verifying／verified → verify）；內建一份常用工作詞的中英對照（測試／test、驗證／verify／check、修改／edit／change、完成／done、回報／report、提交／commit 等，繁簡皆收），讓中文查詢找得到英文條目、換說法也找得到同一個做法。對照表以外的詞靠條目的 `tags` 當雙語別名：Claude Code 背景提煉會以 `keywords` 同時寫出中英關鍵詞，併入 `tags`（搜尋權重與標題同級以上）。
 - **讀取時**：`search` 結果與 `export`（`Context: …`）列出條目的 `context`。索引檔改為 `search-v6.sqlite3`（2026-12-07 審查修正：作業系統版次與排除片語的子句判讀），舊的 v1–v5 不再開啟。
 - **驗收證據**：`tests/test_goal_retrieval.py` 是合成的驗收集（正例、反例、跨語言、換說法），2026-12-07 四類全數通過（17／17）；只用結構化過濾與字面比對時為 11／17，反例、跨語言與換說法未過，因此補上上述最小能力。這 17 例是和對照表一起寫的（樣本內），通過率說明的範圍有限。
 - **審查員寫的外加案例**：獨立審查另寫了 12 例（`HELD_OUT`：不該排除卻排除 6、反例 4、換說法 1、作業系統版次 1），在修正前的 28552b1 只過 1／12（不該排除 0／6、反例 1／4、換說法 0／1、作業系統 0／1）；依條件 5 補上子句判讀、否定範圍、作業系統版次與「交付」一詞後全數通過（12／12），另列計算。它們已用來修正，所以也不再算未見過的案例；真正未見過的說法要靠 Goal 驗收庫的真實案例（G-06）。以上都是單元／合成層級的證據，不是真人實測，也不代表 v1 完成；真實案例驗收在獨立的 Goal 驗收庫進行，見 [Goal 驗收](goal-acceptance.md)。
@@ -152,7 +152,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 - 修正時只改 `why`、`evidence`、`background`、`purpose`、`derived_from` 等說明欄位（暫定條目的 `tags` 也是），不算衝突，會直接生效。`method` 的步驟會改變做法，所以算衝突。
 - 標題不同但意思相反的規則（例如「Commit signing」和「Skip GPG」）認不出來。
-- `base` 落後於 HEAD 但條目本身沒變時，ClaudeX 自動 rebase（`rebases` 記 `by: "auto"`）再生效。
+- `base` 落後於 HEAD 但條目本身沒變時，Agents Neuron Hands 自動 rebase（`rebases` 記 `by: "auto"`）再生效。
 - 含電子郵件、帶帳號的網址、GitHub／AWS／API 金鑰樣式與不可見字元的候選，照舊直接拒絕，不會進待審。新寫入另外拒絕 Stripe（`sk_live_`）、Slack（`xoxb-`、webhook 網址）、Google（`AIza…`）、GitLab、npm 金鑰和 JWT；已存的主題檔照常讀取。
 - `ambiguous` 與評審的反對票照樣記錄，但不再擋住生效。
 - 候選還不能核准（`incomplete`）不是關卡：它停在待審，由 Agent 補齊。
@@ -167,7 +167,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 生效之後也會自動推上 GitHub（擁有者決定 E）。設定了私有遠端（`remote-set`）時才推；沒有遠端時 commit 只留在本機，什麼都不排。
 
-- 任何寫入動作只要產生新 commit（自動生效、核准、`settle`、`import`、收件匣、回饋、`revert`），ClaudeX 就在 `.git/claudex/push-due.json` 留一個標記（`head`、`at`、`attempts`），回覆多一個 `push: "queued"`。
+- 任何寫入動作只要產生新 commit（自動生效、核准、`settle`、`import`、收件匣、回饋、`revert`），Agents Neuron Hands 就在 `.git/claudex/push-due.json` 留一個標記（`head`、`at`、`attempts`），回覆多一個 `push: "queued"`。
 - 推送本身不在送件裡做：它要取同一把寫入鎖，也可能等網路好幾分鐘。真正推送的是之後的 `sync-due`：
   - CLI 的寫入動作（例如 `propose`、`review`、`import`）放開鎖之後直接推一次，回覆的 `push` 改成推送結果（`synchronized`、`queued`、`held` 等）。
   - Claude Code 背景程序每輪都檢查標記；`distill-submit` 和 `decide` 不帶 `--repo`，送完由自己推一次（推到 `hooks.json` 的記憶庫），回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
@@ -201,7 +201,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 `review-plan` 列出待審候選；擁有者逐筆決定後，把決定與該筆的 `review_digest` 交給 `review`。`review_digest` 只涵蓋候選與當時顯示的有效條目，不含 HEAD，因此同一批次其他候選的核准不會讓後面的決定失效。
 
-- 核准時，若條目（以 ID 跨檔尋找）在目前 HEAD 與候選的原版相同，只是 base 移動了，ClaudeX 自動 rebase（記在 `rebases`，帶入目前的回饋）後核准；每筆核准各自成為一個 commit，無變更的核准不建 commit。
+- 核准時，若條目（以 ID 跨檔尋找）在目前 HEAD 與候選的原版相同，只是 base 移動了，Agents Neuron Hands 自動 rebase（記在 `rebases`，帶入目前的回饋）後核准；每筆核准各自成為一個 commit，無變更的核准不建 commit。
 - 條目已被其他變更改動時，該筆停在 `needs-review`，附原版、有效版、提議內容、兩份差異與 rebase 指令，由擁有者以 `rebase` 處理後再核准。
 - 摘要不符時該筆回報 `stale`；單筆錯誤不會中斷整批。同一候選列兩次、未知決定或 `decisions` 不是清單時整批拒絕。任何一筆為 `error` 或 `stale` 時 `ok` 為 false。
 - 重跑同一批決定是安全的：已經照該決定處理過的候選回 `status: "already-applied"`，`current` 是它目前的狀態（`approved`、`duplicate`、`rejected` 或 `returned`），核准過的另附 `version`；不會再建 commit，`ok` 維持 true。決定與目前狀態不同時（例如已拒絕的候選這次送 `approve`），該筆回 `error`，訊息寫明目前狀態，例如「candidate is not pending (it is rejected)」。
@@ -240,7 +240,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 擁有者不開 PowerShell（擁有者決定 E）。只有擁有者能做的指令（不在 `UNGUARDED` 裡，Claude Code 裡會被拒）改成兩步：Agent 說明，擁有者在對話裡打字同意，Agent 再執行。
 
-1. Agent 執行 `owner-plan`，JSON 是 `{"action": "<指令>", "file": "<參數檔絕對路徑>"}` 或 `{"action": "<指令>", "args": {...}}`，`--repo`、`--scope`、`--config` 照那個指令本來的寫法放在外面。ClaudeX 檢查指令在允許清單內，算出摘要值（指令、參數、`--repo`／`--scope`、白話說明、建立時間與會話，以及它會讀的檔案內容：參數檔、`authorize` 的 `receipt_file`、`hooks-mode` 的 `hooks.json`；`*-apply` 另外先跑對應的 `*-plan`，`plan_id` 不符就直接拒絕），把請求存在 `<state_dir>/owner-approvals/pending/<代碼>.json`，回傳四個字母的代碼（由摘要值與亂數導出，只用 `ACDEFHJKMNPRTUVWXY`，不會被讀成數字）和一句白話的 `summary`／`tell_owner`。
+1. Agent 執行 `owner-plan`，JSON 是 `{"action": "<指令>", "file": "<參數檔絕對路徑>"}` 或 `{"action": "<指令>", "args": {...}}`，`--repo`、`--scope`、`--config` 照那個指令本來的寫法放在外面。Agents Neuron Hands 檢查指令在允許清單內，算出摘要值（指令、參數、`--repo`／`--scope`、白話說明、建立時間與會話，以及它會讀的檔案內容：參數檔、`authorize` 的 `receipt_file`、`hooks-mode` 的 `hooks.json`；`*-apply` 另外先跑對應的 `*-plan`，`plan_id` 不符就直接拒絕），把請求存在 `<state_dir>/owner-approvals/pending/<代碼>.json`，回傳四個字母的代碼（由摘要值與亂數導出，只用 `ACDEFHJKMNPRTUVWXY`，不會被讀成數字）和一句白話的 `summary`／`tell_owner`。
 2. Agent 把 `tell_owner` 原樣轉告。擁有者打「同意 K7QM」或 `approve K7QM`。整則訊息只能是動詞加代碼（可加「」或結尾一個句號、驚嘆號）；「好」「ok」、問句、引用在長訊息裡的「同意 …」都不算。不用「核准」，免得和[在對話中決定](#owner-choices)的卡片動作混淆。
 3. Agent 執行 `owner-run {"code": "K7QM"}`。通過以下檢查才執行：
    - 請求還在 `pending/`、沒用過，存檔後沒被改過（重算摘要值和代碼），它讀的檔案內容和建立時一樣；
@@ -249,7 +249,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
    - hook 已安裝且在 capture 模式時，UserPromptSubmit 也把同意記在 `owner-approvals/ledger-<會話雜湊>.json`（只有提示 ID、對話紀錄路徑、時間、代碼，不存文字，一天後清除）；有這筆紀錄就必須和對話紀錄是同一則提示。
 4. 通過後先把請求移到 `used/`（只能用一次），再在同一個程序裡照擁有者 CLI 的方式執行，通道是 `owner-prompt`；指令自己產生的 commit 照原本的種類記錄。結果不論成敗都在 `owner-approvals/audit.jsonl` 加一行：時間、代碼、指令、摘要值、提示 ID、會話雜湊、hook 紀錄是否吻合、結果。
 
-**找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用；第一次 `runtime-apply` 時執行環境還不存在，Agent 在 clone 的資料夾用系統 Python 執行 `python -m claudex owner-plan`／`owner-run`（不加 `-I`，見[安裝指南](install.md)第 2 步）。找不到時拒絕，並給出等效的終端機指令。這時 Agent 先請擁有者在同一台電腦的 Code 分頁開新對話再試；仍找不到、而且擁有者說要自己做時，才給一行在「命令提示字元」執行的指令（不用 PowerShell）。
+**找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用；第一次 `runtime-apply` 時執行環境還不存在，Agent 在 clone 的資料夾用系統 Python 執行 `python -m neuron_hands owner-plan`／`owner-run`（不加 `-I`，見[安裝指南](install.md)第 2 步）。找不到時拒絕，並給出等效的終端機指令。這時 Agent 先請擁有者在同一台電腦的 Code 分頁開新對話再試；仍找不到、而且擁有者說要自己做時，才給一行在「命令提示字元」執行的指令（不用 PowerShell）。
 
 
 **可以這樣同意的指令**：`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、`layout-migrate`（只限帶 `digest` 的套用）、`reindex`，以及新的 `hooks-mode {"mode": "probe"|"capture"}`（切換 `hooks.json` 的模式，其他欄位不動；不必再手改 `hooks.json`）。另有組合指令 `install`：由 `python install.py plan` 寫出的安裝計畫檔（`file`）一次涵蓋執行環境、記憶庫、同步、接上 Claude Code、擷取模式、skill 與排程資料夾，擁有者只同意一次，`python install.py run --code 代碼` 就是它的 `owner-run`（見[一句話安裝](install.md#one-step-install)）。其中 `adapter-plan`／`adapter-apply` 要在執行環境的直譯器裡跑，所以由子程序執行；子程序只在 `owner-approvals/used/` 有一小時內用過、內容相同的 `install` 請求時（或不在 Claude Code 裡時）才動手。不包括：`approve`、`return`、`reject`、`review`、`confirm`、`rebase`（待審卡片用 `decide`，它會核對擁有者看到的卡片）；CLI 的 `propose`（Agent 自己以 `agent-cli` 執行 `propose --file`，或寫 `inbox/`；以擁有者身分提名會讓候選冒充擁有者）；`distiller-login`（要擁有者在互動的 claude 視窗登入，Bash 工具裡做不到）；`distiller-check`（會花費 `claude -p` 呼叫，仍由擁有者決定何時跑）。
@@ -303,7 +303,11 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## Commit 紀錄
 
-ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、核准、自動生效 `auto-apply`、回饋、回饋撤銷、舊版的自動提升 `auto-promotion`、回復（`revert`，含 `disable` 與 `undo`）、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`）、每一次舊版的自動提升（`auto_promotions`），以及自動生效（`auto_applied`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
+Agents Neuron Hands 把自己建立的每個 commit（初始化、連接取得的歷史、核准、自動生效 `auto-apply`、回饋、回饋撤銷、舊版的自動提升 `auto-promotion`、回復（`revert`，含 `disable` 與 `undo`）、同步取得與合併、版面遷移）記入私有的 `.git/claudex/commits.jsonl`。`review-plan` 與 `hook-status` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中的 commit（`unlisted_commits`）、每一次舊版的自動提升（`auto_promotions`），以及自動生效（`auto_applied`）；Claude Code 的新鮮度通知也略過這些 commit 帶來的條目。建立紀錄之前就存在的記憶庫，舊 commit 會全部列為未列管。
+
+<a id="legacy-identifiers"></a>
+
+**舊名留下的格式識別字（2026-12-08 改名）**：產品從 ClaudeX 改名為 Agents Neuron Hands 時，記憶庫的磁碟格式刻意不變，所以既有記憶庫不需要遷移、內容不會因改名多出 commit。下列名稱是格式識別字，不是產品名稱，新舊版本都照原樣讀寫：私有狀態資料夾 `.git/claudex/`（設定、收件匣、提案紀錄、`commits.jsonl`、寫入鎖）、記憶庫標記檔 `.claudex-memory` 與其內容 `claudex-memory-v1 <id>`、條目分隔標記 `<!-- claudex-entry:<ID> -->`、產生的 `CLAUDE.md`／`AGENTS.md`／`RULES.md`／`MEMORY.md` 文字（仍寫 ClaudeX）、commit 種類名稱、`cc-` 候選 ID 前綴，以及 `claude-code:correction:` 這類事件與來源格式。
 
 <a id="live-correction"></a>
 
@@ -315,7 +319,7 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 
 客觀檢查可配合本機 `authorize`。擁有者選定某個已核准 ID 與獨立驗證流程會更新的固定 `receipt_file` 絕對路徑。檔案必須已存在並放在產品與記憶庫之外。這個來源應由獲授權的驗證者控制，宿主不能寫入或選擇其路徑。若驗證者與宿主擁有相同作業系統寫入權，擁有者應使用手動審查。需要依重複糾正提升時，可由擁有人在 `authorize` 明定 `repeat_threshold`（2–100）。獨立驗證者在通過的同版本收據中列出不同觀察的來源代號 `observations`。同一代號重送只計一次，單次例外及語意未明的候選保持原判斷。未設定門檻時，收據提升僅用於明確長期修正。撤銷可呼叫 `authorize {"id":"artifact-check","revoke":true}`。
 
-每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `claudex.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。（決定 E 之前：沒有獨立收據時保持待審。）
+每次檢查的收據須綁定 `id`、`scope`、`base`、`entry_digest`、`passed: true` 及具體 `evidence`。對預覽的 `proposal` 使用 `neuron_hands.pool.digest(proposal)` 取得標準化 SHA-256。驗證者須獨立核對該具體改法、長期意圖及結果，不能拿候選自述生成通過收據。完成檢查後重送原事件即可重新評估。只有 lesson、acceptance、preference 或 method 的現行有效版在相同 scope 只修訂正文、理由、方法細節或證據時才可使用此政策。來源、權限、分類、適用範圍及高影響變更須重新審查。（決定 E 之前：沒有獨立收據時保持待審。）
 
 候選可在 `reviews` 中附最多五份獨立評審紀錄，含 `reviewer`、`specialty`、`vote`（support、oppose、abstain）、`why`、`evidence`、`counterevidence`。差異預覽保存分歧與反證。評審不能簽發收據；反對意見會記錄下來，但不再擋住生效。測試使用合成評審資料；實際模型獨立性依宿主能力驗證。
 

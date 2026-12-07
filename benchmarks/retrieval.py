@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from claudex import pool, repository, search
+from neuron_hands import pool, repository, search
 
 
 # The relevant items and contexts were hand-selected when the fixture was designed.

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from claudex import layout, pool, repository, search
+from neuron_hands import layout, pool, repository, search
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -95,7 +95,7 @@ class SearchTest(unittest.TestCase):
                                      record("retired", status="disabled"), record("skip", excludes="demo")])
         gitdir = self.repo / ".git"
         private = gitdir / "claudex"
-        flags = [sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "--read-only"]
+        flags = [sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.repo), "--read-only"]
         query = {"query": "delivery", "task": "demo"}
 
         def cli(action, args):
@@ -281,7 +281,7 @@ class SearchTest(unittest.TestCase):
         repository.git(project, "add", "--", "layout.txt")
         repository.git(project, "commit", "-qm", "Revise fixture layout")
         revised = repository.head(project)
-        cmd = [sys.executable, "-m", "claudex", "--repo", str(self.repo),
+        cmd = [sys.executable, "-m", "neuron_hands", "--repo", str(self.repo),
                "--scope", "project:demo", "--revision", f"demo={revised}",
                "get", "--json", json.dumps({"id": "layout"})]
         result = json.loads(subprocess.check_output(cmd, cwd=repository.PRODUCT, env=ENV))

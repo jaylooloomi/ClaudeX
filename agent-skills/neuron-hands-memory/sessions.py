@@ -1,4 +1,4 @@
-"""List and read past Claude Code conversations so an agent can distill them (claudex-memory skill, remember.md).
+"""List and read past Claude Code conversations so an agent can distill them (neuron-hands-memory skill, remember.md).
 
 Read-only: it only reads ~/.claude/projects/*/*.jsonl and prints JSON. Standard library only.
 

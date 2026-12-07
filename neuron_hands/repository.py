@@ -45,10 +45,10 @@ TOKEN_PREFIX = re.compile(r"(?i)(?:gh[pousr]_|github_pat_|glpat)")
 # The helper reads the token from this fixed variable of the Git child: Python on Windows hands environment names
 # upper-cased, so the owner's own spelling (GithubSelfToken) would not reach Git's sh. Only the child's environment
 # holds the value; argv, files and Git config hold this name and the helper text.
-TOKEN_VAR = "CLAUDEX_REMOTE_TOKEN"
+TOKEN_VAR = "NEURON_HANDS_REMOTE_TOKEN"
 # The approved remote's host (and port), in a second fixed variable: the helper answers only an https request for
 # that host, so a redirect to another host or a proxy's own authentication request never receives the token.
-TOKEN_HOST = "CLAUDEX_REMOTE_HOST"
+TOKEN_HOST = "NEURON_HANDS_REMOTE_HOST"
 # Answers only "get"; store and erase are ignored, so the token is never written to a credential store.
 TOKEN_HELPER = ('!f() { test "$1" = get || exit 0; p=; h=; while IFS= read -r l; do case "$l" in '
                 'protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; '
@@ -72,7 +72,7 @@ def _token_env(value, remote):
                          "that mixes upper case, lower case and digits looks like a token, so use a shorter one "
                          "(token_env 要填環境變數的名稱，不是 token 本身)")
     if value.upper().startswith("GIT_"):
-        raise ValueError("token_env cannot start with GIT_: ClaudeX removes GIT_* variables before running Git; "
+        raise ValueError("token_env cannot start with GIT_: Agents Neuron Hands removes GIT_* variables before running Git; "
                          "choose another name")
     if os.path.isabs(remote) or urlsplit(remote).scheme != "https":
         raise ValueError("token_env needs an https:// remote; SSH remotes use the SSH agent")
@@ -111,7 +111,7 @@ def _run(repo, *args, check=True, input_bytes=None, token_env=None, token_url=No
     cmd = ["git", *auth, "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
            "-c", "protocol.file.allow=always", "-c", "protocol.ssh.allow=always",
            "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true",
-           "-c", "user.name=ClaudeX local", "-c", "user.email=local@claudex.invalid",
+           "-c", "user.name=Agents Neuron Hands local", "-c", "user.email=local@neuron-hands.invalid",
            "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false",
            "-c", "fetch.recurseSubmodules=false", "-C", str(repo), *map(str, args)]
     try:
@@ -179,9 +179,9 @@ def require_memory(repo):
         hint = "; --repo is a file, not a folder; check --repo" if repo.is_file() else (
             "; run init to create one, or check --repo") if not gitdir.exists() else (
             # FU-48: an ordinary Git repository; init would be refused as nested, so only --repo is suggested.
-            "; this folder is a Git repository but not a ClaudeX memory repository (no .claudex-memory marker); "
+            "; this folder is a Git repository but not an Agents Neuron Hands memory repository (no .claudex-memory marker); "
             "check --repo")
-        raise ValueError("a standalone ClaudeX memory repository is required" + hint)
+        raise ValueError("a standalone Agents Neuron Hands memory repository is required" + hint)
     if _parse_identity((repo / MARKER).read_bytes()) != _identity(repo):
         raise ValueError("memory repository marker changed")
     return repo
@@ -370,7 +370,7 @@ def _log_path(repo, create=False):
 
 
 def commit_log(repo):
-    """ClaudeX's private commit log (design 4.5): one row per commit it made or fetched from the approved remote."""
+    """Agents Neuron Hands' private commit log (design 4.5): one row per commit it made or fetched from the approved remote."""
     return _log_rows(_log_path(repo))[1]
 
 
@@ -401,7 +401,7 @@ def record_commits(repo, commits, kind, **detail):
 
 
 def unlisted_commits(repo, rev="HEAD"):
-    """Commits reachable from rev that touch the memory folders but that ClaudeX neither made nor fetched."""
+    """Commits reachable from rev that touch the memory folders but that Agents Neuron Hands neither made nor fetched."""
     known = {row["commit"] for row in commit_log(repo)}
     data = git(repo, "log", "--full-history", "--format=%H%x00%s", rev, "--", *layout.MEMORY_DIRS, *layout.LEGACY_DIRS)
     return [{"commit": commit, "subject": subject} for commit, _, subject in
@@ -443,7 +443,7 @@ def _check_checkout(repo):
 def _require_marker(repo, rev, branch):
     """A fetched branch without the marker is someone else's history, typically a new hosted repository's README."""
     if _run(repo, "cat-file", "-e", f"{rev}:{MARKER}", check=False).returncode:
-        raise ValueError(f"the remote branch {branch} is not a ClaudeX memory pool (no {MARKER}); nothing was "
+        raise ValueError(f"the remote branch {branch} is not an Agents Neuron Hands memory pool (no {MARKER}); nothing was "
                          "changed. A new GitHub or Forgejo repository created with a README, license or .gitignore "
                          "already has this branch: use an empty repository, or another branch")
 
@@ -477,7 +477,7 @@ def _create(repo, args, connect):
         if not (repo / MARKER).exists():
             # FU-03: name the cause, an ordinary Git checkout included; init and connect only fill an empty or new folder.
             kind = "a Git repository but" if (repo / ".git").exists() else "not empty and is"
-            raise ValueError(f"the target folder is {kind} not a ClaudeX memory repository; "
+            raise ValueError(f"the target folder is {kind} not an Agents Neuron Hands memory repository; "
                              "choose an empty or new folder")
         require_memory(repo)
         state = _state(repo) if connect else None
@@ -496,7 +496,7 @@ def _create(repo, args, connect):
     if token_env:
         _token(token_env)  # fail before staging when the variable is missing
     # Never leave an incomplete init/clone in the chosen destination.
-    with tempfile.TemporaryDirectory(prefix=".claudex-setup-", dir=repo.parent) as stage:
+    with tempfile.TemporaryDirectory(prefix=".neuron-hands-setup-", dir=repo.parent) as stage:
         staged = Path(stage) / "memory"
         staged.mkdir(mode=0o700)
         _branch(staged, branch)
@@ -664,7 +664,7 @@ def _sync(repo, args):
             _check_tree(repo, version)
         # An explicit pushurl keeps pushInsteadOf aliases from silently routing
         # the approved fetch URL to a second write destination.
-        probe = "claudex-" + uuid.uuid4().hex
+        probe = "neuron-hands-" + uuid.uuid4().hex
         update = _run(repo, "-c", f"remote.{probe}.url={remote}",
                       "-c", f"remote.{probe}.pushurl={remote}",
                       "push", "--porcelain", "--", probe, f"HEAD:refs/heads/{branch}", check=False,
@@ -833,9 +833,9 @@ def dispatch(action, repo, context, args):
             _check_checkout(repo)
             # Real read and write in the same private filesystem as the inbox.
             with tempfile.TemporaryFile(dir=private_dir(repo)) as probe:
-                probe.write(b"claudex-health")
+                probe.write(b"neuron-hands-health")
                 probe.seek(0)
-                if probe.read() != b"claudex-health":
+                if probe.read() != b"neuron-hands-health":
                     raise ValueError("private candidate storage failed read after write")
             report = {"status": "healthy", "version": head(repo), "read": "passed",
                       "private_write": "passed", "remote_check": "not requested"}

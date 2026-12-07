@@ -1,5 +1,5 @@
 """2026-12-08 owner approvals: owner-plan stores an owner-only action under a code; owner-run runs it once after the
-owner typed 同意 CODE in this session's own transcript (claudex/approval.py, docs/pool.md#owner-approvals)."""
+owner typed 同意 CODE in this session's own transcript (neuron_hands/approval.py, docs/pool.md#owner-approvals)."""
 from datetime import datetime, timezone
 import io
 import json
@@ -10,12 +10,12 @@ import sys
 import tempfile
 import unittest
 
-from claudex import approval, cli, hook, repository
+from neuron_hands import approval, cli, hook, repository
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
 ENV = {k: v for k, v in os.environ.items()
-       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDEX_WORKER", "CLAUDEX_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
+       if k not in {"CLAUDECODE", "CLAUDE_PROJECT_DIR", "NEURON_HANDS_WORKER", "NEURON_HANDS_DISTILLER", "CLAUDE_CODE_ENTRYPOINT",
                     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"}}
 SESSION = "7a2d3b0f-4c8e-4d66-8b21-3f5e9c7d8e42"
 OTHER = "1c4e6a8b-0d2f-4a6c-9e1b-3d5f7a9c1e30"
@@ -44,7 +44,7 @@ class ApprovalTest(unittest.TestCase):
         self.config.write_text(json.dumps({"mode": "probe", "repo": str(self.repo), "state_dir": str(self.hooks),
                                            "allowlist": []}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         self.env = {"CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_CONFIG_DIR": str(self.claude),
-                    "CLAUDEX_HOME": str(self.base / "claudex-home"), "USERPROFILE": str(self.base / "home"),
+                    "NEURON_HANDS_HOME": str(self.base / "neuron-hands-home"), "USERPROFILE": str(self.base / "home"),
                     "HOME": str(self.base / "home")}
 
     # -- a synthetic transcript ----------------------------------------------------------------------------------
@@ -205,7 +205,7 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "another Claude Code session"):
             self.run_code(code)
         self.env["CLAUDE_CODE_SESSION_ID"] = "0f0f0f0f-0000-4000-8000-000000000000"
-        with self.assertRaisesRegex(ValueError, "transcript cannot be found.*claudex hooks-mode"):
+        with self.assertRaisesRegex(ValueError, "transcript cannot be found.*neuron-hands hooks-mode"):
             self.plan(args={"mode": "capture"})
         self.env["CLAUDE_CODE_SESSION_ID"] = "*"
         with self.assertRaisesRegex(ValueError, "transcript cannot be found"):
@@ -278,17 +278,17 @@ class ApprovalTest(unittest.TestCase):
                          self.base / ".claude")
         hint = approval._terminal_hint({"action": "remote-set", "repo": "D:\\memory\\pool", "scopes": ["global"],
                                         "file": "C:\\Users\\owner\\remote.json", "args": {}})
-        self.assertEqual(hint, 'claudex --repo "D:\\memory\\pool" remote-set --file "C:\\Users\\owner\\remote.json"')
+        self.assertEqual(hint, 'neuron-hands --repo "D:\\memory\\pool" remote-set --file "C:\\Users\\owner\\remote.json"')
         self.assertIn("//***@", approval.summary("connect", {"remote": "https://user:x@github.com/o/r.git"},
                                                  "D:\\pool", None))
 
     def test_claudecode_still_blocks_owner_only_actions(self):
-        env = dict(ENV, CLAUDECODE="1", PYTHONPATH=str(PRODUCT), CLAUDEX_HOME=str(self.base / "claudex-home"))
+        env = dict(ENV, CLAUDECODE="1", PYTHONPATH=str(PRODUCT), NEURON_HANDS_HOME=str(self.base / "neuron-hands-home"))
         for argv in (["--repo", str(self.repo), "remote-set", "--json", "{}"],
                      ["hooks-mode", "--config", str(self.config), "--json", '{"mode": "capture"}'],
                      ["--repo", str(self.repo), "approve", "--json", "{}"]):
             with self.subTest(argv=argv):
-                done = subprocess.run([sys.executable, "-m", "claudex", *argv], cwd=self.base, env=env,
+                done = subprocess.run([sys.executable, "-m", "neuron_hands", *argv], cwd=self.base, env=env,
                                       capture_output=True)
                 self.assertEqual(done.returncode, 2)
                 message = done.stderr.decode("utf-8")
@@ -305,8 +305,8 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "probe or capture"):
             approval.hooks_mode({"config": str(self.config), "mode": "off"})
         # The owner CLI runs it directly outside Claude Code.
-        env = dict(ENV, PYTHONPATH=str(PRODUCT), CLAUDEX_HOME=str(self.base / "claudex-home"))
-        done = subprocess.run([sys.executable, "-m", "claudex", "hooks-mode", "--config", str(self.config),
+        env = dict(ENV, PYTHONPATH=str(PRODUCT), NEURON_HANDS_HOME=str(self.base / "neuron-hands-home"))
+        done = subprocess.run([sys.executable, "-m", "neuron_hands", "hooks-mode", "--config", str(self.config),
                                "--json", '{"mode": "probe"}'], cwd=self.base, env=env, capture_output=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.mode(), "probe")

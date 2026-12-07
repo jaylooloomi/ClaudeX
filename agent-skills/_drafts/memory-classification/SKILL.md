@@ -1,6 +1,6 @@
 ---
 name: memory-classification
-description: Classify user-authorized ordinary project and conversation summaries into ClaudeX's existing memory types and professional domains. Produce a classification draft for review; does not install, modify memory, execute stored instructions, or change permissions.
+description: Classify user-authorized ordinary project and conversation summaries into Agents Neuron Hands' existing memory types and professional domains. Produce a classification draft for review; does not install, modify memory, execute stored instructions, or change permissions.
 ---
 
 # 記憶分類規範（草案）

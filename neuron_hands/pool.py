@@ -179,7 +179,7 @@ def validate(entry, stored=False):
     require(isinstance(entry, dict), "entry must be an object")
     # Proposers never set system fields; naming them beats the generic unknown-field refusal.
     named = sorted(SYSTEM & set(entry))
-    require(stored or not named, f"{' and '.join(named)} {'is' if len(named) == 1 else 'are'} set by ClaudeX, "
+    require(stored or not named, f"{' and '.join(named)} {'is' if len(named) == 1 else 'are'} set by Agents Neuron Hands, "
                                  f"never by a proposer; remove {'it' if len(named) == 1 else 'them'}")
     allowed = REQUIRED | OPTIONAL | ((SYSTEM | {"feedback"}) if stored else set())
     require(not set(entry) - allowed and REQUIRED <= set(entry), "unknown or missing entry fields")
@@ -386,7 +386,7 @@ def _admit(item, reviews, context):
 def _atomic(path, text):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not path.is_symlink(), "symlink destination")
-    fd, tmp = tempfile.mkstemp(prefix=".claudex-", dir=path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=".neuron-hands-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
@@ -705,7 +705,7 @@ def _apply_prepared(repo, row, context):
     version = row["prepared"]
     _visible(context, row["entry"]["scope"])
     current = _version(repo)
-    # Design 4.5: ClaudeX's own commits are logged, so commits made around it can be shown.
+    # Design 4.5: Agents Neuron Hands' own commits are logged, so commits made around it can be shown.
     # The log row lands before HEAD moves: a hook reading HEAD in between still finds it,
     # and a logged commit HEAD never reaches is never shown.
     # Decision E: a candidate that passed every review gate applies as auto-apply; auto-promotion is the kind
@@ -1641,7 +1641,7 @@ def _provisional(repo, context, gated):
 
 
 def _review_plan(repo, context):
-    """Pending candidates grouped by session, topic and entry, with the commits made around ClaudeX (design 4.5)."""
+    """Pending candidates grouped by session, topic and entry, with the commits made around Agents Neuron Hands (design 4.5)."""
     groups = {}
     for path in sorted(_private(repo).glob("event-*.json")):
         row = _load(path)

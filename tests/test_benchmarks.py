@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks import retrieval
-from claudex import search
+from neuron_hands import search
 
 
 class RetrievalBenchmarkTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class RetrievalBenchmarkTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         home = self.root / "home"
-        env = {"CLAUDEX_HOME": str(home / ".claudex"), "LOCALAPPDATA": str(home / "local"),
+        env = {"NEURON_HANDS_HOME": str(home / ".neuron-hands"), "LOCALAPPDATA": str(home / "local"),
                "HOME": str(home), "USERPROFILE": str(home)}
         patcher = patch.dict(os.environ, env)
         patcher.start()

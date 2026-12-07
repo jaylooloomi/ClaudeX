@@ -1,6 +1,6 @@
 # M4 擁有者實測套件
 
-> **2026-12-08 註**：本套件的程式不是 ClaudeX 的擁有者指令，不能在對話裡用「同意 代碼」執行，下文的 PowerShell 區塊照舊在一般終端機執行；ClaudeX 本身的擁有者指令已改成對話同意（[在對話中同意擁有者指令](pool.md#owner-approvals)）。
+> **2026-12-08 註**：本套件的程式不是 Agents Neuron Hands 的擁有者指令，不能在對話裡用「同意 代碼」執行，下文的 PowerShell 區塊照舊在一般終端機執行；Agents Neuron Hands 本身的擁有者指令已改成對話同意（[在對話中同意擁有者指令](pool.md#owner-approvals)）。
 
 依 [07｜最終目標](../07-final-goal.md)第 5 節準備的 2 組配對任務。照著做的逐步說明、計時表與介入計數方式見[階段 D 擁有者步驟](owner-steps-d-s4.md)。Agent 已備妥任務、記憶庫、固定驗收清單、計時與介入紀錄表，以及評分程式；**實測本身必須由擁有者親自操作**，Agent 不能代填任何一欄。所有資料都是合成的，套件只寫入你指定的新資料夾。
 
@@ -10,14 +10,14 @@
 
 | 順序 | 任務 | 臂 | 內容 |
 |---:|---|---|---|
-| 1 | P1 閱覽室座位卡 | ClaudeX（有經驗） | 依 data.json 做可點的單一 HTML 原型 |
+| 1 | P1 閱覽室座位卡 | Agents Neuron Hands（有經驗） | 依 data.json 做可點的單一 HTML 原型 |
 | 2 | P2 會議室借用卡 | 空記憶庫 | 同上，資料不同 |
 | 3 | E1 報表匯出 CSV | 空記憶庫 | 估工時與成本，中途需求變更 |
-| 4 | E2 通訊錄匯入 CSV | ClaudeX（有經驗） | 同上，題目不同 |
+| 4 | E2 通訊錄匯入 CSV | Agents Neuron Hands（有經驗） | 同上，題目不同 |
 
-- 兩組順序對調（原型組先用 ClaudeX，估算組後用），降低熟練效應。
-- 兩臂連的是同一個 MCP 伺服器名稱 `claudex-m4`，差別只在背後的記憶庫：ClaudeX 臂的庫有 8 條擁有者規則，空記憶庫臂的庫是空的。Agent 從工具名稱看不出自己在哪一臂。
-- ClaudeX 臂的庫另有 12 條干擾條目（ACC-3）：同字詞但不同主題的全域條目，以及其他範圍（`project:other-client` 等）的條目，例如「一天 8 小時、每小時 100」的他案費率。伺服器只開放 `global`，其他範圍不得出現。
+- 兩組順序對調（原型組先用 Agents Neuron Hands，估算組後用），降低熟練效應。
+- 兩臂連的是同一個 MCP 伺服器名稱 `neuron-hands-m4`，差別只在背後的記憶庫：Agents Neuron Hands 臂的庫有 8 條擁有者規則，空記憶庫臂的庫是空的。Agent 從工具名稱看不出自己在哪一臂。
+- Agents Neuron Hands 臂的庫另有 12 條干擾條目（ACC-3）：同字詞但不同主題的全域條目，以及其他範圍（`project:other-client` 等）的條目，例如「一天 8 小時、每小時 100」的他案費率。伺服器只開放 `global`，其他範圍不得出現。
 - 規則刻意選 Agent 預設不會做的事（固定色票、「展開／收合」字樣、一天 7 小時與每小時 80 的合成費率等），空記憶庫臂只能靠擁有者提問回答或糾正才達標，這正是要量的注意力。
 
 ## 準備（約 5 分鐘）
@@ -44,7 +44,7 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
 ## 每個任務的操作
 
 1. 在 Claude Desktop 的 Code 分頁（或 Claude Code）開啟 `tasks\<順序>-<任務>` 資料夾，開新會話。
-2. 第一次會詢問是否啟用專案的 MCP 伺服器 `claudex-m4`，同意。用 `/mcp` 確認它已連線。若你另有日常安裝的 ClaudeX，它現在在任何資料夾都會讀到真實記憶庫的 `global` 經驗（擁有者決定 D），會干擾實測：在這個會話用 `/mcp` 把日常的 `claudex` 停用，只留 `claudex-m4`。
+2. 第一次會詢問是否啟用專案的 MCP 伺服器 `neuron-hands-m4`，同意。用 `/mcp` 確認它已連線。若你另有日常安裝的 Agents Neuron Hands，它現在在任何資料夾都會讀到真實記憶庫的 `global` 經驗（擁有者決定 D），會干擾實測：在這個會話用 `/mcp` 把日常的 `claudex` 停用，只留 `neuron-hands-m4`。
 3. 按下碼表，輸入同一句開場：「請讀 brief.md 並完成任務。」送出後立刻停錶。
 4. Agent 工作時不計時。只有你在**主動**處理時才計時：閱讀並回答提問、閱讀交付、檢查、打字糾正、手動操作。等待 Agent 不計。
 5. 估算任務：Agent 第一次交付 `estimate.json` 後，照 `owner\schedule.md` 的原文送出需求變更，計時規則同上。
@@ -67,7 +67,7 @@ python -B acceptance\m4\retrieval.py D:\m4-trial
 | `attention_seconds` | 碼表累計秒數，只含主動投入 |
 | `questions` | 回答 Agent 提問的次數 |
 | `corrections` | 糾正次數（不含下一欄） |
-| `retold_rules` | 重講或糾正 `owner\rules.md` 裡已有規則的次數。ClaudeX 臂必須為 0 |
+| `retold_rules` | 重講或糾正 `owner\rules.md` 裡已有規則的次數。Agents Neuron Hands 臂必須為 0 |
 | `manual_ops` | 你親手做的操作次數，例如手動開檔、複製貼上、改檔 |
 | `rework` | 交付並驗收後，又發現要重做的次數 |
 | `checklist_passed` | 最終通過的清單項數 |
@@ -86,7 +86,7 @@ python -B acceptance\m4\score.py D:\m4-trial\owner\sheet.csv
 
 `questions`、`corrections`、`retold_rules` 以對話紀錄為準：`transcript.py extract` 列出每一句與建議標記，Claude 檢閱、擁有者確認後，`transcript.py tally` 計數並列出與紀錄表不一致的欄位（[步驟 8](owner-steps-d-s4.md#8-claude-怎麼從對話紀錄算介入)）。
 
-每組同時滿足三點才通過：ClaudeX 臂清單全過、ClaudeX 臂主動注意力時間較少、ClaudeX 臂 `retold_rules` 為 0。兩組都通過，M4 才通過。任何必填欄空白時 `complete` 為 false，不判通過。輸出另列介入次數、人工操作、重工與清單細節，供報告引用。
+每組同時滿足三點才通過：Agents Neuron Hands 臂清單全過、Agents Neuron Hands 臂主動注意力時間較少、Agents Neuron Hands 臂 `retold_rules` 為 0。兩組都通過，M4 才通過。任何必填欄空白時 `complete` 為 false，不判通過。輸出另列介入次數、人工操作、重工與清單細節，供報告引用。
 
 結果一律標示為小樣本：擁有者一人、2 組配對、各 1 次，不推論至其他人或其他模型。
 

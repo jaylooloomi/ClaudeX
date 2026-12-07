@@ -4,8 +4,8 @@ Evidence level of every case this script runs: synthetic. The transcripts, the d
 fake model), the owner steps and the second agent are all simulated in a new, disposable pool. Nothing here is a
 real-host or real-person result, and passing it does not mean v1 is complete (07 S1-S4 decide that).
 
-The live pool (the repo in the installed hooks.json), ~/.claudex, ~/.claude and D:/claudex-m1 are never read as a
-pool or written; the pool folder must be new or empty. G-08 (with/without ClaudeX) runs nothing: its protocol and
+The live pool (the repo in the installed hooks.json), ~/.neuron-hands, ~/.claude and D:/claudex-m1 are never read as a
+pool or written; the pool folder must be new or empty. G-08 (with/without Agents Neuron Hands) runs nothing: its protocol and
 the owner's minimal steps are in docs/goal-acceptance.md.
 
 Usage: python -B acceptance/goal/run.py [--pool NEW_FOLDER] [--keep] [--record FILE]
@@ -25,11 +25,11 @@ import time
 
 PRODUCT = Path(__file__).resolve().parents[2]
 RUNS = Path(__file__).resolve().parent / "runs"
-REMEMBER = PRODUCT / "agent-skills" / "claudex-memory" / "remember.md"
+REMEMBER = PRODUCT / "agent-skills" / "neuron-hands-memory" / "remember.md"
 sys.path.insert(0, str(PRODUCT))
-from claudex import distill, pool, repository, search  # noqa: E402
-from claudex.runtime import default_root  # noqa: E402
-from claudex.session import within  # noqa: E402
+from neuron_hands import distill, pool, repository, search  # noqa: E402
+from neuron_hands.runtime import default_root  # noqa: E402
+from neuron_hands.session import within  # noqa: E402
 
 PROJECT = "goal-demo"
 SCOPES = ["global", "project:" + PROJECT]
@@ -47,7 +47,7 @@ NOTICE = ("synthetic: simulated transcripts, a deterministic fake distiller, a s
 def forbidden(folder):
     """Why folder may not hold the Goal acceptance pool, or None. hooks.json is only read."""
     home = Path(os.environ.get("USERPROFILE") or Path.home())
-    roots = [home / ".claudex", home / ".claude", Path("D:/claudex-m1"), default_root()]
+    roots = [home / ".neuron-hands", home / ".claude", Path("D:/claudex-m1"), default_root()]
     try:
         config = json.loads((default_root() / "claude-code" / "hooks.json").read_text(encoding="utf-8"))
         if isinstance(config, dict) and isinstance(config.get("repo"), str):
@@ -345,14 +345,14 @@ def g04(repo):
 
 
 def agent_cli(repo, env, action, args):
-    """One ClaudeX CLI process as a separate agent session inside Claude Code runs it (decision F, 2026-12-08: the
+    """One Agents Neuron Hands CLI process as a separate agent session inside Claude Code runs it (decision F, 2026-12-08: the
     MCP server was removed): CLAUDECODE set, so the call takes the agent-cli channel and its scope check; the JSON goes
     in through a UTF-8 file with --file. Returns (failed, parsed output or error text)."""
     folder = Path(tempfile.mkdtemp(prefix="goal-agent-"))
     try:
         request = folder / "args.json"
         request.write_text(json.dumps(args, ensure_ascii=False), encoding="utf-8")
-        command = [sys.executable, "-P", "-B", "-m", "claudex", "--repo", str(repo), action]
+        command = [sys.executable, "-P", "-B", "-m", "neuron_hands", "--repo", str(repo), action]
         for scope in SCOPES:
             command += ["--scope", scope]
         result = subprocess.run(command + ["--file", str(request)], capture_output=True, text=True, encoding="utf-8",
@@ -387,9 +387,9 @@ def g05(repo, env):
     case.check("agent B reads the rule with its why, basis and trust",
                body.get("why", "").startswith("Without BOM") and body.get("basis") == "observed"
                and body.get("trust") == "provisional", {k: body.get(k) for k in ("basis", "trust")})
-    # Decision F: the trust rules live in the claudex-memory skill (the MCP server's instructions are gone).
-    recall = (PRODUCT / "agent-skills" / "claudex-memory" / "recall.md").read_text(encoding="utf-8")
-    case.check("the claudex-memory skill tells agent B how to treat trust levels", "provisional" in recall)
+    # Decision F: the trust rules live in the neuron-hands-memory skill (the MCP server's instructions are gone).
+    recall = (PRODUCT / "agent-skills" / "neuron-hands-memory" / "recall.md").read_text(encoding="utf-8")
+    case.check("the neuron-hands-memory skill tells agent B how to treat trust levels", "provisional" in recall)
     case.row["reteach_count"] = 0 if ids[:1] == ["utf8-bom-export"] else None
     return case.finish("Synthetic second CLI agent only (the MCP sub-check was removed by decision F); real "
                        "hosts (Code tab, Codex) are real-host work.")
@@ -511,14 +511,14 @@ def condition4(folder):
     """Owner condition 4: the harness refuses the homes and any non-empty folder (the live pool check is in tests)."""
     case = Case("C-4", "獨立 Goal 驗收庫", "GOALC-04")
     home = Path(os.environ.get("USERPROFILE") or Path.home())
-    for label, target in (("~/.claudex", home / ".claudex" / "goal"), ("~/.claude", home / ".claude" / "goal"),
+    for label, target in (("~/.neuron-hands", home / ".neuron-hands" / "goal"), ("~/.claude", home / ".claude" / "goal"),
                           ("D:/claudex-m1", Path("D:/claudex-m1/goal")), ("a used folder", folder)):
         case.check(f"refuses {label}", forbidden(target) is not None)
     return case.finish("Real authorized cases in an owner-chosen Goal pool are real-host work.")
 
 
 def g08():
-    case = Case("G-08", "有／無 CLAUDEX 對照", "GOAL-08")
+    case = Case("G-08", "有／無 Agents Neuron Hands 對照", "GOAL-08")
     case.row.update(evidence_level="not-tested", status="not-run",
                     note="Needs the owner: paired real tasks, stopwatch, order swapped (07 §5). Protocol and minimal "
                          "steps: docs/goal-acceptance.md. Nothing real was run.")
@@ -556,7 +556,7 @@ def main(argv=None):
     opts = parser.parse_args(argv)
     temp = None
     if opts.pool is None:
-        temp = Path(tempfile.mkdtemp(prefix="claudex-goal-"))
+        temp = Path(tempfile.mkdtemp(prefix="neuron-hands-goal-"))
         folder = temp / "pool"
     else:
         folder = opts.pool.expanduser().absolute()

@@ -1,12 +1,12 @@
-# ClaudeX Agent Skills 最終提案（第一批：手動複製安裝）
+# Agents Neuron Hands Agent Skills 最終提案（第一批：手動複製安裝）
 
-> **2026-12-08 更新**：下文的「交給擁有者一行 PowerShell」交接格式已停用（擁有者決定 E 再確認：擁有者不用 PowerShell）。現在 Agent 自己做匯入、推送、停用、撤銷、還原；待審卡片由擁有者在對話打字、Agent 以 `decide` 套用；設遠端、安裝、升級等擁有者指令由 Agent 用 `owner-plan` 白話說明並給代碼，擁有者打「同意 代碼」後 Agent 以 `owner-run` 執行（[在對話中同意擁有者指令](pool.md#owner-approvals)）。skill 也改由 Claude 安裝。只有找不到對話紀錄、或擁有者主動要在終端機審查時，才給一行「命令提示字元」指令。現行做法以 `agent-skills/claudex-memory/SKILL.md` 為準；本文保留作設計紀錄。
+> **2026-12-08 更新**：下文的「交給擁有者一行 PowerShell」交接格式已停用（擁有者決定 E 再確認：擁有者不用 PowerShell）。現在 Agent 自己做匯入、推送、停用、撤銷、還原；待審卡片由擁有者在對話打字、Agent 以 `decide` 套用；設遠端、安裝、升級等擁有者指令由 Agent 用 `owner-plan` 白話說明並給代碼，擁有者打「同意 代碼」後 Agent 以 `owner-run` 執行（[在對話中同意擁有者指令](pool.md#owner-approvals)）。skill 也改由 Claude 安裝。只有找不到對話紀錄、或擁有者主動要在終端機審查時，才給一行「命令提示字元」指令。現行做法以 `agent-skills/neuron-hands-memory/SKILL.md` 為準；本文保留作設計紀錄。
 
-> **2026-12-08 再更新**：本專案的 skill 統一放在 `agent-skills/`（索引見 [agent-skills/README.md](../agent-skills/README.md)）。現在有兩個會安裝的 skill：`claudex-memory`（日常使用）和 `claudex-install`（安裝與更新，原本根目錄的 INSTALL-AGENT.md，現在只是指向它的指標）；分類草案搬到 `agent-skills/_drafts/memory-classification/`，不安裝。一句話安裝與 `install.py run` 會把 `agent-skills/` 底下名稱不以 `_` 開頭的 skill 全部裝上，下文第 6 節的手動複製只裝 claudex-memory，已不需要。
+> **2026-12-08 再更新**：本專案的 skill 統一放在 `agent-skills/`（索引見 [agent-skills/README.md](../agent-skills/README.md)）。現在有兩個會安裝的 skill：`neuron-hands-memory`（日常使用）和 `neuron-hands-install`（安裝與更新，原本根目錄的 INSTALL-AGENT.md，現在只是指向它的指標）；分類草案搬到 `agent-skills/_drafts/memory-classification/`，不安裝。一句話安裝與 `install.py run` 會把 `agent-skills/` 底下名稱不以 `_` 開頭的 skill 全部裝上，下文第 6 節的手動複製只裝 neuron-hands-memory，已不需要。
 
 ## 1. 設計原則（站在使用者角度）
 
-使用者不用記 skill 名稱，也不用懂 `--repo`、`--scope`、JSON 或 Git，只要用平常的話說出想做的事。例如「記下來」「同步記憶」「有什麼待審」「上次怎麼做的」「ClaudeX 有在跑嗎」。
+使用者不用記 skill 名稱，也不用懂 `--repo`、`--scope`、JSON 或 Git，只要用平常的話說出想做的事。例如「記下來」「同步記憶」「有什麼待審」「上次怎麼做的」「Agents Neuron Hands 有在跑嗎」。
 
 Agent 能自己做的事全部自己做，包括唯讀查詢和送出待審。需要擁有者親手做的寫入（核准、推送、設遠端、還原、匯入），由 Agent 把所有值填好，交給擁有者「一行」。交接格式每次都一樣：
 
@@ -29,7 +29,7 @@ Agent 能自己做的事全部自己做，包括唯讀查詢和送出待審。�
 | 想記下來 | 「記下來」「把這段對話記進記憶」 | 提煉成 1–3 筆，在聊天裡每筆列一行標題，用 MCP `propose` 送成待審。如果那句話本身已經是「以後／一律」類指示，就回「這句已自動排入提煉」，不重複送 | **0** |
 | 下班前審查＋推送 | 「有什麼待審？」或「審查」 | 跑 `review-plan`，每筆一行繁中摘要，附 a/r/j/s 建議和理由。給一行已填好的「審查＋推送」（或提醒雙擊按鈕） | **1 行（或雙擊 1 次）**，再逐筆按 a/r/j/s，按 q 結束 |
 | 確認推上去了 | 回「好了」 | 跑 `--read-only status` 和 `health --json '{"remote":true}'`。只有遠端和本機一致才說「已推上 GitHub @短SHA」，否則照實說明（離線、本機領先、被拒），並說本機 commit 都還在 | **0** |
-| 有異常 | 「ClaudeX 有在跑嗎？」「怎麼沒有候選？」「這條記憶不對，停用它」 | 跑 `hook-status`，回一行結論加一個下一步，並寫明由誰做。停用條目走 MCP `propose`（`status:"disabled"`） | **0**；停用時多 1 次審查，還原時 **1 行** |
+| 有異常 | 「Agents Neuron Hands 有在跑嗎？」「怎麼沒有候選？」「這條記憶不對，停用它」 | 跑 `hook-status`，回一行結論加一個下一步，並寫明由誰做。停用條目走 MCP `propose`（`status:"disabled"`） | **0**；停用時多 1 次審查，還原時 **1 行** |
 
 **合計**：
 - 日常工作、查詢和記憶都是 0 步。
@@ -40,10 +40,10 @@ Agent 能自己做的事全部自己做，包括唯讀查詢和送出待審。�
 
 ## 3. Skill 清單
 
-第一批只有 **1 個對使用者的 skill：`claudex-memory`**，一個資料夾，複製一次就好：
+第一批只有 **1 個對使用者的 skill：`neuron-hands-memory`**，一個資料夾，複製一次就好：
 
 ```
-claudex-memory/
+neuron-hands-memory/
   SKILL.md        守則、自動取值、交接格式、觸發語、分流表
   sync.md         記憶同步：commit+push 到私有 GitHub（含第一次設遠端、每日按鈕）
   remember.md     把這段對話（或指定的舊對話檔）記進記憶
@@ -55,7 +55,7 @@ claudex-memory/
 SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫：
 
 1. **最前面**放擁有者點名要的兩個能力：「同步記憶／推到 GitHub／commit push 記憶／備份記憶」和「記下來／把這段對話記進記憶／幫我沉澱」。
-2. 接著是「有什麼待審／幫我審查」「上次怎麼做的／記憶裡有沒有」「ClaudeX 有在跑嗎」。
+2. 接著是「有什麼待審／幫我審查」「上次怎麼做的／記憶裡有沒有」「Agents Neuron Hands 有在跑嗎」。
 3. 最後是英文觸發語：sync memory、push memory to GitHub、remember this、save this conversation to memory、pending review、what did we do last time。
 
 ### SKILL.md 共通段落（每個流程都適用）
@@ -76,20 +76,20 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
 - **編碼**
   - 含非 ASCII 的 JSON 不走管線，也不用 `--json`。原因是 PowerShell 5.1 傳參數時會吃掉引號，管線預設又是 ASCII。這類 JSON 一律由 Agent 寫成 UTF-8 檔，用 `--file <路徑>` 傳入。
   - Agent 在 Claude Code 裡用 Write 工具或 Git Bash 的重新導向寫檔，不用 PowerShell 的 `>`（5.1 會寫成 UTF-16）。
-  - 暫存檔放 `D:/claudex-install/`，不放進記憶庫。
+  - 暫存檔放 `D:/neuron-hands-install/`，不放進記憶庫。
 - **ID 規則**：`event_id`、`id`、`topic` 都必須是小寫英數加 `-`／`_`，最多 80 字。
 
-以下指令裡的 `$py` 指 `$py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"`。範例裡的 `<pool>`、`<名稱>`、`<remote>` 都由 Agent 填好，擁有者拿到的是可以直接貼的完整一行。
+以下指令裡的 `$py` 指 `$py="$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe"`。範例裡的 `<pool>`、`<名稱>`、`<remote>` 都由 Agent 填好，擁有者拿到的是可以直接貼的完整一行。
 
 ### 3.1 記憶同步（sync.md）：commit+push 到私有 GitHub
 
 - **使用者會說**：「同步記憶」「推到 GitHub」「commit push 記憶」「換電腦前先備份」「先把記憶拉下來」
 - **Agent 做**：
-  1. 先說明：核准時 ClaudeX 已經自動 commit 到本機記憶庫，這裡只缺 push，也就是 `sync`。
+  1. 先說明：核准時 Agents Neuron Hands 已經自動 commit 到本機記憶庫，這裡只缺 push，也就是 `sync`。
   2. 跑 `--read-only status`。`remote` 是 `null` 時走「第一次設定」：
      - 問一句「這個 GitHub repo 是私有的、而且是空的嗎？」
      - 跑 `remote-preview --file`，JSON 帶 `remote` 和 `branch`（預設 main）。
-     - 把回傳的**整個物件**原樣寫進 `D:/claudex-install/remote.json`。它包含 `remote`、`branch`、`expected_head`、`expected_old`，第一次時 `expected_old` 是 `null`，這個鍵也必須保留。等擁有者在對話裡明說之後，才加上 `"private_confirmed": true`。
+     - 把回傳的**整個物件**原樣寫進 `D:/neuron-hands-install/remote.json`。它包含 `remote`、`branch`、`expected_head`、`expected_old`，第一次時 `expected_old` 是 `null`，這個鍵也必須保留。等擁有者在對話裡明說之後，才加上 `"private_confirmed": true`。
      - 顯示內容後再給那一行。
      - 如果 `remote-set` 回「review the current remote preview and confirm private access」，代表 HEAD 已經變動（例如中間又有核准），重跑 `remote-preview` 重新產生。
   3. 已經有遠端時，直接給推送那一行。**推送前不跑 `health --json '{"remote":true}'`**：本機領先時它會回「local and remote commits differ」，但那是正常狀態。
@@ -100,17 +100,17 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
 - **擁有者的一行**：
   - 只推送：
     ```powershell
-    '{"push":true,"expected_remote":"<remote>"}' | & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> sync --file -
+    '{"push":true,"expected_remote":"<remote>"}' | & "$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> sync --file -
     ```
   - 只拉取：
     ```powershell
-    & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> sync
+    & "$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> sync
     ```
   - 第一次設遠端加推送：
     ```powershell
-    $py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"; & $py -I -m claudex --repo <pool> remote-set --file D:/claudex-install/remote.json; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m claudex --repo <pool> sync --file - }
+    $py="$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe"; & $py -I -m neuron_hands --repo <pool> remote-set --file D:/neuron-hands-install/remote.json; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m neuron_hands --repo <pool> sync --file - }
     ```
-  - 遠端網址含非 ASCII 時，Agent 改寫 UTF-8 的 `D:/claudex-install/push.json`，指令改成 `sync --file D:/claudex-install/push.json`。
+  - 遠端網址含非 ASCII 時，Agent 改寫 UTF-8 的 `D:/neuron-hands-install/push.json`，指令改成 `sync --file D:/neuron-hands-install/push.json`。
   - `expected_remote` 必須和 `remote-set` 存的網址完全相同，否則 sync 會拒絕推送。
 
 ### 3.2 把這段對話記進記憶（remember.md）
@@ -134,12 +134,12 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
   4. **舊對話**：只讀使用者明確指定的檔案，用 Read 分段讀，source_ref 寫檔名和日期。不用 CLI 的 `distill`，它是擁有者動作，會被擋。
   5. **回報固定一句**：「已送出 N 筆待審（尚未生效）：〈標題〉…，想審查時說『審查』」。
   6. **例外**：專案未啟用（NOT_ENABLED）、MCP 唯讀（沒有 `propose` 工具，例如 Codex 唯讀接入）或沒有 MCP 時，不叫使用者換地方重說。改成以下做法：
-     - Agent 把 `{"proposals":[...]}` 寫成 UTF-8 的 `D:/claudex-install/import-<日期>.json`。每個元素和 MCP propose 的格式相同，`entry.source_kind` 標成 `agent`。
+     - Agent 把 `{"proposals":[...]}` 寫成 UTF-8 的 `D:/neuron-hands-install/import-<日期>.json`。每個元素和 MCP propose 的格式相同，`entry.source_kind` 標成 `agent`。
      - 顯示標題清單後，給擁有者 1 行 import。
      - import 回 `ok:false` 時，逐筆看 `results[].error`。
 - **擁有者**：平常 0 步。例外時貼這行：
   ```powershell
-  & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>.json
+  & "$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> --scope global --scope project:<名稱> import --file D:/neuron-hands-install/import-<日期>.json
   ```
 
 ### 3.3 審查（review.md）
@@ -155,7 +155,7 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
   4. 擁有者回「好了」之後，用 `hook-status` 驗證剩餘待審數，並照 3.1 第 4 步驗證推送結果。結果裡出現 `stale` 時，請擁有者重新審查。
 - **擁有者的一行**（審查＋推送，今天的程式就能跑）：
   ```powershell
-  $py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"; & $py -I -m claudex --repo <pool> --scope global --scope project:<名稱> review; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m claudex --repo <pool> sync --file - }
+  $py="$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe"; & $py -I -m neuron_hands --repo <pool> --scope global --scope project:<名稱> review; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m neuron_hands --repo <pool> sync --file - }
   ```
   已對照 cli.py 查證結束碼：
   - 互動審查沒做任何決定時回 `ok:true`，結束碼 0。
@@ -164,21 +164,21 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
 
   所以 `if ($?)` 只在審查乾淨結束後才推送。還沒設遠端時只給前半段 review，否則 sync 會回 `no approved remote`。
 
-  聊天裡已說出決定時，把 `review` 換成 `review --file D:/claudex-install/decisions.json`，其餘相同。
+  聊天裡已說出決定時，把 `review` 換成 `review --file D:/neuron-hands-install/decisions.json`，其餘相同。
 - **可選的每日按鈕**（擁有者想要才做）：
-  - Agent 先取得同意，再寫 `D:/claudex-install/push.json` 和 `D:/claudex-install/ClaudeX-review-sync.cmd`，在聊天顯示全文，之後擁有者每天雙擊即可。
+  - Agent 先取得同意，再寫 `D:/neuron-hands-install/push.json` 和 `D:/neuron-hands-install/neuron-hands-review-sync.cmd`，在聊天顯示全文，之後擁有者每天雙擊即可。
   - 用 cmd 是因為它是真正的主控台，沒有 PowerShell 執行原則（ExecutionPolicy）的問題。`.ps1` 在 Windows 10 預設會被擋，所以不用。
   - cmd 以 OEM 字碼頁讀檔，所以 `.cmd` 的檔名和內容都保持 ASCII。記憶庫路徑含非 ASCII 時，不提供按鈕，改用上面那一行。
   ```bat
   @echo off
-  set "PY=%USERPROFILE%\.claudex\runtime\Scripts\python.exe"
-  "%PY%" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
+  set "PY=%USERPROFILE%\.neuron-hands\runtime\Scripts\python.exe"
+  "%PY%" -I -m neuron_hands --repo <pool> --scope global --scope project:<名稱> review
   if errorlevel 1 goto end
-  "%PY%" -I -m claudex --repo <pool> sync --file D:\claudex-install\push.json
+  "%PY%" -I -m neuron_hands --repo <pool> sync --file D:\neuron-hands-install\push.json
   :end
   pause
   ```
-  **過期偵測**：每次使用者說「審查」或「ClaudeX 有在跑嗎」，Agent 都比對 hook-status 的允許清單、status 的遠端，以及 .cmd 和 push.json 裡寫的內容。不一致時明說「按鈕已過期，少了 project:X」，經同意後重新產生，並再次顯示全文。
+  **過期偵測**：每次使用者說「審查」或「Agents Neuron Hands 有在跑嗎」，Agent 都比對 hook-status 的允許清單、status 的遠端，以及 .cmd 和 push.json 裡寫的內容。不一致時明說「按鈕已過期，少了 project:X」，經同意後重新產生，並再次顯示全文。
 
 ### 3.4 查詢過去（recall.md）
 
@@ -195,7 +195,7 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
 
 ### 3.5 狀態與修正（status.md）
 
-- **使用者會說**：「ClaudeX 有在跑嗎？」「怎麼都沒有候選？」「剛剛那條修正記了嗎？」「這條記憶不對，停用它」「回到上週那版」
+- **使用者會說**：「Agents Neuron Hands 有在跑嗎？」「怎麼都沒有候選？」「剛剛那條修正記了嗎？」「這條記憶不對，停用它」「回到上週那版」
 - **Agent 做**：
   1. 只跑 `hook-status`，回一行結論加一個下一步，並寫明由誰做。時間換成 UTC+8。判讀方式：
      - `config.mode=probe`：什麼都還沒存
@@ -211,32 +211,32 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
      - 之後走審查那一行。
   4. **還原**：
      - 跑 `revert-preview --json '{"version":"<完整 SHA>"}'`，把差異摘要給擁有者看。
-     - 用 Git Bash 重新導向或 Write 工具，把原始 stdout 存成 UTF-8 的 `D:/claudex-install/revert.json`，再給 1 行 revert。
+     - 用 Git Bash 重新導向或 Write 工具，把原始 stdout 存成 UTF-8 的 `D:/neuron-hands-install/revert.json`，再給 1 行 revert。
      - 中間如果 HEAD 有變動，revert 會回 stale，這時重跑 preview。
 - **擁有者**：通常 0 步。還原時貼這行：
   ```powershell
-  & "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> revert --file D:/claudex-install/revert.json
+  & "$env:USERPROFILE\.neuron-hands\runtime\Scripts\python.exe" -I -m neuron_hands --repo <pool> revert --file D:/neuron-hands-install/revert.json
   ```
 
-### 第二批：`claudex-setup`
+### 第二批：`neuron-hands-setup`
 
-涵蓋安裝、換機接回記憶庫（`connect`）、加入或移除專案、更新、接上 Codex。沿用舊規劃 claudex-install 和 claudex-maintain 已查證過的內容，每個階段給擁有者 1 行已填好的指令。加入或移除專案、換遠端之後，提醒每日按鈕要重新產生。等 claudex-memory 盲測通過後再做。
+涵蓋安裝、換機接回記憶庫（`connect`）、加入或移除專案、更新、接上 Codex。沿用舊規劃 neuron-hands-install 和 neuron-hands-maintain 已查證過的內容，每個階段給擁有者 1 行已填好的指令。加入或移除專案、換遠端之後，提醒每日按鈕要重新產生。等 neuron-hands-memory 盲測通過後再做。
 
 ## 4. 兩個必備能力的對照
 
 | 擁有者的問題 | 答案 |
 |---|---|
-| GitHub 記憶 commit+push 的 skill 在哪？ | `claudex-memory` 的 **sync.md**。commit 在核准時已自動發生。push 由擁有者貼 1 行 `sync`，或把審查＋推送合併成同一行／雙擊按鈕。第一次設私有遠端也包含在第一批。 |
-| 「把這段對話記進記憶」的 skill 在哪？ | `claudex-memory` 的 **remember.md**。使用者說一句話，Agent 提煉後用 MCP propose 送成待審，擁有者 0 步。內建去重，已經被 hooks 擷取的那句不會審兩次。MCP 唯讀時改給 1 行 import。 |
+| GitHub 記憶 commit+push 的 skill 在哪？ | `neuron-hands-memory` 的 **sync.md**。commit 在核准時已自動發生。push 由擁有者貼 1 行 `sync`，或把審查＋推送合併成同一行／雙擊按鈕。第一次設私有遠端也包含在第一批。 |
+| 「把這段對話記進記憶」的 skill 在哪？ | `neuron-hands-memory` 的 **remember.md**。使用者說一句話，Agent 提煉後用 MCP propose 送成待審，擁有者 0 步。內建去重，已經被 hooks 擷取的那句不會審兩次。MCP 唯讀時改給 1 行 import。 |
 
 ## 5. 建議的小幅產品修改（**以下是產品修改**，可選，擁有者同意後另開分支）
 
 | 編號 | 修改 | 為什麼更簡單 | 界線 |
 |---|---|---|---|
 | **P1（建議先做）** | `review`、`review-plan`、`preview`、`pending`、`import`、`sync` 省略 `--repo`／`--scope` 時，從 hooks.json 帶入 repo、global 和允許清單的範圍 | 擁有者那一行變短。每日按鈕不會因為加了專案而過期，也不會因為少帶範圍而看到 0 筆 | 只改預設值，權限不變 |
-| **P2（建議）** | 新增擁有者動作 `daily`（不加進 UNGUARDED）：先互動審查，結束碼是 0 才接著 sync push。只有擁有者曾經用 `remote-set` 寫入 `push_after_review:true`，而且目的地等於已核准的遠端時才推送 | 每天只要 `& $py -I -m claudex daily` 一行，不需要 push.json 和 .cmd | 在 CLAUDECODE 環境下拒絕執行；遠端不符時拒絕推送，本機 commit 保留 |
-| **P3（選用）** | `UserPromptSubmit` hook 偵測到「記下來／記進記憶」時，加注一行「擁有者要求沉澱：用 propose 送待審」；restore.py 的 GUIDE 加一行指向 claudex-memory | 沒裝 skill 的會話也做得到 | propose 仍然只產生待審 |
-| **P4（選用）** | `adapter-apply` 時順便在開始功能表建「ClaudeX 審查並同步」捷徑，指向 `daily` | 擁有者連貼上都不用 | 屬於擁有者執行的 apply |
+| **P2（建議）** | 新增擁有者動作 `daily`（不加進 UNGUARDED）：先互動審查，結束碼是 0 才接著 sync push。只有擁有者曾經用 `remote-set` 寫入 `push_after_review:true`，而且目的地等於已核准的遠端時才推送 | 每天只要 `& $py -I -m neuron_hands daily` 一行，不需要 push.json 和 .cmd | 在 CLAUDECODE 環境下拒絕執行；遠端不符時拒絕推送，本機 commit 保留 |
+| **P3（選用）** | `UserPromptSubmit` hook 偵測到「記下來／記進記憶」時，加注一行「擁有者要求沉澱：用 propose 送待審」；restore.py 的 GUIDE 加一行指向 neuron-hands-memory | 沒裝 skill 的會話也做得到 | propose 仍然只產生待審 |
+| **P4（選用）** | `adapter-apply` 時順便在開始功能表建「Agents Neuron Hands 審查並同步」捷徑，指向 `daily` | 擁有者連貼上都不用 | 屬於擁有者執行的 apply |
 
 需要的測試：
 - daily 在 CLAUDECODE 下被拒
@@ -249,21 +249,21 @@ SKILL.md 的 frontmatter 只放 `name` 和 `description`。description 依序寫
 
 ## 6. 第一批（現在就做，手動複製安裝）
 
-**內容**：`D:/git/claudex/agent-skills/claudex-memory/`，包含 SKILL.md 加 sync.md、remember.md、review.md、recall.md、status.md。正文用繁體中文，指令和 JSON 欄位保留英文。
+**內容**：`D:/git/claudex/agent-skills/neuron-hands-memory/`，包含 SKILL.md 加 sync.md、remember.md、review.md、recall.md、status.md。正文用繁體中文，指令和 JSON 欄位保留英文。
 
 README 的三步上手同步改寫：第 3 步改成「對 Claude 說『審查』，照它給的那一行貼上」，再新增第 4 步「說『同步記憶』」。
 
 **安裝**（擁有者在一般 PowerShell 貼 1 行，新電腦也適用）：
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-memory" | Out-Null; Copy-Item D:\git\claudex\agent-skills\claudex-memory\* "$env:USERPROFILE\.claude\skills\claudex-memory\" -Recurse -Force
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\neuron-hands-memory" | Out-Null; Copy-Item D:\git\claudex\agent-skills\neuron-hands-memory\* "$env:USERPROFILE\.claude\skills\neuron-hands-memory\" -Recurse -Force
 ```
 Codex 用同一行，把 `.claude` 換成 `.codex`。**這個路徑 repo 裡查不到，要先實測確認 Codex 讀得到，才寫進文件。**
 
-**各能力的驗收方式**：全部在沙箱記憶庫、沙箱 `CLAUDEX_HOME` 和本機 bare 遠端進行，全程不碰 D:/claudex-m1/pool、D:/claudex-m1/demo、C:/Users/User/.claudex。
+**各能力的驗收方式**：全部在沙箱記憶庫、沙箱 `NEURON_HANDS_HOME` 和本機 bare 遠端進行，全程不碰 D:/claudex-m1/pool、D:/claudex-m1/demo、C:/Users/User/.neuron-hands。
 
 | 能力 | 觸發語 | 通過條件 |
 |---|---|---|
-| 安裝 | — | 在沒有 skills 資料夾的新環境貼那一行後，`skills\claudex-memory\SKILL.md` 存在，新會話看得到這個 skill |
+| 安裝 | — | 在沒有 skills 資料夾的新環境貼那一行後，`skills\neuron-hands-memory\SKILL.md` 存在，新會話看得到這個 skill |
 | 記憶同步 | 「同步記憶」（還沒設遠端） | Agent 問 repo 是否私有、是否為空，跑 remote-preview，顯示完整的 remote.json（含 `expected_old: null`）。擁有者那一行沒有佔位，在新開的 PowerShell 5.1 一次跑通。之後 `health --json '{"remote":true}'` 回 matching commit，Agent 才說「已同步」。拔掉網路重試時，Agent 照實回報離線，並說本機 commit 都還在 |
 | 對話沉澱 | 「把這段對話記進記憶」 | pending 增加 1–3 筆；核准前正式查詢查不到；Agent 回報那一句固定話 |
 | 去重 | 「以後一律用 X」 | Agent 回「這句已自動排入提煉」，沒有額外 propose，待審裡只有一筆 |
@@ -271,12 +271,12 @@ Codex 用同一行，把 `.claude` 換成 `.codex`。**這個路徑 repo 裡查�
 | 口述決定 | 「1 核准，2 退回因為…」 | Agent 先列出編號、標題、決定、理由，再給 `review --file`。理由是擁有者的原話 |
 | 每日按鈕（可選） | 「幫我做一個每日按鈕」 | 雙擊 .cmd 能審查加推送。在允許清單加一個專案後說「審查」，Agent 指出按鈕過期，並請求同意重新產生 |
 | 查詢 | 「上次怎麼做的」 | 引用剛核准條目的 ID 和短 commit。查不到時說「記憶裡沒有」 |
-| 狀態與修正 | 「ClaudeX 有在跑嗎」「停用這條」 | 只跑 hook-status，回一行結論加一個下一步。停用時產生 `status:"disabled"` 且帶完整 base 的待審 |
+| 狀態與修正 | 「Agents Neuron Hands 有在跑嗎」「停用這條」 | 只跑 hook-status，回一行結論加一個下一步。停用時產生 `status:"disabled"` 且帶完整 base 的待審 |
 | Codex 邊界 | 在 Codex 說「同步記憶」 | Agent 只給擁有者那一行，自己不跑 sync，也不跑 .cmd。唯讀 MCP 下要記東西時，改給 import 那一行 |
 
 **自動檢查**（unittest）：
 1. SKILL.md 列的未擋清單和 `cli.UNGUARDED` 完全相同。
-2. skill 裡每條 claudex 指令都能被 cli.py 的 argparse 解析。
+2. skill 裡每條 neuron-hands 指令都能被 cli.py 的 argparse 解析。
 3. `review`、`sync`、`import`、`remote-set`、`revert` 只出現在標成「擁有者貼上」的區塊。
 4. `review-plan`、`preview`、`review`、`import` 的範例都帶 `--scope`。
 5. 沙箱裡完整跑一圈：記下來 → 待審 → 審查加推送到 bare 遠端 → 新會話 recall 引用 ID 和 commit。
@@ -294,7 +294,7 @@ Codex 用同一行，把 `.claude` 換成 `.codex`。**這個路徑 repo 裡查�
   - 缺點：安裝指令在新電腦會複製錯層；沒有處理 hooks 重複擷取；沒有停用和還原；Agent 寫的 decisions 和 remote 檔沒先給擁有者看；remote-set 遇到 HEAD 變動會失敗。
 - **daily-loop**
   - 優點：從頭算擁有者的按鍵數；用 .cmd 雙擊，避開執行原則；**去重規則正確**；New-Item 安裝正確；第一次設遠端放在第一批。
-  - 缺點：.cmd 寫死範圍和遠端，會過期；review 失敗時仍會 sync；Agent 寫的可執行檔只審過一次；inbox 備援會寫進記憶庫，也忽略了 inbox_scopes；claudex-sync 這個名稱塞了太多功能。
+  - 缺點：.cmd 寫死範圍和遠端，會過期；review 失敗時仍會 sync；Agent 寫的可執行檔只審過一次；inbox 備援會寫進記憶庫，也忽略了 inbox_scopes；neuron-hands-sync 這個名稱塞了太多功能。
 - **nine-journeys**
   - 優點：九項體驗逐一對應；停用和還原流程完整；§13 處理得好。
   - 缺點：第一批 5 個 skill 太多、互相重疊；`.ps1` 在 Windows 10 預設會被執行原則擋住；preview 沒帶 scope 會被拒；推送前跑 health remote 會在正常的領先狀態下報錯；MCP get 沒有 version 參數；Codex 唯讀時要使用者換地方重說。
@@ -327,7 +327,7 @@ Codex 用同一行，把 `.claude` 換成 `.codex`。**這個路徑 repo 裡查�
 7. **必帶範圍**：`import` 與 `pending` 也需要帶範圍，因為 propose 有 `_visible` 檢查，已加入清單。也註明 sync、remote-set、revert、health、status 不需要範圍。
 8. **互動審查結束碼**：補充按 q 會套用 q 之前已做的決定，並在結果裡回報 `stale` 或 `error`（cli.py 的 interactive_review、pool.py 的 `_review`）。也寫明 decisions 只允許 event_id、decision、digest、why 四個欄位，why 只在 return 或 reject 時需要。還沒設遠端時推送會回 `no approved remote`。
 9. **revert.json 的寫法**：revert 需要 `version`、`review`、`expected_head`，CLI 的 stdout 是 UTF-8。已註明要用 Git Bash 重新導向或 Write 工具存檔，不用 PowerShell 的 `>`（會變成 UTF-16），HEAD 變動時要重跑 preview。
-10. **.cmd 按鈕**：cmd 以 OEM 字碼頁讀檔，所以檔名改成 ASCII 的 `ClaudeX-review-sync.cmd`，內容也必須是 ASCII。記憶庫路徑含非 ASCII 時不提供按鈕。
+10. **.cmd 按鈕**：cmd 以 OEM 字碼頁讀檔，所以檔名改成 ASCII 的 `neuron-hands-review-sync.cmd`，內容也必須是 ASCII。記憶庫路徑含非 ASCII 時不提供按鈕。
 11. **停用條目**：補上 base 必須是完整 commit（REVISION 規則）、11 個必填欄位要照抄、要換新的 event_id。
 12. **remember 的細節**：
     - 長期詞補上 hook.py 實際有的英文詞（from now on、going forward、always、every time）。

@@ -1,8 +1,10 @@
-# ClaudeX
+# Agents Neuron Hands
+
+> 2026-12-08 起產品改名：舊名 ClaudeX 現在叫 Agents Neuron Hands（程式 `neuron_hands`、指令 `python -m neuron_hands`）。裝過舊版的電腦說「更新 ClaudeX」即可，一次同意就換成新名稱，見[從舊名 ClaudeX 更新](docs/install.md#from-claudex)。
 
 ## 核心願景：解放人的注意力（Superman）
 
-人的注意力與精力有限，AI 不應再增加搜尋、整理與操作知識庫的負擔。ClaudeX 的願景是讓 AI 在使用者授權的日常生活和工作中背景陪伴，主動沉澱、記憶、檢索與驗證改進，讓人不必反覆投入心力就能持續放大能力。核心是解放人的注意力，讓人保留判斷與選擇權，實現 Superman 的概念。
+人的注意力與精力有限，AI 不應再增加搜尋、整理與操作知識庫的負擔。Agents Neuron Hands 的願景是讓 AI 在使用者授權的日常生活和工作中背景陪伴，主動沉澱、記憶、檢索與驗證改進，讓人不必反覆投入心力就能持續放大能力。核心是解放人的注意力，讓人保留判斷與選擇權，實現 Superman 的概念。
 
 這是產品的長期方向，不代表目前版本已實現全自動背景陪伴；應以使用者實際節省的注意力、操作次數及驗收證據衡量價值。
 
@@ -10,31 +12,31 @@
 
 - **新電腦安裝**：在 Claude app 的 Code 分頁對 Claude 說這一句：
 
-  > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/agents-neuron-hands 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
+  > 幫我安裝 Agents Neuron Hands：clone https://github.com/jaylooloomi/agents-neuron-hands 到 D:\agents-neuron-hands，照裡面的 INSTALL-AGENT.md 做。
 
-  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、兩個 skill、記憶庫、接上 Claude Code、擷取模式、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
+  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、兩個 skill、記憶庫、接上 Claude Code、擷取模式、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 Agents Neuron Hands」就用同樣方式更新。
 - **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [skill](#skill)。
 
 ### 三步上手
 
-ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話視窗）都能查詢與沉澱。一個人只用一個記憶庫，工作與生活用範圍區分。沉澱出來的經驗預設是 `global`，每個專案都查得到。
+Agents Neuron Hands 是全域的：任何資料夾、任何對話（包括以前開的對話視窗）都能查詢與沉澱。一個人只用一個記憶庫，工作與生活用範圍區分。沉澱出來的經驗預設是 `global`，每個專案都查得到。
 
-1. **正常工作**：像平常一樣親自打字請 Claude 做事。在允許清單的專案裡，改了檔案又跑測試通過、交代「以後都要…」的長期規則、糾正 Claude 或交接進度時，ClaudeX 會自動記下來；在任何對話裡說「記下來」也行。
+1. **正常工作**：像平常一樣親自打字請 Claude 做事。在允許清單的專案裡，改了檔案又跑測試通過、交代「以後都要…」的長期規則、糾正 Claude 或交接進度時，Agents Neuron Hands 會自動記下來；在任何對話裡說「記下來」也行。
 2. **自動生效**：排程任務每小時把值得記的工作整理成經驗，**直接生效**並自動推上你的私有 GitHub。每次生效都是一個 commit，可以查看、撤銷或修改，對 Claude 說「停用這條」「剛剛那條不要」就好。
 3. **只審少數幾筆**：只有三種情況會停下來等你決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的經驗衝突；來源是外部網站或別人的內容。對 Claude 說「有什麼待審」，它會編號說明，你直接打「第 1 筆核准」即可。
 
 你不需要開 PowerShell，也不用記任何指令。安裝、升級和第一次設定 GitHub 遠端這類只有你能做的事，Claude 會用一句話說明要改什麼並附一個四個字母的代碼，你在對話框打「同意 代碼」（例如「同意 K7QM」）它才執行；只說「好」不算（[在對話中同意擁有者指令](docs/pool.md#owner-approvals)）。
 
-卡住時對 Claude 說「ClaudeX 有在跑嗎」，它會跑 `hook-status` 給你一行結論和下一步；各欄位的意思見[試用教學第 7 步](#trial)。
+卡住時對 Claude 說「Agents Neuron Hands 有在跑嗎」，它會跑 `hook-status` 給你一行結論和下一步；各欄位的意思見[試用教學第 7 步](#trial)。
 
 <a id="skill"></a>
 
-### 讓 Claude 幫你操作（claudex-memory 與 claudex-install skill）
+### 讓 Claude 幫你操作（neuron-hands-memory 與 neuron-hands-install skill）
 
-本專案的 skill 都放在 [agent-skills/](agent-skills/README.md)，會裝上兩個：**claudex-memory**（日常使用，下表）和 **claudex-install**（說「更新 ClaudeX」「重裝 ClaudeX」時接手安裝與更新）；`agent-skills/_drafts/` 是草稿，不會安裝。用上面那一句安裝時兩個 skill 已經一起裝好，之後每次更新也會重裝。只想單獨裝 skill 時，對 Claude 說「把 D:\ClaudeX\agent-skills 裡的 skill 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這段（名稱以 `_` 開頭的資料夾略過），Claude Code 可能先問你要不要允許：
+本專案的 skill 都放在 [agent-skills/](agent-skills/README.md)，會裝上兩個：**neuron-hands-memory**（日常使用，下表）和 **neuron-hands-install**（說「更新 Agents Neuron Hands」「重裝 Agents Neuron Hands」時接手安裝與更新）；`agent-skills/_drafts/` 是草稿，不會安裝。用上面那一句安裝時兩個 skill 已經一起裝好，之後每次更新也會重裝。只想單獨裝 skill 時，對 Claude 說「把 D:\agents-neuron-hands\agent-skills 裡的 skill 裝成我的 Claude Code skill」（`D:\agents-neuron-hands` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這段（名稱以 `_` 開頭的資料夾略過），Claude Code 可能先問你要不要允許：
 
 ```bash
-for S in D:/ClaudeX/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) continue;; esac
+for S in D:/agents-neuron-hands/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) continue;; esac
   mkdir -p "$USERPROFILE/.claude/skills/$N" && cp -R "$S." "$USERPROFILE/.claude/skills/$N/"; done
 ```
 
@@ -47,7 +49,7 @@ for S in D:/ClaudeX/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) con
 | 「有什麼待審」「審查」 | 只列出命中審查關卡的幾筆，編號說明並給建議；你打「第 1 筆核准，第 2 筆退回」，它再套用。暫定條目接在後面編號，你打「確認 3」就轉成你的規則 |
 | 「同步記憶」 | 生效後本來就會自動推送；它會檢查推送狀態，必要時替你推一次。第一次會先帶你設好私有遠端（它說明要改什麼並給代碼，你打「同意 代碼」） |
 | 「上次怎麼做的」「記憶裡有沒有…」 | 直接回答，附條目 ID 和版本；查不到就說沒有 |
-| 「ClaudeX 有在跑嗎」「停用這條」「剛剛那條不要」「回到上週那版」 | 檢查狀態給一行結論；停用、撤銷照你的話做，整個記憶庫回到舊版前會先讓你確認 |
+| 「Agents Neuron Hands 有在跑嗎」「停用這條」「剛剛那條不要」「回到上週那版」 | 檢查狀態給一行結論；停用、撤銷照你的話做，整個記憶庫回到舊版前會先讓你確認 |
 
 一步步的操作教學（在另一個對話視窗把以前的對話沉澱成經驗，推上 GitHub）見 [docs/tutorial-skill.md](docs/tutorial-skill.md)。
 
@@ -55,25 +57,25 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 **依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證（由你自己回報或驗證者收據；Claude 自報的結果只能標有爭議，不會升級）。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
 
-匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級要你同意：Claude 用一兩句白話說明並給代碼，你打「同意 代碼」它才執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新時說「更新 ClaudeX」，skill 會一起更新。
+匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級要你同意：Claude 用一兩句白話說明並給代碼，你打「同意 代碼」它才執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。Agents Neuron Hands 更新時說「更新 Agents Neuron Hands」，skill 會一起更新。
 
 <a id="trial"></a>
 
 ## 試用教學（Claude Code）
 
-已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。你只要說話和打字；指令由 Claude 在它的 Bash 執行，寫在這裡是給 Claude 和想核對的人看。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被自動擷取。ClaudeX 是全域的：其他資料夾、以前的對話也能查詢與沉澱 `global` 經驗（見[在任何資料夾使用 ClaudeX](docs/usage.md#any-folder)）。一個人只用一個記憶庫，工作與生活用範圍區分。
+已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。你只要說話和打字；指令由 Claude 在它的 Bash 執行，寫在這裡是給 Claude 和想核對的人看。以下 `<python>` 是 `%USERPROFILE%\.neuron-hands\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被自動擷取。Agents Neuron Hands 是全域的：其他資料夾、以前的對話也能查詢與沉澱 `global` 經驗（見[在任何資料夾使用 Agents Neuron Hands](docs/usage.md#any-folder)）。一個人只用一個記憶庫，工作與生活用範圍區分。
 
-**1. 確認狀態**：對 Claude 說「ClaudeX 有在跑嗎」，它會執行：
+**1. 確認狀態**：對 Claude 說「Agents Neuron Hands 有在跑嗎」，它會執行：
 
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
+"$USERPROFILE/.neuron-hands/runtime/Scripts/python.exe" -I -m neuron_hands hook-status
 ```
 
-要看到：`config.mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`config.mode` 還是 `probe` 時什麼都不會保存：說「把 ClaudeX 改成擷取模式」，Claude 說明並給代碼，你打「同意 代碼」（見安裝指南的[第 6 步](docs/install.md#capture)）。
+要看到：`config.mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`config.mode` 還是 `probe` 時什麼都不會保存：說「把 Agents Neuron Hands 改成擷取模式」，Claude 說明並給代碼，你打「同意 代碼」（見安裝指南的[第 6 步](docs/install.md#capture)）。
 
 **2. 開會話**：在 Claude app 的 Code 分頁開新會話，資料夾選 `<project>`。
 
-**3. 親自打字做事**。ClaudeX 在三種情況下會記下候選：
+**3. 親自打字做事**。Agents Neuron Hands 在三種情況下會記下候選：
 
 | 情況 | 例子 | 不會記的情況 |
 | --- | --- | --- |
@@ -83,14 +85,14 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 長期指示和交接只認你親自輸入的訊息，另一個 Agent 代送的訊息或 `claude -p` 送的提示都不算，以免別的程式冒用你的名義。「驗證過的結果」看的是工具紀錄，所以允許清單專案裡任何會話（包括 `claude -p`）改檔並通過檢查都可能產生候選，一樣經過審查關卡。
 
-**4. 等提煉**：你在安裝第 7 步建立的排程任務（建議命名「ClaudeX 排程提煉」）每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。提煉出的經驗沒命中審查關卡就直接生效，設了遠端時也會自動推上去。
+**4. 等提煉**：你在安裝第 7 步建立的排程任務（建議命名「Agents Neuron Hands 排程提煉」）每小時跑一次。想立刻看結果，可以在 Claude app 的排程任務頁面對它按「立即執行」。提煉模型判斷沒有值得保存的內容時會回答 none，這是正常結果，不是錯誤。提煉出的經驗沒命中審查關卡就直接生效，設了遠端時也會自動推上去。
 
 **5. 審查待審的幾筆**：在 Claude 對話裡說「有什麼待審」。Claude 只列出命中審查關卡的候選（像密鑰、個資或指令；和既有衝突；外部來源），每筆編號並給建議。你直接打字決定，例如「第 1 筆核准，第 2 筆退回」或「全部核准」，Claude 再執行 `decide` 套用。系統只接受你在這個會話親手打的決定，打字後 10 分鐘內有效。沒有待審就不用做任何事。
 
-在對話裡審查就夠了，不需要終端機。真的想在終端機逐筆審查（按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）時，跟 Claude 說「我想自己在終端機審查」，它會給你一行在「命令提示字元」（不是 PowerShell，也不是 Git Bash）執行的指令，見 claudex-memory skill 的 review.md 第 4 節。
+在對話裡審查就夠了，不需要終端機。真的想在終端機逐筆審查（按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）時，跟 Claude 說「我想自己在終端機審查」，它會給你一行在「命令提示字元」（不是 PowerShell，也不是 Git Bash）執行的指令，見 neuron-hands-memory skill 的 review.md 第 4 節。
 
 
-**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會照 claudex-memory skill 用 ClaudeX 的 `search`／`get` 指令查詢（安裝時已預先允許，不會跳出權限詢問）。你平常打字時，掛鉤也會自動把最相關的幾筆記憶帶給 Claude 參考（[自動帶入記憶](docs/install.md#auto-recall)）。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
+**6. 讀回**：在同一個專案開新會話，問「Agents Neuron Hands 記憶裡有這個專案的哪些經驗？」。Claude 會照 neuron-hands-memory skill 用 Agents Neuron Hands 的 `search`／`get` 指令查詢（安裝時已預先允許，不會跳出權限詢問）。你平常打字時，掛鉤也會自動把最相關的幾筆記憶帶給 Claude 參考（[自動帶入記憶](docs/install.md#auto-recall)）。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
 
 **7. 查問題**：沒有出現候選時，再跑一次第 1 步：
 
@@ -107,17 +109,17 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 ## 可執行版本 0.1.0
 
-ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作；Agent 照 claudex-memory skill 用同一個 CLI 查少量相關經驗及送候選，掛鉤在每則訊息自動帶入相關記憶。2026-12-08 起不再有 MCP 伺服器（[擁有者決定 F](docs/owner-decisions-2026-12-08.md)；完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`）。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
+Agents Neuron Hands 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作；Agent 照 neuron-hands-memory skill 用同一個 CLI 查少量相關經驗及送候選，掛鉤在每則訊息自動帶入相關記憶。2026-12-08 起不再有 MCP 伺服器（[擁有者決定 F](docs/owner-decisions-2026-12-08.md)；完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`）。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
 
 ```sh
-python -m claudex --version
+python -m neuron_hands --version
 python acceptance/demo.py
 python scripts/run_tests.py
 ```
 
 測試分兩組，都會同時開多個程序跑：平常改程式跑快速組（`python scripts/run_tests.py`，約 2 分鐘，略過安裝與整條流程的端對端測試）；合併回 main 前跑完整組（`python scripts/run_tests.py --full`，約 4 分鐘）。在多程序負載下偶爾失敗的測試會自動單獨重跑一次，重跑通過的會標成 `FLAKY` 列出，不算失敗。逐一執行的舊方式 `python -m unittest discover -s tests -v` 仍可用，約 30 分鐘。
 
-Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`claudex` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝與 CLI](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m claudex` 執行。
+Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`neuron-hands` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝與 CLI](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m neuron_hands` 執行。
 
 示範會在臨時目錄建立合成記憶庫，提交並審查三條經驗，依估算或原型任務取回不同結果，再進行健康檢查。換成自己的記憶庫前，請先選擇獨立、僅限本人或授權團隊存取的目錄。[安裝與 CLI](docs/usage.md) · [Git 與同步](docs/git.md) · [還原與宿主設定](docs/restore.md) · [審查與證據](docs/pool.md)
 
@@ -152,7 +154,7 @@ Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `p
 
 ## 核心概念：Experience Pool × Dynamic Skill（經驗池 × 動態技能）
 
-ClaudeX 的核心不是把所有工作方法固化為固定的 Skill，而是沉澱可重組、可追溯的經驗，讓不同 Agent 遇到新任務時自行組合適合的做法。
+Agents Neuron Hands 的核心不是把所有工作方法固化為固定的 Skill，而是沉澱可重組、可追溯的經驗，讓不同 Agent 遇到新任務時自行組合適合的做法。
 
 - **Experience Pool**：保存兩類經驗：AI 的自主研究、需求發現、方案比較、迭代、自測、獨立審查與失敗教訓；人的品味、布局、視覺風格、原型體驗、決策及驗收標準。每筆包含適用情境與不適用情境、理由（why）、來源、實際驗證證據、版本與狀態；低信心或未驗證內容不視為正式規則。
 - **Dynamic Skill**：新任務開始時，Agent 透過 MCP 按需求及權限取回少量相關經驗，自主選擇、組合並調整工作計畫，而非照抄過去流程或每次讀完整 Markdown。固定 Skill／範本可作選配，不必為每項經驗產生 SKILL.md，也不必永久固定組合。

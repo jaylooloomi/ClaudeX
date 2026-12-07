@@ -367,11 +367,11 @@ def _plan_restore(repo, args, state):
 
 
 def _isolated_module(command):
-    """SEC-1: hosts launch with -I, so the interpreter itself must import ClaudeX; probe from a neutral directory."""
-    hint = "install ClaudeX into this interpreter (dedicated venv) and rerun adapter-plan from it"
-    with tempfile.TemporaryDirectory(prefix="claudex-probe-") as neutral:
+    """SEC-1: hosts launch with -I, so the interpreter itself must import Agents Neuron Hands; probe from a neutral directory."""
+    hint = "install Agents Neuron Hands into this interpreter (dedicated venv) and rerun adapter-plan from it"
+    with tempfile.TemporaryDirectory(prefix="neuron-hands-probe-") as neutral:
         try:
-            run = subprocess.run([str(command), "-I", "-c", "import claudex,sys;sys.stdout.buffer.write(claudex.__file__.encode())"],
+            run = subprocess.run([str(command), "-I", "-c", "import neuron_hands,sys;sys.stdout.buffer.write(neuron_hands.__file__.encode())"],
                                  cwd=neutral, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(hint) from exc
@@ -383,9 +383,13 @@ def _isolated_module(command):
 # ---- claude-code adapter host (design 4.2) -------------------------------------------------------------------
 
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd")
-HOOK_MODULE = "-m claudex.hook"
+HOOK_MODULE = "-m neuron_hands.hook"
+# Installs made before the 2026-12-08 rename (product ClaudeX, package claudex): their hook groups, allow rules and
+# CLAUDE.md blocks are recognized as this product's own, so an update replaces them with the new names.
+LEGACY_HOOK_MODULE = "-m claudex.hook"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-GUIDE_BLOCK = re.compile(r"(?s)<!-- ClaudeX begin -->.*?<!-- ClaudeX end -->")
+GUIDE_BLOCK = re.compile(r"(?s)<!-- (Agents Neuron Hands|ClaudeX) begin -->.*?<!-- \1 end -->")
+GUIDE_MARKERS = ("<!-- Agents Neuron Hands ", "<!-- ClaudeX ")
 READY = ("ready", "upgrade", "satisfied")
 CREATE_NO_WINDOW = 0x08000000
 
@@ -485,7 +489,7 @@ def _bash(args):
 
 def _bash_ok(bash, command):
     """`bash -n -c` parses the generated command without running it."""
-    with tempfile.TemporaryDirectory(prefix="claudex-bash-") as neutral:
+    with tempfile.TemporaryDirectory(prefix="neuron-hands-bash-") as neutral:
         try:
             run = subprocess.run([str(bash), "-n", "-c", command], cwd=neutral, env=_child_env(),
                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
@@ -496,11 +500,18 @@ def _bash_ok(bash, command):
 
 def _managed(group):
     return isinstance(group, dict) and isinstance(group.get("hooks"), list) and any(
-        isinstance(h, dict) and HOOK_MODULE in str(h.get("command", "")) for h in group["hooks"])
+        isinstance(h, dict) and any(m in str(h.get("command", "")) for m in (HOOK_MODULE, LEGACY_HOOK_MODULE))
+        for h in group["hooks"])
+
+
+def _legacy(groups):
+    """Every group holds only hooks of an install made before the rename (they start -m claudex.hook)."""
+    return bool(groups) and all(LEGACY_HOOK_MODULE in str(h.get("command", "")) for gs in groups.values()
+                                for g in gs for h in g["hooks"])
 
 
 def _hook_groups(obj):
-    """{event: [ClaudeX groups]} of a settings object; a ClaudeX hook sharing a group is a user change."""
+    """{event: [Agents Neuron Hands groups]} of a settings object; an Agents Neuron Hands hook sharing a group is a user change."""
     hooks = obj.get("hooks", {})
     if not isinstance(hooks, dict) or not all(isinstance(v, list) for v in hooks.values()):
         raise ValueError("Claude Code settings hooks must map events to lists")
@@ -508,14 +519,14 @@ def _hook_groups(obj):
     for event, groups in hooks.items():
         mine = [g for g in groups if _managed(g)]
         if any(len(g["hooks"]) != 1 for g in mine):
-            raise LookupError("a ClaudeX hook shares a group with other hooks")
+            raise LookupError("an Agents Neuron Hands hook shares a group with other hooks")
         if mine:
             found[event] = mine
     return found
 
 
 def _stripped(obj):
-    """The settings without ClaudeX groups or ClaudeX allow rules; events, hooks, allow lists and permissions left
+    """The settings without Agents Neuron Hands groups or Agents Neuron Hands allow rules; events, hooks, allow lists and permissions left
     empty are dropped on both sides."""
     obj = json.loads(json.dumps(obj))
     hooks = obj.get("hooks")
@@ -536,7 +547,7 @@ def _stripped(obj):
     return obj
 
 
-# Decision F (2026-12-08): the ClaudeX actions the agent runs without a permission prompt, as Claude Code Bash
+# Decision F (2026-12-08): the Agents Neuron Hands actions the agent runs without a permission prompt, as Claude Code Bash
 # prefix rules in the user settings.json (docs/restore.md#agent-permissions). They are the agent-runnable actions
 # (cli.UNGUARDED) except revert (it rolls the whole pool back: Claude Code still asks), import (owner terminal only),
 # the plan and host probes the agent rarely needs (hosts, restore-plan, adapter-plan, runtime-plan) and the
@@ -546,17 +557,17 @@ AGENT_REPO_ACTIONS = ("search", "get", "index", "export", "status", "health", "p
                       "feedback-list", "remote-preview", "revert-preview", "propose", "feedback", "settle", "sync",
                       "sync-due", "disable", "undo", "owner-plan")
 AGENT_PLAIN_ACTIONS = ("hook-status", "decide", "owner-plan", "owner-run")
-AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m claudex .*:\*\)")
+AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m (?:neuron_hands|claudex) .*:\*\)")  # claudex: before the rename
 
 
 def _agent_rule(rule):
-    """A Bash allow rule ClaudeX wrote: the quoted interpreter, -I -m claudex and a prefix match."""
+    """A Bash allow rule Agents Neuron Hands wrote: the quoted interpreter, -I -m neuron_hands and a prefix match."""
     return isinstance(rule, str) and AGENT_RULE.fullmatch(rule) is not None
 
 
 def agent_call(command, repo):
     """The exact command prefixes the skill tells the agent to use: plain (no --repo) and repo (with the pool)."""
-    plain = f"{_shell_path(command)} -I -m claudex"
+    plain = f"{_shell_path(command)} -I -m neuron_hands"
     return {"plain": plain, "repo": f"{plain} --repo {_shell_path(repo)}"}
 
 
@@ -627,7 +638,7 @@ def _remove(text, start, items, close, drop):
 
 
 def _splice_hooks(text, expected):
-    """Settings text with exactly the expected ClaudeX group per event ({} removes them all), other bytes kept."""
+    """Settings text with exactly the expected Agents Neuron Hands group per event ({} removes them all), other bytes kept."""
     obj = _json(text)
     nl = "\r\n" if "\r\n" in text else "\n"
     root = _skip(text, 0)
@@ -675,7 +686,7 @@ def _splice_hooks(text, expected):
 
 
 def _allow_rules(obj):
-    """The ClaudeX allow rules in a settings object, in order."""
+    """The Agents Neuron Hands allow rules in a settings object, in order."""
     permissions = obj.get("permissions", {})
     allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
     if not isinstance(allow, list):
@@ -684,7 +695,7 @@ def _allow_rules(obj):
 
 
 def _splice_allow(text, rules):
-    """Settings text whose permissions.allow holds exactly rules as its ClaudeX rules (decision F), after the
+    """Settings text whose permissions.allow holds exactly rules as its Agents Neuron Hands rules (decision F), after the
     owner's own rules; every other byte is kept. [] removes them and leaves the owner's rules as they were."""
     obj = _json(text)
     if _allow_rules(obj) == rules:
@@ -710,7 +721,7 @@ def _splice_allow(text, rules):
     elements, aclose = _items(text, allow[2])
     mine = {i for i, value in enumerate(obj["permissions"]["allow"]) if _agent_rule(value)}
     if mine and not rules and len(mine) == len(elements):
-        # Only ClaudeX rules: take the allow list out, and the permissions object when it held nothing else, so a
+        # Only Agents Neuron Hands rules: take the allow list out, and the permissions object when it held nothing else, so a
         # removal gives back the settings as they were before the install, byte for byte.
         if len(fields) == 1:
             edits = _remove(text, root, members, close, {members.index(permissions)})
@@ -720,7 +731,7 @@ def _splice_allow(text, rules):
             text = text[:begin] + value + text[end:]
         return text
     if mine:
-        # First take the old ClaudeX rules out, then add the new ones at the end of what is left.
+        # First take the old Agents Neuron Hands rules out, then add the new ones at the end of what is left.
         for begin, end, value in sorted(_remove(text, allow[2], elements, aclose, mine), reverse=True):
             text = text[:begin] + value + text[end:]
         return _splice_allow(text, rules)
@@ -732,8 +743,8 @@ def _splice_allow(text, rules):
 
 
 def _hooks_row(settings, expected, state, bash, rules=()):
-    """The settings.json item: the ClaudeX hooks and the agent's allow rules (decision F). Splice, then check the
-    user's part, the ClaudeX part and every command before writing."""
+    """The settings.json item: the Agents Neuron Hands hooks and the agent's allow rules (decision F). Splice, then check the
+    user's part, the Agents Neuron Hands part and every command before writing."""
     rules = list(rules)
     data = _read(settings)
     text = (data or b"").decode("utf-8")
@@ -749,7 +760,7 @@ def _hooks_row(settings, expected, state, bash, rules=()):
         parsed = _json(new)
         if (_stripped(parsed) != _stripped(old) or _hook_groups(parsed) != {e: [g] for e, g in expected.items()}
                 or _allow_rules(parsed) != rules):
-            raise ValueError("the merged settings differ outside the ClaudeX groups and rules")
+            raise ValueError("the merged settings differ outside the Agents Neuron Hands groups and rules")
     except LookupError as exc:
         return dict(row, status="local-changes", reason=str(exc)), None
     except (ValueError, IndexError, TypeError) as exc:
@@ -759,8 +770,10 @@ def _hooks_row(settings, expected, state, bash, rules=()):
     status = "ready"
     if live:
         receipt = _json(_read(_receipt(state, settings)) or b"{}")
+        # Groups that start the old package (-m claudex.hook) can only come from an install made before the
+        # 2026-12-08 rename, whose receipts stayed in the old state folder: the update replaces them.
         status = "upgrade" if _digest(_packed(live)) in (receipt.get("managed"), receipt.get("pending_managed")) \
-            else "local-changes"
+            or _legacy(live) else "local-changes"
     if status != "local-changes" and expected:
         if bash is None:
             return dict(row, status="unavailable", reason="bash was not found; give its path as bash"), None
@@ -772,11 +785,21 @@ def _hooks_row(settings, expected, state, bash, rules=()):
 
 def _project_guide(repo, scope, nl):
     pool = Path(repo).as_posix()
-    return nl.join(("<!-- ClaudeX begin -->",
-                    f"ClaudeX memory pool: {pool}",
+    return nl.join(("<!-- Agents Neuron Hands begin -->",
+                    f"Agents Neuron Hands memory pool: {pool}",
                     f"Read {pool}/RULES.md before using or proposing memory.",
-                    f"This project's ClaudeX scope: {scope} (read together with global).",
-                    "<!-- ClaudeX end -->"))
+                    f"This project's Agents Neuron Hands scope: {scope} (read together with global).",
+                    "<!-- Agents Neuron Hands end -->"))
+
+
+def _legacy_guide(block, scope):
+    """The block exactly as an install made before the 2026-12-08 rename wrote it (any pool), not edited since."""
+    lines = block.replace("\r\n", "\n").split("\n")
+    if len(lines) != 5 or lines[0] != "<!-- ClaudeX begin -->" or lines[4] != "<!-- ClaudeX end -->":
+        return False
+    pool = lines[1].removeprefix("ClaudeX memory pool: ")
+    return (lines[1] != pool and lines[2] == f"Read {pool}/RULES.md before using or proposing memory."
+            and lines[3] == f"This project's ClaudeX scope: {scope} (read together with global).")
 
 
 def _guide_row(target, block_for, scope, state, remove):
@@ -789,7 +812,7 @@ def _guide_row(target, block_for, scope, state, remove):
     row = {"id": "guide:" + scope, "destination": str(target), "before": None if data is None else _digest(data),
            "managed": None if remove else _digest(block_for("\n").encode())}
     live, status = None, "ready"
-    if len(hits) > 1 or text.count("<!-- ClaudeX ") != 2 * len(hits):
+    if len(hits) > 1 or sum(text.count(m) for m in GUIDE_MARKERS) != 2 * len(hits):
         return dict(row, status="local-changes"), None
     if hits:
         found = hits[0].group()
@@ -813,7 +836,7 @@ def _guide_row(target, block_for, scope, state, remove):
         new = text + (nl * 2 if text else "") + block + nl
     if live:
         receipt = _json(_read(_receipt(state, target)) or b"{}")
-        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None}:
+        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None} and not _legacy_guide(found, scope):
             return dict(row, status="local-changes"), None
         status = "upgrade"
     payload = new.encode("utf-8")
@@ -838,7 +861,7 @@ def _claude_run(exe, cwd, *args, timeout=120):
 
 
 def _claude_version(exe):
-    with tempfile.TemporaryDirectory(prefix="claudex-probe-") as neutral:
+    with tempfile.TemporaryDirectory(prefix="neuron-hands-probe-") as neutral:
         try:
             run = _claude_run(exe, neutral, "--version", timeout=30)
         except ValueError:
@@ -848,7 +871,7 @@ def _claude_version(exe):
 
 
 def _mcp_entry(claude_json, scope, cwd):
-    """The claudex entry only, read from the claude configuration (never copied)."""
+    """The legacy claudex MCP entry only, read from the claude configuration (never copied)."""
     data = _read(claude_json)
     obj = json.loads(data) if data and data.strip() else {}
     if not isinstance(obj, dict):
@@ -865,14 +888,14 @@ def _mcp_entry(claude_json, scope, cwd):
 
 
 def _claudex_launch(entry):
-    """An MCP entry ClaudeX registered before decision F: it starts `-m claudex ... mcp`."""
+    """An MCP entry Agents Neuron Hands registered before decision F: it starts `-m claudex ... mcp`."""
     args = entry.get("args") if isinstance(entry, dict) else None
     return isinstance(args, list) and args[-1:] == ["mcp"] and "claudex" in args
 
 
 def _mcp_row(key, claude_json, scope, cwd, exe, version, sha, state):
-    """Decision F (2026-12-08): ClaudeX registers no MCP server; a claudex entry it registered before is removed.
-    Satisfied when there is none, or when the entry named claudex is not a ClaudeX launch (it is left alone)."""
+    """Decision F (2026-12-08): Agents Neuron Hands registers no MCP server; a claudex entry it registered before is removed.
+    Satisfied when there is none, or when the entry named claudex is not an Agents Neuron Hands launch (it is left alone)."""
     current = _mcp_entry(claude_json, scope, cwd)
     where = f"{claude_json}#{scope}:{Path(cwd).as_posix()}"
     row = {"id": key, "destination": where, "before": None if current is None else _digest(_packed(current)),
@@ -883,7 +906,7 @@ def _mcp_row(key, claude_json, scope, cwd, exe, version, sha, state):
     if not _claudex_launch(current):
         receipt = _json(_read(_receipt(state, where)) or b"{}")
         if row["before"] not in (receipt.get("managed"), receipt.get("pending_managed")):
-            return dict(row, status="satisfied", reason="an MCP entry named claudex that ClaudeX did not register")
+            return dict(row, status="satisfied", reason="an MCP entry named claudex that Agents Neuron Hands did not register")
     return dict(row, status="ready")
 
 
@@ -904,7 +927,7 @@ def _apply_mcp(row, spec, state, plan_id):
                                "previous": current, "scope": scope, "cwd": cwd}))
 
     def claude(*args):
-        # A user-scope entry is the same from any folder; the ClaudeX root may not exist yet.
+        # A user-scope entry is the same from any folder; the Agents Neuron Hands root may not exist yet.
         folder = cwd if scope == "local" or Path(cwd).is_dir() else str(Path.home())
         if _claude_run(exe, folder, "mcp", *args).returncode:
             raise ValueError(f"claude mcp {args[0]} failed")
@@ -993,11 +1016,11 @@ def _plan_claude_code(repo, args, state):
     hooks_json = root / "claude-code" / "hooks.json"
     read_only, remove = _flag(args, "read_only"), _flag(args, "remove")
     if "mcp_scope" in args:
-        raise ValueError("mcp_scope was removed: ClaudeX registers no MCP server (decision F, 2026-12-08)")
+        raise ValueError("mcp_scope was removed: Agents Neuron Hands registers no MCP server (decision F, 2026-12-08)")
     allowlist = _allowlist(args.get("allowlist"), (repo, state, root))
     command = Path(args.get("command", sys.executable))
     if not command.is_absolute() or not command.is_file() or not os.path.samefile(command, sys.executable):
-        raise ValueError("use the current ClaudeX Python executable")
+        raise ValueError("use the current Agents Neuron Hands Python executable")
     receipt = _read(root / "runtime" / RUNTIME_RECEIPT)
     if receipt is not None:
         python = _json(receipt).get("python")
@@ -1116,13 +1139,13 @@ def _plan_claude_code(repo, args, state):
 
 # ---- distiller login and check (design 4.3) ------------------------------------------------------------------
 
-SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"claudex distiller-check\"}\n"
+SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"neuron-hands distiller-check\"}\n"
              "<untrusted_transcript_excerpt>\nuser: This is a synthetic distiller check. Nothing here is worth "
              "keeping.\nassistant: Understood.\n</untrusted_transcript_excerpt>\n")
 
 
 def _distiller(args):
-    """hooks.json, its distiller section and the distiller folders under the ClaudeX root."""
+    """hooks.json, its distiller section and the distiller folders under the Agents Neuron Hands root."""
     if set(args) - {"claude", "root"}:
         raise ValueError("distiller actions take claude and root only")
     root = _absolute(args["root"]) if "root" in args else _absolute(default_root())
@@ -1169,13 +1192,13 @@ def _prepare(item):
 
 
 def distiller_login(args):
-    """Run claude in the distiller's own config folder once so the owner can /login there; ClaudeX never sees a
+    """Run claude in the distiller's own config folder once so the owner can /login there; Agents Neuron Hands never sees a
     password or token. Auto-update stays off."""
     from .distill import encoded
     _, _, item = _distiller(args)
     _prepare(item)
-    env = dict(_child_env(), CLAUDE_CONFIG_DIR=item["config_dir"], DISABLE_AUTOUPDATER="1", CLAUDEX_DISTILLER="1")
-    print("claudex: in the claude session, run /login, then /exit", file=sys.stderr)
+    env = dict(_child_env(), CLAUDE_CONFIG_DIR=item["config_dir"], DISABLE_AUTOUPDATER="1", NEURON_HANDS_DISTILLER="1")
+    print("neuron-hands: in the claude session, run /login, then /exit", file=sys.stderr)
     try:
         run = subprocess.run([item["exe"]], cwd=item["workdir"], env=env)
     except OSError as exc:
@@ -1184,7 +1207,7 @@ def distiller_login(args):
     shutil.rmtree(Path(item["config_dir"]) / "projects" / encoded(Path(item["workdir"])), ignore_errors=True)
     work_empty = not any(Path(item["workdir"]).iterdir())
     return {"ok": run.returncode == 0 and work_empty, "exe": item["exe"], "config_dir": item["config_dir"],
-            "returncode": run.returncode, "workdir_empty": work_empty, "next": "claudex distiller-check"}
+            "returncode": run.returncode, "workdir_empty": work_empty, "next": "neuron-hands distiller-check"}
 
 
 def distiller_check(args):

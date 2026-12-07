@@ -1,6 +1,6 @@
 """Score the owner's filled sheet with the pass rule of 07 section 5.
 
-Each pair passes only if the ClaudeX arm passes the whole checklist, took less active attention than the
+Each pair passes only if the Agents Neuron Hands arm passes the whole checklist, took less active attention than the
 empty arm, and needed zero repeated corrections of rules the pool already held. Both pairs must pass.
 When owner/timing.csv beside the sheet logs a task's stopwatch segments, they must add up to its total.
 """

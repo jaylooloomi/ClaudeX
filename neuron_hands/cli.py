@@ -1,4 +1,4 @@
-"""The ClaudeX CLI for the owner and for the agent inside Claude Code (decision F, 2026-12-08: no MCP server).
+"""The Agents Neuron Hands CLI for the owner and for the agent inside Claude Code (decision F, 2026-12-08: no MCP server).
 
 The full MCP server that this module used to launch is kept in branch archive/mcp-server-before-skill-only-2026-12-08.
 """
@@ -48,7 +48,7 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # remote, identity, setup and verifier changes.
              "sync", "settle", "revert", "disable", "undo",
              # Decision F (2026-12-08): with the MCP server gone, propose --file is the agent's one write command. It
-             # takes the shape the MCP propose tool took (claudex/schema.py), only in global and the allowlisted
+             # takes the shape the MCP propose tool took (neuron_hands/schema.py), only in global and the allowlisted
              # project scopes, and passes the same review gates. import (a batch) stays the owner's terminal action.
              "propose",
              # 2026-12-07 trust levels: the agent records task outcomes. Feedback never approves or confirms, and
@@ -63,7 +63,7 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              "distill-next", "distill-submit",
              # 2026-12-08 owner approvals: owner-plan only describes an owner-only action and stores it under a
              # four-letter code; owner-run runs it only after the owner typed 同意 CODE in this session's own
-             # transcript (claudex/approval.py, docs/pool.md#owner-approvals). The action itself stays guarded.
+             # transcript (neuron_hands/approval.py, docs/pool.md#owner-approvals). The action itself stays guarded.
              "owner-plan", "owner-run"}
 # Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
 INTAKE = {"pending", "review-plan", "review"}
@@ -76,7 +76,7 @@ CONFIGURED = {"hook-status", "distill-next", "distill-submit", "decide", "owner-
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
 REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
                       "distiller-check", "owner-plan", "owner-run", "hooks-mode", "install"}
-# Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
+# Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `neuron-hands <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
                "JSON: sources (absolute paths of UTF-8 .txt, .md or .json exports), optional source_index, offset, "
@@ -174,7 +174,7 @@ HELP = {
     "hooks-mode": "Switch the Claude Code capture between probe (check the hooks only) and capture.\n"
                   "JSON: mode (probe or capture); --config names hooks.json. Inside Claude Code, approve it with "
                   "owner-plan and owner-run.\nSee docs/pool.md#owner-approvals",
-    "install": "Install or update ClaudeX from the plan `python install.py plan` wrote: runtime, memory pool, "
+    "install": "Install or update Agents Neuron Hands from the plan `python install.py plan` wrote: runtime, memory pool, "
                "GitHub sync, Claude Code adapter, capture mode, the agent skills (agent-skills/) and the scheduled "
                "folder, "
                "stopping at the first failure.\nJSON: the install plan (use --file). Inside Claude Code it runs only "
@@ -202,7 +202,7 @@ HELP = {
     "restore-apply": "Apply a reviewed restore plan.\nJSON: the restore-plan input plus plan_id.\n"
                      "See docs/restore.md#restore-cli-example",
     "adapter-plan": "Preview the Claude Code adapter: hooks, hooks.json, project guides, the agent command "
-                    "permissions, and the removal of an older ClaudeX MCP registration.\n"
+                    "permissions, and the removal of an older Agents Neuron Hands MCP registration.\n"
                     "JSON: host (claude-code), config (absolute path of settings.json), allowlist, optional state, "
                     "read_only, claude, root, distill_mode, code_version, claude_json, remove.\n"
                     "See docs/restore.md#host-setup and docs/restore.md#claude-code-setup",
@@ -230,7 +230,7 @@ VALUED = {"--repo", "--scope", "--revision", "--json", "--file", "--digest", "--
           "--plan-id", "--config"}
 
 
-# Decision F: the agent's arguments for these are checked against claudex/schema.py before the pool sees them.
+# Decision F: the agent's arguments for these are checked against neuron_hands/schema.py before the pool sees them.
 AGENT_SHAPES = {"propose", "feedback"}
 
 
@@ -397,7 +397,7 @@ def _usage(action):
     parts = ["[--json OBJECT | --file PATH]"]
     parts += [f"[--{name.replace('_', '-')} {FLAG_VALUES[name]}]" for name in FLAGS if action in FLAGS[name]]
     parts += ["[--config PATH]"] if action in CONFIGURED else []
-    return " ".join(["claudex [options]", action, *parts])
+    return " ".join(["neuron-hands [options]", action, *parts])
 
 
 def _help_action(argv):
@@ -428,9 +428,9 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = _Parser(
-        prog="claudex", description="Operate on a user-owned memory repository.",
+        prog="neuron-hands", description="Operate on a user-owned memory repository.",
         epilog="Actions accept a JSON object. Use --file - to read it from stdin. "
-               "Run `claudex <action> --help` for an action's JSON fields. "
+               "Run `neuron-hands <action> --help` for an action's JSON fields. "
                "See docs/usage.md for the review and retrieval workflow.",
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
@@ -448,10 +448,10 @@ def main(argv=None):
     inputs.add_argument("--json", metavar="OBJECT")
     inputs.add_argument("--file", metavar="PATH", help="UTF-8 JSON object or - for stdin")
     parser.add_argument("--digest", help="layout-migrate: apply the reviewed preview with this digest")
-    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed ClaudeX commit SHA")
-    parser.add_argument("--checkout", help="runtime-plan/apply: the ClaudeX checkout (default: this product)")
+    parser.add_argument("--commit", help="runtime-plan/apply: the full reviewed Agents Neuron Hands commit SHA")
+    parser.add_argument("--checkout", help="runtime-plan/apply: the Agents Neuron Hands checkout (default: this product)")
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
-                                       "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
+                                       "(default: NEURON_HANDS_HOME, else %%USERPROFILE%%/.neuron-hands on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
     parser.add_argument("--config", type=Path, help="hook-status, distill-next, distill-submit, decide, "
                                                     "owner-plan, owner-run, hooks-mode: the Claude Code hooks.json")
@@ -477,7 +477,7 @@ def main(argv=None):
                                                                             "review", "confirm"} else (
             "; inside a Claude Code session, run owner-plan, relay its summary, and after the owner types "
             "同意 CODE run owner-run (docs/pool.md#owner-approvals)") if opts.action in APPROVABLE else ""
-        _complain(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+        _complain(f"neuron-hands: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
                   f"run it from your own terminal{other}")
         return 2
     if opts.read_only and opts.action not in READ_ONLY:
@@ -502,7 +502,7 @@ def main(argv=None):
             if args.setdefault(name, value) != value:
                 raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
         if context["channel"] == "agent-cli" and opts.action in AGENT_SHAPES:
-            # Decision F: the agent's propose and feedback take the shapes the MCP tools took (claudex/schema.py).
+            # Decision F: the agent's propose and feedback take the shapes the MCP tools took (neuron_hands/schema.py).
             schema.validate_args(args, schema.ACTIONS[opts.action])
         if opts.action in CONFIGURED:
             if opts.config is not None and not opts.config.is_file():
@@ -529,5 +529,5 @@ def main(argv=None):
             return 1
         return 0
     except (ValueError, OSError, TypeError, KeyError, RecursionError, RuntimeError, subprocess.SubprocessError) as error:
-        _complain(f"claudex: {error}")
+        _complain(f"neuron-hands: {error}")
         return 1

@@ -1,11 +1,11 @@
-"""Batch review, ClaudeX's own commit log and unlisted commits (design 4.5)."""
+"""Batch review, Agents Neuron Hands' own commit log and unlisted commits (design 4.5)."""
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import migrate, pool, repository
+from neuron_hands import migrate, pool, repository
 
 
 # no_auto keeps candidates pending so these tests can review them; AUTO applies as decision E does.
@@ -43,7 +43,7 @@ class ReviewTest(unittest.TestCase):
         return [(row["commit"], row["kind"]) for row in repository.commit_log(self.repo)]
 
     def commit_file(self, path, text, message):
-        # A commit made outside ClaudeX, as a manual edit or another tool leaves it.
+        # A commit made outside Agents Neuron Hands, as a manual edit or another tool leaves it.
         target = self.repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
@@ -57,7 +57,7 @@ class ReviewTest(unittest.TestCase):
     def decide(self, plan, event, decision="approve", **extra):
         return dict(event_id=event, decision=decision, digest=self.cards(plan)[event]["review_digest"], **extra)
 
-    def test_every_commit_claudex_makes_is_logged_and_others_are_unlisted(self):
+    def test_every_commit_neuron_hands_makes_is_logged_and_others_are_unlisted(self):
         start = repository.head(self.repo)
         self.assertEqual(self.kinds(), [(start, "init")])
         approval = self.approved("alpha", entry("alpha", "alpha"))["version"]
@@ -112,7 +112,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual((repository.unlisted_commits(self.repo), repository.unlisted_commits(other)), ([], []))
 
     def watch_merges(self):
-        """Note, at every fast-forward ClaudeX makes, whether the commit it moves HEAD to is already logged."""
+        """Note, at every fast-forward Agents Neuron Hands makes, whether the commit it moves HEAD to is already logged."""
         seen, real = [], repository.git
 
         def spy(repo, *args, **kwargs):

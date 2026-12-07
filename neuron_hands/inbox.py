@@ -137,7 +137,7 @@ def _field(message, entry):
 
 
 def _checked(repo, args, scopes):
-    """The agent propose checks (claudex/schema.py), pool.validate and the inbox scopes, then an inbox proposal."""
+    """The agent propose checks (neuron_hands/schema.py), pool.validate and the inbox scopes, then an inbox proposal."""
     from . import schema
     entry = args["entry"]
     unknown = sorted(set(entry) - set(schema.ENTRY_SCHEMA["properties"]))

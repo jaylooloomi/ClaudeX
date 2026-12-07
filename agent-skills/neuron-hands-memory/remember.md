@@ -6,7 +6,7 @@
 
 ## 1. 先看要不要你送
 
-在允許清單內、`mode` 是 `capture` 的專案裡（`hook-status` 的 `config.mode` 與 `allowlist`），ClaudeX 的 hooks 已經會自動擷取兩種情況，你再送一次會重複。允許清單外的資料夾 hooks 只記擁有者的審查決定，不擷取這兩種；在那裡由你送（預設 `global`）：
+在允許清單內、`mode` 是 `capture` 的專案裡（`hook-status` 的 `config.mode` 與 `allowlist`），Agents Neuron Hands 的 hooks 已經會自動擷取兩種情況，你再送一次會重複。允許清單外的資料夾 hooks 只記擁有者的審查決定，不擷取這兩種；在那裡由你送（預設 `global`）：
 
 - **長期指示**：使用者那句話本身含有這些詞——從現在起、從今以後、今後、一律、from now on、going forward（強），或以後、往後、每次都、永遠、always、every time（弱）。這時只回「這句已自動排入提煉，排程整理後會生效」，不要 propose。
 - **工作成果**：改了檔案、接著跑測試或檢查通過。這會由 hooks 和排程提煉，不用你送。
@@ -19,7 +19,7 @@
 
 - **只記實際經驗與本人決策**：這次真的成功或失敗的經驗（`basis: observed`，附證據），以及使用者明確說的偏好或規則（`owner-decision`）。你自己的歸納只能寫 `inference`，它是暫定候選，不是事實。
 - **失敗也要記**：測試沒過、改了又還原、做到一半放棄，都寫成 `lesson`，`basis: observed`，`evidence` 寫實際失敗的訊號（例如「單元測試 3 個失敗」「改回原檔」），`body` 寫試了什麼、哪裡失敗；原因只是猜測時寫明「推測」。
-- **純知識不記**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實際用過的資訊都不送，告訴使用者「這類資料不收進 ClaudeX，屬於 Second Brain（你的知識庫）」。
+- **純知識不記**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實際用過的資訊都不送，告訴使用者「這類資料不收進 Agents Neuron Hands，屬於 Second Brain（你的知識庫）」。
 - **外部方法**：從外面看來、這次沒實際做過的方法，只能送成待實踐候選，`basis: external-method`。這次實際做過了，就記做出來的結果（`observed`）。
 - **`resource`**：照原本的用途記環境資源（機器、工具、服務位址、設定等，不含帳密）；需要時用 `links` 指向相關工作方法，不強制。
 - **`project-context`、`progress`**：只寫下次需要的必要脈絡，`body` 最多 600 個字元，並用 `refs` 列出專案自己的權威文件（例如 `PROGRESS.md`、`docs/plan.md`，或 https 網址）。不要把任務清單或進度抄進來，專案文件才是權威；裡面可以重複使用的決策或教訓，另外送成 `decision` 或 `lesson`。缺 `refs` 會回 `needs refs`，太長會回 `body holds at most 600 characters`。
@@ -36,7 +36,7 @@
 
 先查一次有沒有已經記過：照 [recall.md](recall.md) 第 1 節用 `search` 找同主題的條目。已經有一樣的就不送，告訴使用者「已經記過了」附條目 ID；有相近但要修正的，照下面「修正一條既有記憶」做。
 
-然後在聊天裡每筆列一行標題，每筆用 Write 工具寫成一個 UTF-8 檔 `D:/claudex-install/propose-<event_id>.json`（決定 F：寫入只有 `propose --file`，一次一筆），內容像這樣：
+然後在聊天裡每筆列一行標題，每筆用 Write 工具寫成一個 UTF-8 檔 `D:/neuron-hands-install/propose-<event_id>.json`（決定 F：寫入只有 `propose --file`，一次一筆），內容像這樣：
 
 ```json
 {
@@ -66,7 +66,7 @@
 再自己執行（開頭照 SKILL.md「執行方式」的 `config.agent_call.repo`；範圍照 SKILL.md 的「必帶範圍」填齊）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' propose --scope global --scope project:<名稱> --file 'D:/claudex-install/propose-remember-20261206-windows-paths.json'
+'C:/Users/<帳號>/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' propose --scope global --scope project:<名稱> --file 'D:/neuron-hands-install/propose-remember-20261206-windows-paths.json'
 ```
 
 不在允許清單的資料夾只帶 `--scope global`，`entry.scope` 也只能是 `global`。
@@ -96,7 +96,7 @@
 1. **列出來讓使用者挑**（唯讀，只讀 `~/.claude/projects` 裡的對話紀錄）：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" list --limit 15
+   "$USERPROFILE/.neuron-hands/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/neuron-hands-memory/sessions.py" list --limit 15
    ```
 
    使用者有提到關鍵字就加 `--query <關鍵字>`。把結果整理成編號清單給使用者看：編號、標題（沒有標題就用 `first_prompt` 開頭）、日期、資料夾、訊息數。排程提煉的會話已自動排除。你現在這個會話也可能在清單裡，別選它。使用者已經講得很明確（例如「那個麻將的」只有一筆符合）就直接用，不必再問。
@@ -104,7 +104,7 @@
 2. **讀內容**（分頁，每頁約 12000 字）：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/claudex-memory/sessions.py" read "<path>" --offset 0
+   "$USERPROFILE/.neuron-hands/runtime/Scripts/python.exe" -I "$USERPROFILE/.claude/skills/neuron-hands-memory/sessions.py" read "<path>" --offset 0
    ```
 
    回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
@@ -122,5 +122,5 @@
 
 - 回 `not open to the agent`：那個範圍不是 `global`，也不在允許清單內。改用 `global`（把 `applies`／`excludes` 寫窄一點）再送；不要叫使用者換地方重說，也不要交給擁有者。
 - 回 `is refused inside Claude Code`：你用了擁有者的動作（例如 `import`）。改用第 3 節的 `propose --file`，一次一筆。
-- 回「無法讀取 ClaudeX 設定」或記憶庫不在：照實說「這次沒有存進記憶」，不要說成已保存。
+- 回「無法讀取 Agents Neuron Hands 設定」或記憶庫不在：照實說「這次沒有存進記憶」，不要說成已保存。
 - 回 `"ok": false` 或其他錯誤：照錯誤原文說明，修好後用新的 `event_id` 再送那一筆。

@@ -1,7 +1,7 @@
 """GIT-08 and GIT-09 on this machine: loopback HTTPS and SSH endpoints and a self-hosted backup restore.
 
 Everything lives in one new folder: certificates, keys, endpoints, pools and the Git configuration the
-clients use (HOME points inside it). Nothing reaches the user's own Git, SSH or ClaudeX settings.
+clients use (HOME points inside it). Nothing reaches the user's own Git, SSH or Agents Neuron Hands settings.
 The run prints one JSON record and, with --out, also saves it as the raw output (ACC-2).
 
 GIT-08  HTTPS (git http-backend behind Python ssl) and SSH (Windows OpenSSH sshd on 127.0.0.1, temporary
@@ -70,15 +70,15 @@ class Roles:
         home = self.work / "homes" / role
         (home / ".ssh").mkdir(parents=True, exist_ok=True)
         return dict(self.base, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home / "local"),
-                    CLAUDEX_HOME=str(home / "claudex"), GIT_CONFIG_NOSYSTEM="1", PYTHONUTF8="1")
+                    NEURON_HANDS_HOME=str(home / "neuron_hands"), GIT_CONFIG_NOSYSTEM="1", PYTHONUTF8="1")
 
     def gitconfig(self, role, text):
         path = Path(self.env(role)["HOME"]) / ".gitconfig"
         path.write_text(text, encoding="utf-8")
 
 
-def claudex(roles, role, repo, action, args, expect_ok=True):
-    proc = subprocess.run([sys.executable, "-B", "-m", "claudex", "--repo", str(repo), action, "--file", "-"],
+def neuron_hands(roles, role, repo, action, args, expect_ok=True):
+    proc = subprocess.run([sys.executable, "-B", "-m", "neuron_hands", "--repo", str(repo), action, "--file", "-"],
                           input=json.dumps(args), capture_output=True, text=True, encoding="utf-8",
                           cwd=ROOT, env=roles.env(role), timeout=120)
     if expect_ok and proc.returncode:
@@ -94,23 +94,23 @@ def variant(event_id, entry_id, body):
 
 
 def approve(roles, role, repo, proposal):
-    submitted = claudex(roles, role, repo, "propose", proposal)
+    submitted = neuron_hands(roles, role, repo, "propose", proposal)
     if submitted.get("status") == "approved":  # decision E: it applies at once unless a review gate holds it
         return submitted["version"]
     event = {"event_id": proposal["event_id"]}
-    digest = claudex(roles, role, repo, "preview", event)["digest"]
-    return claudex(roles, role, repo, "approve", {**event, "digest": digest})["version"]
+    digest = neuron_hands(roles, role, repo, "preview", event)["digest"]
+    return neuron_hands(roles, role, repo, "approve", {**event, "digest": digest})["version"]
 
 
 def publish(roles, role, repo, remote):
-    plan = claudex(roles, role, repo, "remote-preview", {"remote": remote})
-    claudex(roles, role, repo, "remote-set", {**plan, "private_confirmed": True})
-    return claudex(roles, role, repo, "sync", {"push": True, "expected_remote": remote})
+    plan = neuron_hands(roles, role, repo, "remote-preview", {"remote": remote})
+    neuron_hands(roles, role, repo, "remote-set", {**plan, "private_confirmed": True})
+    return neuron_hands(roles, role, repo, "sync", {"push": True, "expected_remote": remote})
 
 
 def refused_connect(roles, role, repo, remote):
     """A refused connect must fail and leave nothing behind."""
-    result = claudex(roles, role, repo, "connect", {"remote": remote, "private_confirmed": True}, expect_ok=False)
+    result = neuron_hands(roles, role, repo, "connect", {"remote": remote, "private_confirmed": True}, expect_ok=False)
     return {"refused": result["returncode"] != 0, "left_checkout": Path(repo).exists(),
             "message": result["stderr"][-200:]}
 
@@ -251,12 +251,12 @@ def https_case(work, roles, certs):
         roles.gitconfig("https-owner", https_config(port, certs["ca"]))
         roles.gitconfig("https-wrong-ca", https_config(port, certs["wrong_ca"]))
         source, target = work / "https-a", work / "https-b"
-        claudex(roles, "https-owner", source, "init", {})
+        neuron_hands(roles, "https-owner", source, "init", {})
         version = approve(roles, "https-owner", source, ENTRY)
         pushed = publish(roles, "https-owner", source, url)
-        connected = claudex(roles, "https-owner", target, "connect", {"remote": url, "private_confirmed": True})
-        entry = claudex(roles, "https-owner", target, "get", {"id": ENTRY["entry"]["id"]})
-        health = claudex(roles, "https-owner", target, "health", {"remote": True})
+        connected = neuron_hands(roles, "https-owner", target, "connect", {"remote": url, "private_confirmed": True})
+        entry = neuron_hands(roles, "https-owner", target, "get", {"id": ENTRY["entry"]["id"]})
+        health = neuron_hands(roles, "https-owner", target, "health", {"remote": True})
         wrong = refused_connect(roles, "https-wrong-ca", work / "https-wrong", url)
     endpoint_sha = git("-C", endpoint, "rev-parse", "main")
     return {"remote": "https://127.0.0.1:<port>/memory.git", "approved": version,
@@ -290,7 +290,7 @@ def backup_case(work, roles, certs):
     source_root = work / "srv-source"
     source_bare = bare(source_root / "memory.git")
     owner = work / "backup-owner"
-    claudex(roles, "local", owner, "init", {})
+    neuron_hands(roles, "local", owner, "init", {})
     approved = approve(roles, "local", owner, {**ENTRY, "event_id": "backup-v1"})
     publish(roles, "local", owner, str(source_bare))
     # A candidate still waiting for review lives in the private folder and must not travel with the backup.
@@ -298,7 +298,7 @@ def backup_case(work, roles, certs):
     # An outside source keeps it behind the external review gate (decision E).
     held["entry"].update(source_kind="external", source_url="https://example.org/synthetic-guide",
                          source_version="2026-01", license="CC0-1.0")
-    claudex(roles, "local", owner, "propose", held)
+    neuron_hands(roles, "local", owner, "propose", held)
     backup = work / "backup"
     backup.mkdir()
     acl = owner_only(backup)
@@ -320,19 +320,19 @@ def backup_case(work, roles, certs):
         roles.gitconfig("no-cert", https_config(port, certs["ca"]))
         no_cert = refused_connect(roles, "no-cert", work / "backup-no-cert", url)
         reader = work / "backup-reader"
-        connected = claudex(roles, "reader", reader, "connect", {"remote": url, "private_confirmed": True})
-        entry = claudex(roles, "reader", reader, "get", {"id": ENTRY["entry"]["id"]})
-        health = claudex(roles, "reader", reader, "health", {"remote": True})
-        pending = claudex(roles, "reader", reader, "pending", {})["candidates"]
+        connected = neuron_hands(roles, "reader", reader, "connect", {"remote": url, "private_confirmed": True})
+        entry = neuron_hands(roles, "reader", reader, "get", {"id": ENTRY["entry"]["id"]})
+        health = neuron_hands(roles, "reader", reader, "health", {"remote": True})
+        pending = neuron_hands(roles, "reader", reader, "pending", {})["candidates"]
         approve(roles, "reader", reader, variant("reader-change", "reader-change", "Written by the read-only client."))
-        reader_push = claudex(roles, "reader", reader, "sync", {"push": True, "expected_remote": url},
+        reader_push = neuron_hands(roles, "reader", reader, "sync", {"push": True, "expected_remote": url},
                               expect_ok=False)
         after_reader = git("-C", restored, "rev-parse", "main")
         writer = work / "backup-writer"
-        claudex(roles, "writer", writer, "connect", {"remote": url, "private_confirmed": True})
+        neuron_hands(roles, "writer", writer, "connect", {"remote": url, "private_confirmed": True})
         writer_version = approve(roles, "writer", writer,
                                  variant("writer-change", "writer-change", "Written by the authorised client."))
-        writer_push = claudex(roles, "writer", writer, "sync", {"push": True, "expected_remote": url})
+        writer_push = neuron_hands(roles, "writer", writer, "sync", {"push": True, "expected_remote": url})
         refused = list(server.refused)
     return {"approved": approved, "bundle_verify": "okay", "backup_acl": acl,
             "restored": restored_sha, "fsck_strict": {"returncode": fsck.returncode,
@@ -452,7 +452,7 @@ def ssh_case(work, roles):
         client("ssh-wrong-host", folder / "client_key", wrong_host_pub)
         client("ssh-stranger", folder / "stranger_key", host_pub)
         source, target = work / "ssh-a", work / "ssh-b"
-        claudex(roles, "ssh-owner", source, "init", {})
+        neuron_hands(roles, "ssh-owner", source, "init", {})
         version = approve(roles, "ssh-owner", source, ENTRY)
         try:
             pushed = publish(roles, "ssh-owner", source, url)
@@ -463,7 +463,7 @@ def ssh_case(work, roles):
                     "message": str(error)[-400:], "sshd_output": log[-600:],
                     "forced_command": forced.read_text(encoding="utf-8")[-600:] if forced.exists() else "",
                     "passed": False}
-        connected = claudex(roles, "ssh-owner", target, "connect", {"remote": url, "private_confirmed": True})
+        connected = neuron_hands(roles, "ssh-owner", target, "connect", {"remote": url, "private_confirmed": True})
         wrong_host = refused_connect(roles, "ssh-wrong-host", work / "ssh-wrong-host", url)
         stranger = refused_connect(roles, "ssh-stranger", work / "ssh-stranger", url)
         endpoint_sha = git("-C", endpoint, "rev-parse", "main")
@@ -515,7 +515,7 @@ if __name__ == "__main__":
                         help="run only these parts (repeat); default: all three")
     parser.add_argument("--out", type=Path, help="also save the JSON record here")
     args = parser.parse_args()
-    with TemporaryDirectory(prefix="claudex-git-", ignore_cleanup_errors=True) as directory:
+    with TemporaryDirectory(prefix="neuron-hands-git-", ignore_cleanup_errors=True) as directory:
         result = main(Path(directory), set(args.only or ("https", "ssh", "backup")))
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.out:

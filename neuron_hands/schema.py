@@ -1,7 +1,7 @@
 """Argument schemas for the agent-facing actions (propose, feedback, search, get) and their validation.
 
 Decision F (2026-12-08) removed the MCP server; these are the same shapes its tools took, now checked by the CLI for
-the agent-cli channel (claudex/cli.py), by the inbox (claudex/inbox.py) and by the distiller (claudex/distill.py).
+the agent-cli channel (neuron_hands/cli.py), by the inbox (neuron_hands/inbox.py) and by the distiller (neuron_hands/distill.py).
 The full MCP server is kept in branch archive/mcp-server-before-skill-only-2026-12-08.
 """
 

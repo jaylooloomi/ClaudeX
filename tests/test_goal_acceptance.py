@@ -28,7 +28,7 @@ class GoalHarness(unittest.TestCase):
         home = self.tmp / "home"
         home.mkdir()
         self.env = dict(BASE_ENV, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(self.tmp / "local"),
-                        CLAUDEX_HOME=str(self.tmp / "claudex-home"), PYTHONIOENCODING="utf-8")
+                        NEURON_HANDS_HOME=str(self.tmp / "neuron-hands-home"), PYTHONIOENCODING="utf-8")
 
     def run_harness(self, *args):
         return subprocess.run([sys.executable, "-B", str(RUNNER), *map(str, args)], cwd=PRODUCT, env=self.env,
@@ -77,10 +77,10 @@ class GoalHarness(unittest.TestCase):
         self.assertIn("not a new or empty folder", result.stderr)
         self.assertTrue((used / "keep.txt").is_file())
         live = self.tmp / "live"
-        config = self.tmp / "claudex-home" / "claude-code" / "hooks.json"
+        config = self.tmp / "neuron-hands-home" / "claude-code" / "hooks.json"
         config.parent.mkdir(parents=True)
         config.write_text(json.dumps({"repo": str(live)}), encoding="utf-8")
-        for folder in (live / "inside", self.tmp / "claudex-home" / "pool", Path(self.env["USERPROFILE"]) / ".claude"
+        for folder in (live / "inside", self.tmp / "neuron-hands-home" / "pool", Path(self.env["USERPROFILE"]) / ".claude"
                        / "goal"):
             result = self.run_harness("--pool", folder, "--record", self.tmp / "r.json")
             self.assertEqual(result.returncode, 2, folder)

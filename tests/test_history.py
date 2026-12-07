@@ -17,7 +17,7 @@ class HistoryTests(unittest.TestCase):
             root = Path(folder)
             repo = root / "pool"
             def cli(action, **args):
-                cmd = [sys.executable, "-m", "claudex", "--repo", str(repo), action,
+                cmd = [sys.executable, "-m", "neuron_hands", "--repo", str(repo), action,
                        "--json", json.dumps(args)]
                 return json.loads(subprocess.check_output(cmd, cwd=PRODUCT, env=ENV))
             initial = cli("init")["version"]
@@ -47,7 +47,7 @@ class HistoryTests(unittest.TestCase):
             self.assertNotEqual(cli("health")["version"],initial)
 
     def test_missing_source_hint_matches_path_type(self):
-        from claudex.history import check_source
+        from neuron_hands.history import check_source
         with TemporaryDirectory() as folder:
             absolute = Path(folder) / "secret-name-missing.txt"
             with self.assertRaises(ValueError) as caught:
