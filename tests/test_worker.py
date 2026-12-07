@@ -731,6 +731,7 @@ class HookStatusTest(SessionBase):
         report = worker.hook_status(self.config_path, now=1000.0)
         self.assertEqual(report["config"], {"path": str(self.config_path), "mode": "capture",
                                             "verified_version": "2.1.309", "agent_call": {"plain": "py -m claudex"},
+                                            "recall": None,
                                             "headless_human": False, "candidate_scope": "global"})
         self.assertEqual(report["allowlist"], self.config["allowlist"])
         self.assertEqual(report["runtime"], {"path": str(self.root / "runtime"), "receipt": False})

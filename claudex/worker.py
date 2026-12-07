@@ -1250,7 +1250,7 @@ def hook_status(config_path, now=None):
         ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
     report = {
         "config": {"path": str(config_path),
-                   **{k: config.get(k) for k in ("mode", "verified_version", "agent_call")},
+                   **{k: config.get(k) for k in ("mode", "verified_version", "agent_call", "recall")},
                    "headless_human": config.get("headless_human") is True, "candidate_scope": candidate_scope(config)},
         "allowlist": config.get("allowlist", []),
         "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},

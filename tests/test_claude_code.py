@@ -173,6 +173,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(config["allowlist"], self.inputs["allowlist"])
         self.assertNotIn("mcp_scope", config)  # decision F: no MCP registration
         self.assertEqual(config["agent_call"], plan["agent_call"])
+        self.assertEqual(config["recall"], {"limit": 3, "max_chars": 1200})  # decision F: hook auto-recall
         self.assertEqual(config["state_dir"], str(self.root / "hooks"))
         self.assertEqual(Path(config["runtime"]), self.venv)
         guide = (self.project / "CLAUDE.md").read_text(encoding="utf-8")
@@ -307,6 +308,14 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(self.settings.read_bytes(), b'{\n  "theme": "light"\n}\n')
         # mcp_scope is gone with the MCP server.
         self.assertIn("mcp_scope", self.cli("adapter-plan", dict(self.inputs, mcp_scope="user"), code=1))
+        # The owner's own auto-recall setting survives an update.
+        self.plan_apply(self.inputs)
+        config = json.loads(self.hooks.read_bytes())
+        self.hooks.write_text(json.dumps(dict(config, recall={"off": True}), indent=2, sort_keys=True) + "\n",
+                              encoding="utf-8")
+        _, again = self.plan_apply(self.inputs)
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(json.loads(self.hooks.read_bytes())["recall"], {"off": True})
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_an_older_claudex_mcp_registration_is_removed(self):

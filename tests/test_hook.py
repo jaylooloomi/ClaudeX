@@ -815,6 +815,117 @@ class HookTest(unittest.TestCase):
     def prompt_state(self, session=SESSION):
         return json.loads((self.state() / "prompt-state" / (hook._key(session) + ".json")).read_text(encoding="ascii"))
 
+    def real_pool(self, *entries):
+        """A real memory pool (init, then owner proposals) for auto-recall (decision F)."""
+        from claudex import repository
+        owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:m1-demo", "project:other"]}
+        repository.dispatch("init", self.repo, owner, {})
+        for n, item in enumerate(entries):
+            base = dict(topic="export", type="lesson", scope="global", source_ref="fixture", applies="delivery",
+                        excludes="", evidence="seen in a fixture run", why="learned in a fixture run",
+                        background="a synthetic export", purpose="readable reports", basis="observed")
+            pool.dispatch("propose", self.repo, owner, {"event_id": f"seed-{n}", "entry": dict(base, **item)})
+
+    def test_auto_recall_injects_matching_entries_once_per_session(self):
+        self.real_pool({"id": "csv-bom", "title": "CSV for Excel needs a UTF-8 BOM",
+                        "body": "Write CSV exports for Excel as UTF-8 with BOM so Chinese text stays readable."},
+                       {"id": "tabs", "topic": "style", "title": "Indent with spaces", "body": "Never use tabs."},
+                       {"id": "secret-plan", "scope": "project:other", "title": "Other project CSV export BOM",
+                        "body": "CSV export BOM for Excel in the other project."},
+                       {"id": "lint-csv", "scope": "project:m1-demo", "title": "CSV export lint in demo",
+                        "body": "Run the CSV export lint before Excel delivery."})
+        text = self.context(self.prompt("How do I export a CSV for Excel without broken Chinese?"))
+        self.assertTrue(text.startswith("ClaudeX 記憶"), text)
+        self.assertIn("claudex-memory", text)
+        self.assertIn("- csv-bom「CSV for Excel needs a UTF-8 BOM」trust=provisional basis=observed disputed=false：", text)
+        self.assertIn("lint-csv", text)  # this project's scope
+        self.assertNotIn("secret-plan", text)  # another project's scope
+        self.assertNotIn("tabs", text)  # not relevant
+        self.assertLessEqual(len(text), 1200)
+        end = self.records()[-1]
+        self.assertIn("recall-injected", end["codes"])
+        self.assertEqual(end["recall"], {"n": 2, "chars": len(text)})
+        stored = "".join(p.read_text(encoding="utf-8", errors="replace") for p in self.hooks.rglob("*.json*"))
+        self.assertNotIn("Excel", stored)  # the ledger and state hold IDs, digests and codes only
+        # The same entries are not injected twice in one session; a new session gets them again.
+        self.assertNotIn("csv-bom", self.context(self.prompt("Export a CSV for Excel again")))
+        self.assertIn("recall-repeat", self.records()[-1]["codes"])
+        self.assertIn("csv-bom", self.context(self.prompt("Export a CSV for Excel again", session="s-2")))
+        # A changed entry comes back.
+        from claudex import repository
+        owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global"]}
+        head = repository.head(self.repo)
+        changed = {"event_id": "fix", "base": head, "entry": dict(
+            id="csv-bom", topic="export", type="lesson", scope="global", source_ref="fixture", applies="delivery",
+            excludes="", evidence="seen twice", why="learned in a fixture run",
+            background="a synthetic export", purpose="readable reports", basis="observed",
+            title="CSV for Excel needs a UTF-8 BOM", body="Write CSV exports for Excel as UTF-8 with BOM; check in Excel.")}
+        self.assertEqual(pool.dispatch("propose", self.repo, owner, changed)["status"], "pending")  # conflict gate
+        review = pool.dispatch("preview", self.repo, owner, {"event_id": "fix"})
+        pool.dispatch("approve", self.repo, owner, {"event_id": "fix", "digest": review["digest"]})
+        again = self.context(self.prompt("Export a CSV for Excel again"))
+        self.assertIn("csv-bom", again)
+        self.assertNotIn("lint-csv", again)
+
+    def test_auto_recall_skips_choices_machine_prompts_and_can_be_turned_off(self):
+        self.real_pool({"id": "csv-bom", "title": "CSV for Excel needs a UTF-8 BOM",
+                        "body": "Write CSV exports for Excel as UTF-8 with BOM."})
+        for text, code in (("第 1 筆核准", "recall-skip-choice"), ("同意 KMNP", "recall-skip-choice")):
+            self.assertEqual(self.context(self.prompt(text)), "")
+            self.assertIn(code, self.records()[-1]["codes"])
+        self.assertEqual(self.context(self.prompt("<task-notification>CSV Excel BOM export</task-notification>")), "")
+        self.assertFalse([c for c in self.records()[-1]["codes"] if c.startswith("recall")])
+        headless = self.payload("UserPromptSubmit", prompt="CSV Excel BOM export", prompt_id=PROMPT_ID)
+        self.assertEqual(self.call("UserPromptSubmit", headless, env=dict(self.env, CLAUDE_CODE_ENTRYPOINT="sdk-cli")),
+                         (0, b""))
+        for off in ({"off": True}, {"enabled": False}, False):
+            self.write_config(recall=off)
+            self.assertEqual(self.context(self.prompt("CSV Excel BOM export", session=f"off-{off}")), "")
+            self.assertIn("recall-off", self.records()[-1]["codes"])
+        # limit and max_chars come from hooks.json.
+        self.write_config(recall={"limit": 1, "max_chars": 400}, agent_call={"repo": "'py' -I -m claudex --repo 'p'"})
+        text = self.context(self.prompt("CSV Excel BOM export", session="small"))
+        self.assertLessEqual(len(text), 400)
+        self.assertIn("csv-bom", text)
+        self.assertIn("'py' -I -m claudex --repo 'p'", text)
+
+    def test_auto_recall_fails_soft_on_timeout_and_error(self):
+        self.real_pool({"id": "csv-bom", "title": "CSV for Excel needs a UTF-8 BOM",
+                        "body": "Write CSV exports for Excel as UTF-8 with BOM."})
+        from claudex import search
+        with patch.object(hook, "RECALL_BUDGET", 0.2), \
+                patch.object(search, "dispatch", side_effect=lambda *a: time.sleep(1.5)):
+            self.assertEqual(self.context(self.prompt("CSV Excel BOM export")), "")
+        self.assertIn("recall-timeout", self.records()[-1]["codes"])
+        with patch.object(search, "dispatch", side_effect=OSError("synthetic")):
+            self.assertEqual(self.context(self.prompt("CSV Excel BOM export")), "")
+        end = self.records()[-1]
+        self.assertIn("recall-error-OSError", end["codes"])
+        self.assertEqual((end["status"], end["error"]), ("ok", None))
+        self.assertNotIn("synthetic", json.dumps(end))
+
+    def test_auto_recall_outside_the_allowlist_reads_global_only(self):
+        """Decision F: recall runs in every folder where the hooks run; outside the allowlist only global entries."""
+        self.real_pool({"id": "csv-bom", "title": "CSV for Excel needs a UTF-8 BOM",
+                        "body": "Write CSV exports for Excel as UTF-8 with BOM."},
+                       {"id": "lint-csv", "scope": "project:m1-demo", "title": "CSV export lint in demo",
+                        "body": "Run the CSV export lint before Excel delivery."})
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        payload = self.payload("UserPromptSubmit", cwd=str(elsewhere), prompt="Export a CSV for Excel",
+                               prompt_id=PROMPT_ID)
+        code, out = self.call("UserPromptSubmit", payload)
+        text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("csv-bom", text)
+        self.assertNotIn("lint-csv", text)
+        [end] = self.records()
+        self.assertEqual((end["phase"], end["outside"], end["codes"]), ("end", True, ["recall-injected"]))
+        self.assertNotIn(str(elsewhere).replace("\\", "/"), json.dumps(end).replace("\\\\", "/"))
+        # Probe mode outside the allowlist stays silent and unrecorded.
+        self.write_config(mode="probe")
+        self.assertEqual(self.call("UserPromptSubmit", dict(payload, session_id="s-3")), (0, b""))
+        self.assertEqual(len(self.records()), 1)
+
     def test_head_comes_from_ref_files(self):
         head = self.commit({"rules/export.md": [self.entry("tone")]})
         self.assertEqual(hook._head(str(self.repo)), head)

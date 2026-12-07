@@ -1048,6 +1048,9 @@ def _plan_claude_code(repo, args, state):
         desired.pop("mcp_scope", None)  # decision F: no MCP registration
         # Decision F: the exact command prefixes the skill uses and the allow rules match (docs/restore.md).
         desired["agent_call"] = call
+        # Decision F: hook auto-recall, on by default; the owner's own setting (limit, max_chars, off) stays.
+        from .hook import RECALL
+        desired.setdefault("recall", dict(RECALL))
         desired["mode"] = current.get("mode") if current.get("mode") in ("probe", "capture") else "probe"
         if (command.parent.parent / "pyvenv.cfg").is_file():
             desired["runtime"] = str(command.parent.parent)
