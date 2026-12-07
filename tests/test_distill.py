@@ -244,6 +244,9 @@ class GateTest(unittest.TestCase):
         cli = "'C:/u/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/pool' {} --scope global --file 'x'"
         proposed = [*verified, *tool("Bash", {"command": cli.format("propose")}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
+        older = cli.replace("-m neuron_hands", "-m claudex").replace(".neuron-hands", ".claudex")  # before the rename
+        proposed = [*verified, *tool("Bash", {"command": older.format("propose")}, "p1")]
+        self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
         searched = [*verified, *tool("Bash", {"command": cli.format("search")}, "p1")]
         self.assertNotEqual(distill.gate("stop", distill.features(searched)), (False, "proposed"))
 

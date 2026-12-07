@@ -254,7 +254,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.product_roots(product), [product, repository.PRODUCT])
         run = subprocess.run([result["interpreter"], "-I", "-m", "neuron_hands", "--version"], cwd=self.root, env=ENV,
                              capture_output=True, text=True, timeout=60)
-        self.assertEqual((run.returncode, run.stdout.split()[:1]), (0, ["neuron_hands"]), run.stderr)
+        self.assertEqual((run.returncode, run.stdout.split()[:1]), (0, ["neuron-hands"]), run.stderr)
 
     def test_runtime_root_stays_apart_from_the_origin_checkout(self):
         # Running from a snapshot, the checkout recorded in _origin.json is product too.

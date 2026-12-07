@@ -585,7 +585,7 @@ class HookTest(unittest.TestCase):
         (self.state() / "status.json").write_text(json.dumps({"blocked": "not-logged-in"}), encoding="ascii")
         with patch.object(hook, "machine_key", side_effect=ValueError("invalid machine key")):
             answer = self.prompt("以後不要用 tabs")
-        self.assertIn("neuron_hands hook-status", answer["systemMessage"])
+        self.assertIn("neuron-hands hook-status", answer["systemMessage"])
         self.worker.spawn.assert_called_once_with(str(self.config))
         end = self.records()[-1]
         self.assertEqual((end["status"], end["error"]), ("ok", None))
@@ -769,7 +769,7 @@ class HookTest(unittest.TestCase):
                 notice.unlink()
             status.write_text(json.dumps(value), encoding="ascii")
             first, second = self.prompt("請把輸出檔名改成小寫"), self.prompt("請把輸出檔名改成小寫")
-            self.assertIn("neuron_hands hook-status", first["systemMessage"])
+            self.assertIn("neuron-hands hook-status", first["systemMessage"])
             self.assertNotIn("hookSpecificOutput", first)
             self.assertIsNone(second)
         status.write_text(json.dumps({"blocked": None, "failures": 2}), encoding="ascii")

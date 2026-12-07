@@ -144,7 +144,7 @@ def _where(env, **sources):
 
 
 def _terminal_hint(request):
-    parts = ["neuron_hands"]
+    parts = ["neuron-hands"]
     if request.get("repo"):
         parts += ["--repo", f'"{request["repo"]}"']
     for scope in request.get("scopes") or []:

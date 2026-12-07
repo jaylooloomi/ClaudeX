@@ -242,7 +242,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertEqual(refused.stdout, "")
             lines = refused.stderr.splitlines()
             self.assertEqual(len(lines), 1, refused.stderr)
-            self.assertTrue(lines[0].startswith("neuron_hands: error: approve is refused inside Claude Code"), lines)
+            self.assertTrue(lines[0].startswith("neuron-hands: error: approve is refused inside Claude Code"), lines)
             self.assertIn("run decide", lines[0])  # owner decision E: the in-session route for a gated decision
             self.assertNotIn("usage:", refused.stderr)
         allowed = self.neuron_hands("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
@@ -255,7 +255,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertIn("docs/", text, action)
         approve = self.neuron_hands("approve", "--help")
         self.assertEqual(approve.returncode, 0, approve.stderr)
-        self.assertIn("neuron_hands [options] approve", approve.stdout)
+        self.assertIn("neuron-hands [options] approve", approve.stdout)
         self.assertIn("event_id", approve.stdout)
         self.assertIn("digest", approve.stdout)
         self.assertIn("docs/pool.md", approve.stdout)
@@ -277,9 +277,10 @@ class InterfaceTests(unittest.TestCase):
         # The global help still lists every action.
         top = self.neuron_hands("--help")
         self.assertEqual(top.returncode, 0, top.stderr)
-        self.assertIn("usage: neuron_hands", top.stdout)
+        self.assertIn("usage: neuron-hands", top.stdout)
         self.assertIn("feedback-revert", top.stdout)
-        self.assertIn("neuron_hands <action> --help", " ".join(top.stdout.split()))
+        # argparse may wrap the epilog after the hyphen in the program name.
+        self.assertIn("neuron-hands <action> --help", " ".join(top.stdout.split()).replace("neuron- hands", "neuron-hands"))
 
     def test_help_and_version_end_lines_alike(self):
         # FU-01 (round two): global help, --version and `<action> --help` all end lines with LF, as JSON output does.

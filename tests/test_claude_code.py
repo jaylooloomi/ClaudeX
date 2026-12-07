@@ -282,7 +282,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         status = subprocess.run([self.python, "-m", "neuron_hands", "--read-only", "hook-status"], text=True,
                                 encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(status.returncode, 1)
-        self.assertTrue(status.stderr.startswith("neuron_hands: "), status.stderr)
+        self.assertTrue(status.stderr.startswith("neuron-hands: "), status.stderr)
         self.assertNotIn("not installed", status.stderr)
 
     def test_agent_rules_are_replaced_on_update_and_removed_with_the_hooks(self):

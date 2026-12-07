@@ -28,7 +28,7 @@ description: Agents Neuron Hands（舊名 ClaudeX）記憶的日常操作。使�
 
 ## 守則（每個流程都適用）
 
-- 你只能執行這些 neuron_hands 動作（與 `neuron_hands/cli.py` 的 `UNGUARDED` 相同）：
+- 你只能執行這些 neuron-hands 動作（與 `neuron_hands/cli.py` 的 `UNGUARDED` 相同）：
   <!-- unguarded:start -->
   search, get, index, export, status, hosts, health, preview, pending, feedback-list, remote-preview, revert-preview, restore-plan, adapter-plan, runtime-plan, review-plan, hook-status, distill-next, distill-submit, sync-due, propose, sync, settle, revert, disable, undo, decide, feedback, owner-plan, owner-run
   <!-- unguarded:end -->

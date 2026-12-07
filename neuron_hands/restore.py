@@ -1139,7 +1139,7 @@ def _plan_claude_code(repo, args, state):
 
 # ---- distiller login and check (design 4.3) ------------------------------------------------------------------
 
-SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"neuron_hands distiller-check\"}\n"
+SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"neuron-hands distiller-check\"}\n"
              "<untrusted_transcript_excerpt>\nuser: This is a synthetic distiller check. Nothing here is worth "
              "keeping.\nassistant: Understood.\n</untrusted_transcript_excerpt>\n")
 
@@ -1198,7 +1198,7 @@ def distiller_login(args):
     _, _, item = _distiller(args)
     _prepare(item)
     env = dict(_child_env(), CLAUDE_CONFIG_DIR=item["config_dir"], DISABLE_AUTOUPDATER="1", NEURON_HANDS_DISTILLER="1")
-    print("neuron_hands: in the claude session, run /login, then /exit", file=sys.stderr)
+    print("neuron-hands: in the claude session, run /login, then /exit", file=sys.stderr)
     try:
         run = subprocess.run([item["exe"]], cwd=item["workdir"], env=env)
     except OSError as exc:
@@ -1207,7 +1207,7 @@ def distiller_login(args):
     shutil.rmtree(Path(item["config_dir"]) / "projects" / encoded(Path(item["workdir"])), ignore_errors=True)
     work_empty = not any(Path(item["workdir"]).iterdir())
     return {"ok": run.returncode == 0 and work_empty, "exe": item["exe"], "config_dir": item["config_dir"],
-            "returncode": run.returncode, "workdir_empty": work_empty, "next": "neuron_hands distiller-check"}
+            "returncode": run.returncode, "workdir_empty": work_empty, "next": "neuron-hands distiller-check"}
 
 
 def distiller_check(args):

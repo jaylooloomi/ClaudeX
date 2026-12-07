@@ -133,7 +133,7 @@ def spawn(config_path):
 
 
 def spawn_push(repo, runtime_dir=None):
-    """Owner decision E: start a detached, windowless `neuron_hands --repo <pool> sync-due`, so a request
+    """Owner decision E: start a detached, windowless `neuron-hands --repo <pool> sync-due`, so a request
     never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
     try:
         exe = (Path(runtime_dir) / "Scripts" / "pythonw.exe" if runtime_dir

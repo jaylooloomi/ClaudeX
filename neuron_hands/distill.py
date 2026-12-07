@@ -139,7 +139,8 @@ DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|d
 # The agent already proposed in this session: through the CLI (decision F, 2026-12-08), or through the MCP propose
 # tool in transcripts written before it was removed.
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
-CLI_PROPOSE = re.compile(r"-m\s+neuron_hands\b[^\n|;&]*\spropose(?:\s|$)")
+# claudex: the package name in transcripts written before the 2026-12-08 rename.
+CLI_PROPOSE = re.compile(r"-m\s+(?:neuron_hands|claudex)\b[^\n|;&]*\spropose(?:\s|$)")
 INTERRUPTED = "[Request interrupted by user"
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 REMINDER = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)

@@ -6,12 +6,12 @@
 
 | 項目 | 狀態 |
 | --- | --- |
-| `claudex-memory` 與 `claudex-install` skill | 安裝時一起裝在 `%USERPROFILE%\.claude\skills\` 底下，新會話會自動載入（說「更新 ClaudeX」時用 claudex-install；見 [agent-skills/README.md](../agent-skills/README.md)） |
+| `neuron-hands-memory` 與 `neuron-hands-install` skill | 安裝時一起裝在 `%USERPROFILE%\.claude\skills\` 底下，新會話會自動載入（說「更新 Agents Neuron Hands」時用 neuron-hands-install；見 [agent-skills/README.md](../agent-skills/README.md)） |
 | 記憶庫 | `D:\claudex-m1\pool`（一個人只用這一個庫，工作與生活用範圍區分） |
 | GitHub 私有庫 | <https://github.com/jaylooloomi/agents-neuron-hands-memory>（私有，已完成第一次推送） |
 | 自動擷取的專案資料夾 | `D:\claudex-m1\demo`（只有這裡會自動擷取；查詢與沉澱在任何資料夾都能用） |
 
-`ClaudeX-Memory` 是 11/28 建的舊格式記憶庫，這次沒有動它。
+`neuron-hands-Memory` 是 11/28 建的舊格式記憶庫，這次沒有動它。
 
 ## 第 1 步：開一個對話視窗
 
@@ -24,7 +24,7 @@
 - 「列出我以前的對話，我要挑一個沉澱成經驗」
 - 「把我以前做會議 agent 的那個對話沉澱成經驗」
 - 「把上週做麻將遊戲的對話整理進記憶」
-- 在舊的對話視窗裡說「幫我把這段對話用 ClaudeX 沉澱成經驗」
+- 在舊的對話視窗裡說「幫我把這段對話用 Agents Neuron Hands 沉澱成經驗」
 
 Claude 會：
 
@@ -74,7 +74,7 @@ Claude 再替你套用。系統只接受你在這個會話親手打的決定，C
 
 Claude 不會把暫定的推論當事實直接執行；只想要正式規則時，查詢可以只取已確認以上的條目。想把某條暫定的轉成你的規則：說「**有什麼待審**」或「有哪些暫定的」，Claude 會把暫定條目接在待審卡片後面編號，你打「**確認 3**」（或「轉正 3」「全部確認」）即可。同一條在不同情境失敗兩次會標（有爭議），Claude 會先問你再用。
 
-純知識（文章、論文、網頁的摘要、讀過但沒實際用過的資料）不收進 ClaudeX；沒實際做過的外部方法只當待實踐候選。
+純知識（文章、論文、網頁的摘要、讀過但沒實際用過的資料）不收進 Agents Neuron Hands；沒實際做過的外部方法只當待實踐候選。
 
 ## 之後的日常用法
 
@@ -86,14 +86,14 @@ Claude 不會把暫定的推論當事實直接執行；只想要正式規則時�
 | 「確認 3」「轉正 3」 | 把那條暫定條目轉成你的規則（已確認，不等於已實證） |
 | 「這條不對，停用它」「剛剛那條不要」 | Claude 替你停用或撤銷那一條，之後說一聲就能恢復 |
 | 「同步記憶」 | 檢查推送狀態，必要時推一次（或從 GitHub 拉回） |
-| 「ClaudeX 有在跑嗎」 | 一行結論加下一步 |
+| 「Agents Neuron Hands 有在跑嗎」 | 一行結論加下一步 |
 
 ## 遇到問題
 
 | 狀況 | 怎麼辦 |
 | --- | --- |
-| Claude 沒有照 skill 做（例如自己組指令、問你 `--repo`） | 說「用 claudex-memory skill」；或確認是新開的會話 |
-| 這個對話裡找不到 ClaudeX 的工具 | 對話比 ClaudeX 安裝得早；開新對話或重新啟動 Claude Code。這次 Claude 會改用命令列，一樣能查與送 |
+| Claude 沒有照 skill 做（例如自己組指令、問你 `--repo`） | 說「用 neuron-hands-memory skill」；或確認是新開的會話 |
+| 這個對話裡找不到 Agents Neuron Hands 的工具 | 對話比 Agents Neuron Hands 安裝得早；開新對話或重新啟動 Claude Code。這次 Claude 會改用命令列，一樣能查與送 |
 | 打了「第 1 筆核准」，Claude 說沒有記到 | 那句要只有編號和動作；照格式再打一次 |
 | 推送一直是 `offline` 或推送失敗 | 先確認網路。網路正常卻一直失敗，多半是 GitHub 登入：對 Claude 說「推送一直失敗，幫我改用 token 登入」。它會請你自己在 Windows 的「編輯您帳戶的環境變數」視窗設好 `GithubSelfToken`（token 不要貼進對話），再說明要改的遠端設定並給代碼，你打「同意 代碼」即可 |
 

@@ -825,7 +825,7 @@ def _alert(run):
     marker = os.path.join(run.state, "prompt-state", time.strftime("notice-%Y%m%d"))
     if os.path.exists(marker):
         return None, None
-    return "Agents Neuron Hands 自動擷取目前受阻或累積失敗；請執行 neuron_hands hook-status 查看。", marker
+    return "Agents Neuron Hands 自動擷取目前受阻或累積失敗；請執行 neuron-hands hook-status 查看。", marker
 
 
 def _head(repo):

@@ -76,7 +76,7 @@ CONFIGURED = {"hook-status", "distill-next", "distill-submit", "decide", "owner-
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
 REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
                       "distiller-check", "owner-plan", "owner-run", "hooks-mode", "install"}
-# Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `neuron_hands <action> --help`.
+# Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `neuron-hands <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
                "JSON: sources (absolute paths of UTF-8 .txt, .md or .json exports), optional source_index, offset, "
@@ -397,7 +397,7 @@ def _usage(action):
     parts = ["[--json OBJECT | --file PATH]"]
     parts += [f"[--{name.replace('_', '-')} {FLAG_VALUES[name]}]" for name in FLAGS if action in FLAGS[name]]
     parts += ["[--config PATH]"] if action in CONFIGURED else []
-    return " ".join(["neuron_hands [options]", action, *parts])
+    return " ".join(["neuron-hands [options]", action, *parts])
 
 
 def _help_action(argv):
@@ -428,9 +428,9 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = _Parser(
-        prog="neuron_hands", description="Operate on a user-owned memory repository.",
+        prog="neuron-hands", description="Operate on a user-owned memory repository.",
         epilog="Actions accept a JSON object. Use --file - to read it from stdin. "
-               "Run `neuron_hands <action> --help` for an action's JSON fields. "
+               "Run `neuron-hands <action> --help` for an action's JSON fields. "
                "See docs/usage.md for the review and retrieval workflow.",
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
@@ -477,7 +477,7 @@ def main(argv=None):
                                                                             "review", "confirm"} else (
             "; inside a Claude Code session, run owner-plan, relay its summary, and after the owner types "
             "同意 CODE run owner-run (docs/pool.md#owner-approvals)") if opts.action in APPROVABLE else ""
-        _complain(f"neuron_hands: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+        _complain(f"neuron-hands: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
                   f"run it from your own terminal{other}")
         return 2
     if opts.read_only and opts.action not in READ_ONLY:
@@ -529,5 +529,5 @@ def main(argv=None):
             return 1
         return 0
     except (ValueError, OSError, TypeError, KeyError, RecursionError, RuntimeError, subprocess.SubprocessError) as error:
-        _complain(f"neuron_hands: {error}")
+        _complain(f"neuron-hands: {error}")
         return 1

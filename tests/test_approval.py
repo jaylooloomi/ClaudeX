@@ -205,7 +205,7 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "another Claude Code session"):
             self.run_code(code)
         self.env["CLAUDE_CODE_SESSION_ID"] = "0f0f0f0f-0000-4000-8000-000000000000"
-        with self.assertRaisesRegex(ValueError, "transcript cannot be found.*neuron_hands hooks-mode"):
+        with self.assertRaisesRegex(ValueError, "transcript cannot be found.*neuron-hands hooks-mode"):
             self.plan(args={"mode": "capture"})
         self.env["CLAUDE_CODE_SESSION_ID"] = "*"
         with self.assertRaisesRegex(ValueError, "transcript cannot be found"):
@@ -278,7 +278,7 @@ class ApprovalTest(unittest.TestCase):
                          self.base / ".claude")
         hint = approval._terminal_hint({"action": "remote-set", "repo": "D:\\memory\\pool", "scopes": ["global"],
                                         "file": "C:\\Users\\owner\\remote.json", "args": {}})
-        self.assertEqual(hint, 'neuron_hands --repo "D:\\memory\\pool" remote-set --file "C:\\Users\\owner\\remote.json"')
+        self.assertEqual(hint, 'neuron-hands --repo "D:\\memory\\pool" remote-set --file "C:\\Users\\owner\\remote.json"')
         self.assertIn("//***@", approval.summary("connect", {"remote": "https://user:x@github.com/o/r.git"},
                                                  "D:\\pool", None))
 

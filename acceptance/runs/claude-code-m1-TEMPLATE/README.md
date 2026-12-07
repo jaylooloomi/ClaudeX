@@ -14,12 +14,12 @@
 
 | 檔案 | 內容與欄位 | 來源（操作腳本） |
 |---|---|---|
-| `environment.json` | `kind`；`date`；Claude Desktop 版本；Code 分頁 Claude Code 版本（內建資料夾名稱）；會話使用的模型；`hooks.json` 的 sha256 與 `mode`、`distiller`、`verified_version`；runtime 快照 commit；ClaudeX 分支與 commit；記憶庫 HEAD（開始與結束）；demo 專案 HEAD | 0、7.1 |
+| `environment.json` | `kind`；`date`；Claude Desktop 版本；Code 分頁 Claude Code 版本（內建資料夾名稱）；會話使用的模型；`hooks.json` 的 sha256 與 `mode`、`distiller`、`verified_version`；runtime 快照 commit；Agents Neuron Hands 分支與 commit；記憶庫 HEAD（開始與結束）；demo 專案 HEAD | 0、7.1 |
 | `hook-status/<步驟>.json` | 每次 `hook-status` 的完整輸出，檔名為步驟，例如 `00-before.json`、`a1-after.json`、`a2-after-run.json`、`a3-after.json`、`a5-6.1.json` | 7.1 |
 | `hook-log.jsonl` | hook 紀錄中本次操作時段的行，原樣複製（只有事件、雜湊、代碼、事件檔名、耗時與版本） | 7.2 |
 | `queue.json` | 每個停放工作與收據一列：佇列記錄的 `job`、`kind`（`stop`／`handoff`／`correction`）、`gate`、`scope`、`queued_at`，以及 `events[]` 的 `event`、`at`、`trigger`、`reason`；收據的 `status`、`code`、`candidates`（`cc-` ID）、`rejected`、`at`；**不含** `transcript` | 7.2 |
 | `dead.json` | `dead/` 中本次產生的失敗紀錄：`stage`、`kind`、`error`、`attempts`、`at` | 7.2 |
-| `scheduled-runs.json` | 排程任務 `claudex-distill` 的執行：開始時間、狀態、是否為手動「立即執行」、最後一行中的數字、`cc-` ID 與代碼（不抄其他文字） | 3.2 |
+| `scheduled-runs.json` | 排程任務 `neuron-hands-distill` 的執行：開始時間、狀態、是否為手動「立即執行」、最後一行中的數字、`cc-` ID 與代碼（不抄其他文字） | 3.2 |
 | `review-plan-<n>.json` | `review-plan` 輸出（候選卡片含差異、範圍、通道、`source_ref`、證據與 `review_digest`）。這些是經遮蔽與禁止照抄檢查的提煉結果，不是對話文字 | 3.3、7.3 |
 | `review-result.json` | 擁有者 `review` 的最終 JSON 輸出（每筆的 `event_id`、`status`、`version`（commit）、`rebased`；擁有者的決定另記） | 4.1 |
 | `search-before.json`、`search-after.json` | 核准前與核准後的 `search` 輸出，證明核准前找不到新候選 | 3.3、7.3 |

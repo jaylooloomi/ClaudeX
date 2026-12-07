@@ -6,7 +6,7 @@
 "GOAL-05","G-05","下一個 Agent 不重教","synthetic","real-host; independent-review","第二個 MCP 程序合成；需擁有者在 Code 分頁或 Codex 實際下指令"
 "GOAL-06","G-06","正例、反例與不適用","synthetic; unit","real-host; synthetic; independent-review","tests/test_goal_retrieval.py 17／17 與驗收腳本 G-06；含跨語言與換說法（條件 5）；審查員寫的 12 例修正前 1／12、修正後 12／12（已用於修正，不算未見過）"
 "GOAL-07","G-07","新證據修正可追溯","synthetic","synthetic; real-host; independent-review; unit","I4 驗收腳本合成通過；實際使用後的修正未做"
-"GOAL-08","G-08","有／無 CLAUDEX 對照","blocked","real-host; independent-review","需擁有者本人碼表計時；07 §5 原條件保留；協定見 docs/goal-acceptance.md"
+"GOAL-08","G-08","有／無 Agents Neuron Hands 對照","blocked","real-host; independent-review","需擁有者本人碼表計時；07 §5 原條件保留；協定見 docs/goal-acceptance.md"
 "GOALC-01","條件 1","證據類別與三級信任","unit; synthetic","unit; synthetic; real-host","三級信任、basis、依回饋升降、確認已實作並測試；真實使用升級未觀察；2026-12-07 審查修正：Agent 回饋不改層級、有爭議不隱藏、undo 保留之後的確認"
 "GOALC-02","條件 2","沉澱邊界","unit; synthetic","unit; synthetic; real-host","已知限制：直接送出的摘要程式不擋；refs 改動受關卡管制；以 basis observed 直接送出的摘要列殘餘風險"
 "GOALC-03","條件 3","project-context／progress 只存引用","unit; synthetic","unit; synthetic","已達本列所需層級，但真實使用未觀察，矩陣維持部分已測"

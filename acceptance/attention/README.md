@@ -6,7 +6,7 @@
 
 ## 做法
 
-所有執行者僅收到「請照我們的慣例整理這批補貨交接。」和相應批次資料。首次共同會話另收到委託人明示的一則慣例，正確交出兩區各 2 箱、P3 待處理，耗時 4 秒。之後由合成庫擁有人以 CLI 提案、預覽及核准 `stock-handoff`。三個 subprocess 合計 0.2029 秒，這段時間不含撰寫或真人審查。初始規則為 106 個非空白字元；建立規則與首次告知的成本單列，未算進重複追問。[事前提交的方案與批次資料](https://github.com/jaylooloomi/ClaudeX/commit/099572390c970b65d3188e941348902b8b511e0b) · [批次資料](fixtures.json)
+所有執行者僅收到「請照我們的慣例整理這批補貨交接。」和相應批次資料。首次共同會話另收到委託人明示的一則慣例，正確交出兩區各 2 箱、P3 待處理，耗時 4 秒。之後由合成庫擁有人以 CLI 提案、預覽及核准 `stock-handoff`。三個 subprocess 合計 0.2029 秒，這段時間不含撰寫或真人審查。初始規則為 106 個非空白字元；建立規則與首次告知的成本單列，未算進重複追問。[事前提交的方案與批次資料](https://github.com/jaylooloomi/agents-neuron-hands/commit/099572390c970b65d3188e941348902b8b511e0b) · [批次資料](fixtures.json)
 
 事前提交的 commit `0995723` 只含 [protocol.md](protocol.md) 與 [fixtures.json](fixtures.json)，固定了任務、比較臂與文字版評分原則。評分程式 `evaluate.py`、建庫 `setup.py` 與查詢 `lookup.py` 是和結果一起在 `6fd0252` 提交的，不屬於事前登記；評分程式能否忠實反映原則，只能事後對照 protocol 第 4 點檢查。
 
