@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, mcp, pool, scaffold
+from claudex import layout, pool, scaffold, schema
 from claudex import repository as r
 from claudex.pool import format_topic, parse_topic
 
@@ -687,8 +687,8 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(set(data), {"intent", "entry"})
         candidate = dict(data["entry"], body="\n".join(body).strip())
         self.assertEqual(pool.validate(candidate)["body"], candidate["body"])
-        mcp.validate_args({"event_id": "ib-" + "0" * 40, "entry": candidate, "intent": data["intent"]},
-                          mcp.TOOLS["propose"]["inputSchema"])
+        schema.validate_args({"event_id": "ib-" + "0" * 40, "entry": candidate, "intent": data["intent"]},
+                             schema.PROPOSE)
 
     def test_entry_documents_and_ignore_rule(self):
         files = scaffold.files()
@@ -698,7 +698,7 @@ class ScaffoldTests(unittest.TestCase):
         text = scaffold.entry_doc_text()
         self.assertTrue(text.startswith("# ") and text.endswith("\n"))
         self.assertFalse("\r" in text or pool.INVISIBLE.search(text))
-        for phrase in ("`RULES.md`", "`MEMORY.md`", "`search`", "`get`", "`propose`", "`global`",
+        for phrase in ("`RULES.md`", "`MEMORY.md`", "`search`", "`get`", "`propose --file`", "`global`",
                        "忽略 `status` 不是 `active` 的條目", "不讀 `inbox/` 與 `.git/claudex/`",
                        "只能讀取，不得宣稱已更新", "不需要匯入歷史對話或種子資料"):
             self.assertIn(phrase, text)

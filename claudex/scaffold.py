@@ -25,13 +25,13 @@ _ENTRY = """# ClaudeX 記憶庫
 
 1. 讀 `RULES.md`：目錄對應、檔案格式、可用範圍、寫入方式與審查規則都在那裡。
 2. 讀 `MEMORY.md`：所有 active 條目的精簡索引（ID、標題、範圍，有領域時加主領域）。
-3. 有 ClaudeX MCP 時用 `search` 與 `get` 查詢；沒有時依 `RULES.md` 直接讀主題檔。
+3. 能執行 ClaudeX CLI 時（裝了 claudex-memory skill）用 `search` 與 `get` 查詢；不能時依 `RULES.md` 直接讀主題檔。
 
 重點：
 
 - 只採用專案指引區塊列出的範圍加上 `global`；忽略 `status` 不是 `active` 的條目。
 - 不讀 `inbox/` 與 `.git/claudex/`。
-- 不直接修改正式檔；新知識寫成候選（MCP 的 `propose`，或 `inbox/` 中的候選檔），由 ClaudeX 檢查後生效或交給擁有者決定。
+- 不直接修改正式檔；新知識寫成候選（CLI 的 `propose --file`，或 `inbox/` 中的候選檔），由 ClaudeX 檢查後生效或交給擁有者決定。
 - 沒有寫入權限時只能讀取，不得宣稱已更新。
 
 `CLAUDE.md` 與 `AGENTS.md` 內容相同，由 ClaudeX 產生；手動修改會在下次產生時被覆蓋。
@@ -55,7 +55,7 @@ _RULES = """# RULES
 | `workflows/<主題>.md` | `method`（工作方法）、`template`（範本） |
 | `experiences/<主領域>/<主題>.md` | `lesson`（教訓）、`decision`（決策）、`project-context`（專案脈絡）、`progress`（工作進度）、`resource`（環境資源） |
 | `memory/<主題>.md` | 遷移前的舊結構，讀法與正式目錄相同 |
-| `inbox/` | 收件匣：沒有 MCP 時寫入候選的唯一位置；列在 `.gitignore`，永不進 Git |
+| `inbox/` | 收件匣：不能執行 ClaudeX CLI 時寫入候選的唯一位置；列在 `.gitignore`，永不進 Git |
 
 - Markdown 主題檔是唯一真實來源；`MEMORY.md` 與搜尋索引都是可隨時重建的衍生資料。
 - 同一個目錄、同一個主題的條目放在同一個檔案。ID、主題與領域名稱以小寫英數字開頭，之後可用小寫英數字、`-`、`_`，最長 80 個字元；新條目的領域名稱最長 32 個字元，讓 `experiences/<領域>/<主題>.md` 在 Windows 未開長路徑時也存得下。主題與領域名稱不得是 Windows 保留名（`con`、`prn`、`aux`、`nul`、`com0`–`com9`、`lpt0`–`lpt9`），新條目的主題與領域不得以 `cc-` 開頭。
@@ -74,10 +74,10 @@ _RULES = """# RULES
 
 ## 2. 讀取
 
-- 有 ClaudeX MCP 時，用 `search` 找相關條目，再用 `get` 依 ID 讀目前版本；兩者已依範圍過濾。
+- 能執行 ClaudeX CLI 時（claudex-memory skill 說明呼叫方式），用 `search` 找相關條目，再用 `get` 依 ID 讀目前版本；兩者已依範圍過濾。
 - `search` 可加 `domains`（1–5 個領域名稱）只看相關領域：條目的主領域或任一關聯領域符合其中之一就列出；沒有 `domains` 的條目不符合任何領域過濾，`general` 也不代表「沒有領域」。`get` 與 `index` 不接受領域過濾。
 - 知道目前任務的工作情境時，`search` 加 `context`（`stack`、`language`、`os`、`project_kind`、`task_kind`、`project`）：宣告給其他情境的條目不列出；`get` 照常回傳並標上 `not_applicable`。
-- 沒有 MCP 時，先讀 `MEMORY.md` 找相關主題，再直接讀 `preferences/`、`rules/`、`workflows/`、`experiences/` 與遷移前的 `memory/` 中的主題檔。
+- 不能執行 CLI 時，先讀 `MEMORY.md` 找相關主題，再直接讀 `preferences/`、`rules/`、`workflows/`、`experiences/` 與遷移前的 `memory/` 中的主題檔。
 - 只採用專案指引區塊（專案自己的 `CLAUDE.md` 或 `AGENTS.md` 中由 ClaudeX 管理的區塊）列出的範圍加上 `global`；沒有專案指引區塊時只用 `global`。
 - 忽略 `status` 不是 `active` 的條目（`disabled`、`superseded`）。
 - 不讀 `inbox/` 與 `.git/claudex/`：那裡是尚未核准的候選與 ClaudeX 的私有狀態，不是正式記憶。
@@ -87,7 +87,7 @@ _RULES = """# RULES
 ## 3. 寫入
 
 - 不直接新增、修改或刪除正式目錄與 `MEMORY.md`，也不自己提交 Git。
-- 有 ClaudeX MCP 時用 `propose` 送出候選；沒有時一律寫成 `inbox/` 中的候選檔。
+- 能執行 ClaudeX CLI 時用 `propose --file` 送出候選；不能時一律寫成 `inbox/` 中的候選檔。
 - 候選檔格式固定：第一行與第三行是 `---`，第二行是單行 JSON 物件，含選填的 `intent` 與必填的 `entry`（`body` 以外的所有條目欄位）；第二個 `---` 之後的內容是 `body`。範例：
 
 ```text
@@ -97,7 +97,7 @@ _RULES = """# RULES
 - 不需要 `event_id`：ClaudeX 依檔案內容產生，同樣的內容重放不會重複。
 - `intent` 省略時等於 `candidate`；擁有者明確要求長期適用的修正用 `long-term`。單次例外只作用於當下任務，不寫入收件匣。
 - `scope` 只能是專案指引區塊列出的範圍或 `global`。
-- ClaudeX 以和 MCP 相同的檢查收件：通過的檔案收進待審後刪除；格式、編碼或檢查錯誤的檔案留在原處，ClaudeX 列出檔名與錯誤欄位；含密鑰樣式的檔案移到隔離區。收件匣的候選一律算外部來源，等擁有者決定。
+- ClaudeX 以和 CLI `propose` 相同的檢查收件：通過的檔案收進待審後刪除；格式、編碼或檢查錯誤的檔案留在原處，ClaudeX 列出檔名與錯誤欄位；含密鑰樣式的檔案移到隔離區。收件匣的候選一律算外部來源，等擁有者決定。
 - 沒有寫入權限（例如唯讀模式，或無法寫入 `inbox/`）時只能讀取，不得宣稱已更新或已保存。
 
 ## 4. 更新與去重

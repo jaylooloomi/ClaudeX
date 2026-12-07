@@ -1,4 +1,7 @@
-"""Owner CLI and local MCP process launcher."""
+"""The ClaudeX CLI for the owner and for the agent inside Claude Code (decision F, 2026-12-08: no MCP server).
+
+The full MCP server that this module used to launch is kept in branch archive/mcp-server-before-skill-only-2026-12-08.
+"""
 import argparse
 import importlib
 import json
@@ -8,7 +11,7 @@ import re
 import subprocess
 import sys
 
-from . import __version__, inbox
+from . import __version__, inbox, schema
 from .pool import SCOPE
 
 
@@ -30,21 +33,24 @@ COMMANDS = {
     "setup": ("install",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
-READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
-             "hook-status"}
+READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "layout-migrate", "runtime-plan", "hook-status"}
 ACTIONS = {action: module for module, actions in COMMANDS.items() for action in actions}
 # Design 4.5: with CLAUDECODE set (a process started by Claude Code), only these actions run.
 UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "preview", "pending",
              "feedback-list", "remote-preview", "revert-preview", "restore-plan", "adapter-plan",
-             "runtime-plan", "review-plan", "hook-status", "mcp",
+             "runtime-plan", "review-plan", "hook-status",
              # Owner decision E: the background push of commits already made. It takes no arguments and pushes
              # only to the remote the owner approved (remote-set stays guarded).
              "sync-due",
-             # Owner decision E ("the user need not know PowerShell"): the agent imports, syncs, settles, and turns
-             # back changes when the owner asks in chat. Every write still passes the review gates and is recorded
-             # on the agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the
-             # owner's, as do remote, identity, setup and verifier changes.
-             "import", "sync", "settle", "revert", "disable", "undo",
+             # Owner decision E ("the user need not know PowerShell"): the agent syncs, settles, and turns back
+             # changes when the owner asks in chat. Every write still passes the review gates and is recorded on the
+             # agent-cli channel; deciding a gated candidate (approve, return, reject, review) stays the owner's, as do
+             # remote, identity, setup and verifier changes.
+             "sync", "settle", "revert", "disable", "undo",
+             # Decision F (2026-12-08): with the MCP server gone, propose --file is the agent's one write command. It
+             # takes the shape the MCP propose tool took (claudex/schema.py), only in global and the allowlisted
+             # project scopes, and passes the same review gates. import (a batch) stays the owner's terminal action.
+             "propose",
              # 2026-12-07 trust levels: the agent records task outcomes. Feedback never approves or confirms, and
              # an agent-cli record never moves the level, only marks disputed (docs/pool.md#trust).
              "feedback",
@@ -65,9 +71,8 @@ RUNTIME = {"runtime-plan", "runtime-apply"}
 FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "root": RUNTIME,
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
-# With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide", "owner-plan", "owner-run",
-              "hooks-mode"}
+# These read the Claude Code hooks configuration (hooks.json), given with --config or the installed one.
+CONFIGURED = {"hook-status", "distill-next", "distill-submit", "decide", "owner-plan", "owner-run", "hooks-mode"}
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
 REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
                       "distiller-check", "owner-plan", "owner-run", "hooks-mode", "install"}
@@ -104,7 +109,8 @@ HELP = {
     "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
               "expected_head).\nSee docs/git.md#git-revert",
     "propose": "Submit a candidate entry; it applies at once unless it hits a review gate (sensitive, conflict, "
-               "external), and then waits for the owner's decision.\n"
+               "external), and then waits for the owner's decision. Inside Claude Code this is the agent's write "
+               "command (agent-cli): global and the allowlisted project scopes only, no reviews field.\n"
                "JSON: event_id, entry {id, topic, type, scope, title, body, why, source_ref, applies, excludes, "
                "evidence, background, purpose and basis (required for a new id); optional status, domains, tags, links, "
                "code_ref, method, supersedes, derived_from, refs (project-context and progress need them), context "
@@ -195,9 +201,10 @@ HELP = {
                     "See docs/restore.md#restore-cli-example",
     "restore-apply": "Apply a reviewed restore plan.\nJSON: the restore-plan input plus plan_id.\n"
                      "See docs/restore.md#restore-cli-example",
-    "adapter-plan": "Preview a host's MCP and guide configuration.\n"
-                    "JSON: host, config (absolute path), scopes, optional guide, read_only, state; claude-code also "
-                    "takes allowlist, claude, mcp_scope, root, distill_mode, code_version, claude_json, remove.\n"
+    "adapter-plan": "Preview the Claude Code adapter: hooks, hooks.json, project guides, the agent command "
+                    "permissions, and the removal of an older ClaudeX MCP registration.\n"
+                    "JSON: host (claude-code), config (absolute path of settings.json), allowlist, optional state, "
+                    "read_only, claude, root, distill_mode, code_version, claude_json, remove.\n"
                     "See docs/restore.md#host-setup and docs/restore.md#claude-code-setup",
     "adapter-apply": "Apply a reviewed adapter plan.\nJSON: the adapter-plan input plus plan_id.\n"
                      "See docs/restore.md#host-setup",
@@ -217,12 +224,28 @@ HELP = {
                     "See docs/scheduled-distill.md#commands",
     "distill-submit": "Submit the scheduled distiller's JSON for a job.\nJSON: job, output.\n"
                       "See docs/scheduled-distill.md#commands",
-    "mcp": "Serve the local stdio MCP server (search, get, and propose when writable).\n"
-           "Input: JSON-RPC lines on stdin, not --json or --file.\nSee docs/usage.md#connect-hosts",
 }
 # Options that take a value; a value is never read as the action when looking for help.
 VALUED = {"--repo", "--scope", "--revision", "--json", "--file", "--digest", "--commit", "--checkout", "--root",
           "--plan-id", "--config"}
+
+
+# Decision F: the agent's arguments for these are checked against claudex/schema.py before the pool sees them.
+AGENT_SHAPES = {"propose", "feedback"}
+
+
+def agent_scopes(repo, scopes):
+    """Decision F: an agent (agent-cli) reads and writes global and the allowlisted project scopes only, the scopes the
+    adapter put in the pool's .git/claudex/config.json inbox_scopes, as the MCP server allowed its launch scopes."""
+    from .repository import read_config
+    try:
+        allowed = {"global", *read_config(repo)["inbox_scopes"]}
+    except (ValueError, OSError, TypeError, KeyError):
+        allowed = {"global"}
+    outside = [scope for scope in scopes if scope not in allowed]
+    if outside:
+        raise ValueError(f"scope {outside[0]} is not open to the agent: inside Claude Code only global and the "
+                         "allowlisted project scopes are (the pool's inbox scopes; docs/pool.md#agent-scopes)")
 
 
 def dispatch(action, repo, context, args):
@@ -370,8 +393,8 @@ FLAG_VALUES = {"digest": "DIGEST", "commit": "SHA", "checkout": "PATH", "root": 
 
 
 def _usage(action):
-    """The usage line with only what this action accepts: mcp reads JSON-RPC on stdin, not --json or --file."""
-    parts = [] if action == "mcp" else ["[--json OBJECT | --file PATH]"]
+    """The usage line with only what this action accepts."""
+    parts = ["[--json OBJECT | --file PATH]"]
     parts += [f"[--{name.replace('_', '-')} {FLAG_VALUES[name]}]" for name in FLAGS if action in FLAGS[name]]
     parts += ["[--config PATH]"] if action in CONFIGURED else []
     return " ".join(["claudex [options]", action, *parts])
@@ -420,7 +443,7 @@ def main(argv=None):
                         help="owner-supplied current project commit for checking references")
     parser.add_argument("--read-only", action="store_true",
                         help="read the pool without writing proposals, owner changes or derived indexes")
-    parser.add_argument("action", choices=sorted([*ACTIONS, "mcp"]))
+    parser.add_argument("action", choices=sorted(ACTIONS))
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--json", metavar="OBJECT")
     inputs.add_argument("--file", metavar="PATH", help="UTF-8 JSON object or - for stdin")
@@ -430,7 +453,7 @@ def main(argv=None):
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
                                        "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
-    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit, decide, "
+    parser.add_argument("--config", type=Path, help="hook-status, distill-next, distill-submit, decide, "
                                                     "owner-plan, owner-run, hooks-mode: the Claude Code hooks.json")
     argv = sys.argv[1:] if argv is None else list(argv)
     action = _help_action(argv)
@@ -444,11 +467,11 @@ def main(argv=None):
         parser.error("the following arguments are required: --repo")
     if "CLAUDECODE" in os.environ and opts.action not in UNGUARDED:
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
-        # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
-        # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
+        # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. import has an in-session
+        # route (propose, one candidate at a time), so its refusal names it. One line, no usage block.
         from .approval import APPROVABLE
-        other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool, the import action, or write "
-                 "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else (
+        other = ("; inside a Claude Code session, run propose --file once per candidate, or write the candidate to "
+                 "the memory repository's inbox/ (docs/pool.md)") if opts.action == "import" else (
             "; inside a Claude Code session, show the gated cards, let the owner type the choice (approve 1) "
             "and run decide (docs/pool.md#owner-choices)") if opts.action in {"approve", "return", "reject",
                                                                             "review", "confirm"} else (
@@ -464,27 +487,24 @@ def main(argv=None):
         if opts.action not in FLAGS[name]:
             parser.error(f"--{name.replace('_', '-')} applies to {', '.join(sorted(FLAGS[name]))} only")
     interactive = opts.action == "review" and opts.file is None and opts.json is None
-    if opts.action == "mcp" and (opts.file is not None or opts.json is not None):
-        parser.error("MCP reads protocol messages on stdin")
     scopes = list(dict.fromkeys(opts.scope or ["global"]))
-    context = {"actor": "host" if opts.action == "mcp" else "owner", "read_only": opts.read_only,
-               "scopes": scopes, "revisions": dict(opts.revision or [])}
-    if context["actor"] == "owner":
-        # Owner decision E: inside Claude Code the agent runs the CLI for the owner; its writes say so.
-        context["channel"] = "agent-cli" if "CLAUDECODE" in os.environ else "owner-cli"
+    context = {"actor": "owner", "read_only": opts.read_only, "scopes": scopes, "revisions": dict(opts.revision or [])}
+    # Owner decision E: inside Claude Code the agent runs the CLI for the owner; its writes say so.
+    context["channel"] = "agent-cli" if "CLAUDECODE" in os.environ else "owner-cli"
     try:
         repo = opts.repo.expanduser().absolute() if opts.repo is not None else None
-        if opts.action == "mcp":
-            from .mcp import serve
-            serve(repo, context, opts.read_only, opts.config)
-            return 0
+        if context["channel"] == "agent-cli" and repo is not None and opts.action not in {"owner-plan", "owner-run"}:
+            agent_scopes(repo, scopes)
         if interactive and not _terminal():
             raise ValueError("review needs the decisions with --file or --json, or a terminal for interactive review")
         args = {} if interactive else read_arguments(opts)
         for name, value in flags.items():
             if args.setdefault(name, value) != value:
                 raise ValueError(f"--{name.replace('_', '-')} differs from the JSON argument {name}")
-        if opts.action in CONFIGURED - {"mcp"}:
+        if context["channel"] == "agent-cli" and opts.action in AGENT_SHAPES:
+            # Decision F: the agent's propose and feedback take the shapes the MCP tools took (claudex/schema.py).
+            schema.validate_args(args, schema.ACTIONS[opts.action])
+        if opts.action in CONFIGURED:
             if opts.config is not None and not opts.config.is_file():
                 # FU-43: a given --config that is missing is a wrong path, not a missing installation.
                 raise ValueError("the --config path does not exist or is not a file; check it, or omit --config "

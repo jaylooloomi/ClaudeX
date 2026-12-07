@@ -10,13 +10,9 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import tomllib
-
-from codex_client import Client, fixture_config
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
-HOST_FILES = {"codex": "config.toml", "claude-desktop": "claude_desktop_config.json", "antigravity": "mcp_config.json"}
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd")
 
 
@@ -43,49 +39,11 @@ def run(*command, cwd, env, inputs=None):
     return result.stdout.strip()
 
 
-def verify_native_read(binary, root, python, repo, expected):
-    profile = root / "codex-fixture"
-    profile.mkdir()
-    config = fixture_config(python, repo, profile, installed=True, read_only=True)
-    (profile / "config.toml").write_text(config, encoding="utf-8")
-    client = Client(profile, str(binary))
-    try:
-        init = client.call("initialize", {"clientInfo": {"name": "claudex-windows-restore", "version": "1"},
-                                           "capabilities": {"experimentalApi": True}})
-        client.send({"method": "initialized"})
-        thread = client.call("thread/start", {"cwd": str(profile), "ephemeral": True,
-                                               "sandbox": "read-only", "approvalPolicy": "never"})
-        thread_id = thread["thread"]["id"]
-        inventory = client.call("mcpServerStatus/list", {"threadId": thread_id, "serverName": "claudex"})
-        tools = next(server["tools"] for server in inventory["data"] if server["name"] == "claudex")
-        assert set(tools) == {"search", "get"}
-        result = client.call("mcpServer/tool/call", {"threadId": thread_id, "server": "claudex", "tool": "get",
-                                                    "arguments": {"id": expected["entry"]["id"]}})
-        assert not result.get("isError"), result
-        data = json.loads(result["content"][0]["text"])["data"]
-        assert data == expected
-        return {"client": init.get("userAgent"), "sha": data["version"], "read_only_tools": sorted(tools)}
-    finally:
-        client.close()
-
-
-def mcp_tools(stdio, cwd, env):
-    """Start the planned MCP launch the way a host does and list its tools."""
-    frames = "".join(json.dumps(frame) + "\n" for frame in (
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {},
-            "clientInfo": {"name": "claudex-acceptance", "version": "1"}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
-    replies = [json.loads(line) for line in run(stdio["command"], *stdio["args"], cwd=cwd, env=env,
-                                                 inputs=frames).splitlines()]
-    return sorted(tool["name"] for tool in replies[-1]["result"]["tools"])
-
-
 def verify_adapters(root, python, repo, env):
-    """RESTORE-10: adapter-plan and adapter-apply for the four hosts' configs in sandbox folders. Each config keeps
-    the owner's own settings, gets the planned launch and plans as satisfied on a repeat, and the launch it now holds
-    starts ClaudeX; the claude-code hooks and guide are removed again, leaving settings.json byte for byte."""
+    """RESTORE-10: adapter-plan and adapter-apply for Claude Code in sandbox folders (decision F, 2026-12-08, removed
+    the MCP configurations for Codex, the Claude desktop chat and Antigravity). settings.json keeps the owner's own
+    settings, gets the hooks and the agent's allow rules, plans as satisfied on a repeat, and the hooks, rules and
+    guide are removed again, leaving settings.json byte for byte."""
     state, hosts_dir, neutral = root / "adapter-state", root / "hosts", root / "neutral"
     neutral.mkdir()
 
@@ -103,35 +61,8 @@ def verify_adapters(root, python, repo, env):
         return plan, result
 
     report = {}
-    for host, name in HOST_FILES.items():
-        folder = hosts_dir / host
-        folder.mkdir(parents=True)
-        config = folder / name
-        if host == "codex":
-            owner = '# owner comment\n[mcp_servers.other]\ncommand = "synthetic-other"\n'
-        else:
-            owner = '{"owner": "synthetic setting", "mcpServers": {"other": {"command": "synthetic-other", "args": []}}}\n'
-        config.write_text(owner, encoding="utf-8", newline="")
-        args = dict(host=host, config=str(config), scopes=["global"], state=str(state))
-        if host == "codex":
-            guide = folder / "AGENTS.md"
-            guide.write_text("# Owner guidance\n", encoding="utf-8", newline="")
-            args["guide"] = str(guide)
-        plan, result = apply(**args)
-        assert result["installed"] == (["config", "guide"] if host == "codex" else ["config"]), result
-        assert Path(result["items"][0]["backup"]).read_text(encoding="utf-8") == owner
-        text = config.read_text(encoding="utf-8")
-        servers = tomllib.loads(text)["mcp_servers"] if host == "codex" else json.loads(text)["mcpServers"]
-        assert servers["claudex"] == plan["stdio"] and servers["other"]["command"] == "synthetic-other", servers
-        if host == "codex":
-            assert "# owner comment" in text and "# Owner guidance" in guide.read_text(encoding="utf-8")
-        else:
-            assert json.loads(text)["owner"] == "synthetic setting"
-        tools = mcp_tools(plan["stdio"], neutral, env)
-        assert tools == ["feedback", "get", "propose", "search"], tools
-        report[host] = {"installed": result["installed"], "stdio_args": plan["stdio"]["args"], "tools": tools}
-
     project = hosts_dir / "claude-code-project"
+    hosts_dir.mkdir(parents=True, exist_ok=True)
     project.mkdir()
     settings = hosts_dir / "claude-code" / "settings.json"
     settings.parent.mkdir()
@@ -143,6 +74,7 @@ def verify_adapters(root, python, repo, env):
     assert sorted(result["installed"]) == ["guide:project:acceptance", "hooks", "hooks-json", "inbox-scopes"], result
     data = json.loads(settings.read_text(encoding="utf-8"))
     assert data["owner"] == "synthetic setting" and set(data["hooks"]) == set(CLAUDE_EVENTS), data
+    assert data["permissions"]["allow"] == plan["permissions"] and plan["permissions"], data
     assert {"type": "command", "command": "true"} in [h for group in data["hooks"]["Stop"] for h in group["hooks"]]
     for event in CLAUDE_EVENTS:
         assert plan["commands"][event] in [h["command"] for group in data["hooks"][event] for h in group["hooks"]]
@@ -240,7 +172,6 @@ def verify(root, host_version, binary=None):
     result = cli(second, "restore-apply", **params, plan_id=repeat["plan_id"])
     assert result["ok"] and result["installed"] == []
     assert git(second, "rev-parse", "HEAD") == revision and not git(second, "status", "--porcelain")
-    native_read = verify_native_read(binary, root, python, second, detail) if binary else None
     adapters = verify_adapters(root, python, second, env)
 
     return dict(windows=platform.platform(), python=platform.python_version(),
@@ -249,14 +180,14 @@ def verify(root, host_version, binary=None):
                 revision=revision, entry_id=detail["entry"]["id"], source_ref=detail["entry"]["source_ref"],
                 first_install=[{key: item[key] for key in ("id", "source", "version", "sha256", "status")}
                                for item in first_apply["items"]], repeat_install_count=0,
-                pending_proposal_not_transferred=True, clean_memory_checkout=True, native_read=native_read,
+                pending_proposal_not_transferred=True, clean_memory_checkout=True,
                 adapters=adapters)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host-version", required=True, help="installed Codex version used for compatibility")
-    parser.add_argument("--codex", type=Path, help="optional absolute Codex executable for a native MCP readback")
+    parser.add_argument("--codex", type=Path, help="optional absolute Codex executable whose version must match --host-version")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("run this verification on Windows")

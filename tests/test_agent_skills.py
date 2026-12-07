@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from claudex import cli, mcp
+from claudex import cli, restore, schema
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,7 @@ FLAGS_WITH_VALUE = {"--repo", "--scope", "--json", "--file", "--config", "--revi
 FLAGS_ALONE = {"--read-only"}
 # These read or write candidates in the allowed scopes. Decision A puts most entries in global, and outside the
 # allowlist global is the only scope, so every example must carry global; project scopes are added when there are any.
-SCOPED = {"review-plan", "preview", "pending", "review", "import", "settle", "disable", "undo"}
+SCOPED = {"review-plan", "preview", "pending", "review", "propose", "settle", "disable", "undo"}
 # Agent-run examples are bash blocks. Owner decision E (reaffirmed 2026-12-08): the owner does not use PowerShell, so the
 # rare blocks the owner pastes (only when the owner asks for the terminal) are Command Prompt (bat) lines.
 OWNER_BLOCKS = {"bat"}
@@ -134,7 +134,7 @@ class AgentSkillTest(unittest.TestCase):
             for lang, action, values, line in commands(path.read_text(encoding="utf-8")):
                 seen += 1
                 where = f"{path.parent.name}/{path.name}: {line}"
-                self.assertIn(action, {*cli.ACTIONS, "mcp"}, where)
+                self.assertIn(action, cli.ACTIONS, where)
                 self.assertIn(lang, {"bash", *OWNER_BLOCKS}, where)
                 if lang == "bash":
                     self.assertIn(action, cli.UNGUARDED, f"agent block runs a guarded action: {where}")
@@ -148,10 +148,34 @@ class AgentSkillTest(unittest.TestCase):
                     self.assertIn(action, cli.READ_ONLY, where)
         self.assertGreater(seen, 10)
 
-    def test_propose_examples_match_the_mcp_schema(self):
+    def test_agent_commands_use_the_pre_allowed_call_form_and_files(self):
+        """Decision F: an agent command starts exactly like the permission rule the install adds (Bash(<prefix>
+        <action>:*)), puts every other flag after the action, and passes JSON only through --file."""
+        call = restore.agent_call("C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe", "<pool>")
+        rules = [rule[len("Bash("):-len(":*)")] for rule in restore.agent_rules(call)]
+        bootstrap = ('"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status',
+                     'cd "D:/ClaudeX" && python -m claudex ')
+        checked = 0
+        for path in skill_files():
+            for lang, action, values, line in commands(path.read_text(encoding="utf-8")):
+                if lang != "bash":
+                    continue
+                where = f"{path.parent.name}/{path.name}: {line}"
+                self.assertNotIn("--json", values, where)
+                if line.startswith(bootstrap):
+                    continue
+                checked += 1
+                if action == "revert":  # not pre-allowed: Claude Code asks once more (docs/restore.md#agent-permissions)
+                    self.assertTrue(line.startswith(f"{call['repo']} revert "), where)
+                    continue
+                self.assertTrue([r for r in rules if line == r or line.startswith(r + " ")], where)
+        self.assertGreater(checked, 10)
+        self.assertIn("propose", {r.rsplit(" ", 1)[1] for r in rules})
+
+    def test_propose_examples_match_the_agent_schema(self):
         """A field in the wrong place (ambiguous inside entry) makes the whole candidate fail."""
-        tool = mcp.TOOLS["propose"]["inputSchema"]
-        entry = mcp.ENTRY_SCHEMA
+        tool = schema.PROPOSE
+        entry = schema.ENTRY_SCHEMA
         checked = 0
         for path in skill_files():
             for lang, body in FENCE.findall(path.read_text(encoding="utf-8")):
@@ -176,7 +200,7 @@ class AgentSkillTest(unittest.TestCase):
         self.assertLessEqual(owner, {"remote-set", "sync", "review"})
         # Everything else the agent runs itself, gated candidates included through decide.
         # 2026-12-08: owner-only actions go through owner-plan and owner-run after the owner types 同意 CODE.
-        self.assertTrue({"import", "sync", "settle", "revert", "disable", "undo", "sync-due", "decide",
+        self.assertTrue({"propose", "sync", "settle", "revert", "disable", "undo", "sync-due", "decide",
                          "review-plan", "owner-plan", "owner-run"} <= agent, agent)
 
 

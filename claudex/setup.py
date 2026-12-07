@@ -279,12 +279,18 @@ def make_plan(opts, env=None):
     claude_dir = approval.claude_dir(env)
     settings = claude_dir / "settings.json"
     adapter = {"host": "claude-code", "config": _posix(settings), "allowlist": allowlist, "claude": _posix(exe),
-               "distill_mode": "scheduled", "mcp_scope": "user"}
+               "distill_mode": "scheduled"}
     if version:
         adapter["code_version"] = version
     pool_config = Path(pool["path"]) / ".git" / "claudex" / "config.json"
     destinations = [str(settings), str(hooks_json), str(pool_config), str(Path.home() / ".claude.json"),
                     *(str(Path(row["root"]) / "CLAUDE.md") for row in allowlist)]
+    try:
+        # Decision F (2026-12-08): a claudex MCP entry registered for the whole account before is removed by the
+        # adapter step; the summary says so.
+        old_mcp = restore._mcp_entry(Path.home() / ".claude.json", "user", None)
+    except (ValueError, OSError):
+        old_mcp = None
     skills = []
     for name in skill_names(checkout, commit):
         source, target = f"{SKILLS}/{name}", claude_dir / "skills" / name
@@ -303,6 +309,7 @@ def make_plan(opts, env=None):
                     "status": "satisfied" if all(r["status"] == "satisfied" for r in preview["items"]) else "ready"},
         "pool": pool,
         "adapter": adapter, "hooks_config": str(hooks_json), "destinations": destinations,
+        "mcp_removal": bool(old_mcp and restore._claudex_launch(old_mcp)),
         "capture": True,
         "skill": {"items": skills, "backup": str(root / "install" / "backups")},
         "scheduled": {"folder": str(folder), "settings": str(folder / ".claude" / "settings.json"),
@@ -352,8 +359,11 @@ def describe(plan):
     else:
         lines.append("- GitHub 同步：先不設定（之後說「同步記憶」再設）")
     guides = "、".join(str(Path(row["root"]) / "CLAUDE.md") for row in adapter["allowlist"])
-    lines.append(f"- Claude Code 接上：在 {Path(adapter['config'])} 加 ClaudeX 掛鉤、寫 {plan['hooks_config']}、"
-                 f"把 ClaudeX 登記給整個帳號，並在 {guides} 加一段 ClaudeX 說明")
+    lines.append(f"- Claude Code 接上：在 {Path(adapter['config'])} 加 ClaudeX 掛鉤和預先允許的 ClaudeX 指令"
+                 f"（查詢、送出、同步等不再跳出詢問；整庫還原仍會問）、寫 {plan['hooks_config']}，"
+                 f"並在 {guides} 加一段 ClaudeX 說明")
+    if plan.get("mcp_removal"):
+        lines.append("- 移除舊的 ClaudeX MCP 登記（決定 F：ClaudeX 改成只用 skill、掛鉤和 Python）")
     folders = "、".join(f"{row['root']}（{row['scope']}）" for row in adapter["allowlist"])
     lines.append(f"- 擷取模式：開始擷取這些專案資料夾的對話：{folders}")
     skill = plan["skill"]
@@ -493,7 +503,9 @@ def adapter_step(plan, context):
         bad = [f"{row['id']}：{row.get('reason') or row['status']}" for row in result["items"]
                if row["status"] not in ("installed", "satisfied", "removed")]
         return FAILED, "接上 Claude Code 沒完成：" + "；".join(bad)
-    return OK, f"已接上：掛鉤、MCP（整個帳號）與 {len(plan['adapter']['allowlist'])} 個專案的說明"
+    removed = "、移除舊的 MCP 登記" if any(row["id"].startswith("mcp") and row["status"] == "installed"
+                                       for row in result["items"]) else ""
+    return OK, f"已接上：掛鉤、預先允許的指令{removed}與 {len(plan['adapter']['allowlist'])} 個專案的說明"
 
 
 def _claimed(plan, env=None):

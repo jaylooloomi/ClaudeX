@@ -5,7 +5,7 @@ description: Classify user-authorized ordinary project and conversation summarie
 
 # 記憶分類規範（草案）
 
-本版只負責分類與建議歸檔，尚未接入 CLI、MCP、Hooks 或 Dream Mode。適用於使用者授權的普通商務、產品、研究與工作文件。依據原始規格 01–06、docs/pool.md、ADDITION-DIFF.md、ADDITION-TWO.md；不變更既有程式及資料格式。
+本版只負責分類與建議歸檔，尚未接入 CLI、Hooks 或 Dream Mode。適用於使用者授權的普通商務、產品、研究與工作文件。依據原始規格 01–06、docs/pool.md、ADDITION-DIFF.md、ADDITION-TWO.md；不變更既有程式及資料格式。
 
 ## 分類原則
 

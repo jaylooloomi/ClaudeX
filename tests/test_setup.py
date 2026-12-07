@@ -248,7 +248,7 @@ class FlowTest(Sandbox):
         self.assertTrue(Path(result["plan_file"]).is_relative_to(self.root / "install"))
         self.assertEqual((plan["mode"], plan["pool"]["mode"]), ("install", "init"))
         self.assertEqual(plan["adapter"]["code_version"], "2.1.309")
-        self.assertEqual(plan["adapter"]["mcp_scope"], "user")
+        self.assertNotIn("mcp_scope", plan["adapter"])  # decision F: no MCP registration
         self.assertEqual(plan["adapter"]["distill_mode"], "scheduled")
         self.assertEqual(plan["adapter"]["allowlist"], [{"root": str(self.project.resolve()), "scope": "project:my-app"}])
         items = {item["name"]: item for item in plan["skill"]["items"]}

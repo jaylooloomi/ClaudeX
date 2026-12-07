@@ -701,7 +701,8 @@ class HookStatusTest(SessionBase):
 
     def test_hook_status_reports_every_design_4_6_item_without_text(self):
         import test_inbox
-        self.write_config(log_dir=str(self.root / "hooks-log"), verified_version="2.1.309", mcp_scope="user",
+        self.write_config(log_dir=str(self.root / "hooks-log"), verified_version="2.1.309",
+                          agent_call={"plain": "py -m claudex"},
                           distiller={"exe": str(self.root / "missing" / "claude.exe"), "sha256": "0" * 64,
                                      "version": "2.1.322", "config_dir": str(self.root / "distiller")})
         self.log({"t": "2026-11-30T01:00:00Z", "event": "Stop", "run": "a1", "phase": "start", "mode": "capture"},
@@ -729,7 +730,7 @@ class HookStatusTest(SessionBase):
         repository.git(self.repo, "commit", "-qm", "Hand-made change")
         report = worker.hook_status(self.config_path, now=1000.0)
         self.assertEqual(report["config"], {"path": str(self.config_path), "mode": "capture",
-                                            "verified_version": "2.1.309", "mcp_scope": "user",
+                                            "verified_version": "2.1.309", "agent_call": {"plain": "py -m claudex"},
                                             "headless_human": False, "candidate_scope": "global"})
         self.assertEqual(report["allowlist"], self.config["allowlist"])
         self.assertEqual(report["runtime"], {"path": str(self.root / "runtime"), "receipt": False})

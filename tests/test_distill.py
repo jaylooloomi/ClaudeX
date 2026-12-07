@@ -240,6 +240,12 @@ class GateTest(unittest.TestCase):
         self.assertEqual(distill.gate("stop", distill.features([ask("Fix", "p1"), *self.edit()])), (False, "few-tools"))
         proposed = [*verified, *tool("mcp__claudex__propose", {"event_id": "e"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
+        # Decision F: the agent proposes through the CLI; a search through the same CLI is not a proposal.
+        cli = "'C:/u/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo 'D:/pool' {} --scope global --file 'x'"
+        proposed = [*verified, *tool("Bash", {"command": cli.format("propose")}, "p1")]
+        self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
+        searched = [*verified, *tool("Bash", {"command": cli.format("search")}, "p1")]
+        self.assertNotEqual(distill.gate("stop", distill.features(searched)), (False, "proposed"))
 
     def test_g1f_explicit_failure_is_an_outcome(self):
         """C-06 (2026-12-07): a failed verification, a reverted change or a given-up task yields a failure job."""

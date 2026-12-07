@@ -83,7 +83,7 @@ class AllowlistTests(unittest.TestCase):
             self.assertIsNone(hook._allowed(config, path))
             self.assertIsNone(worker._allowed(config, path))
 
-    def test_hooks_and_mcp_share_the_spares_rule(self):
+    def test_hooks_and_workers_share_the_spares_rule(self):
         from claudex import hook
         home = self.base / "home"
         spares = str(home / ".claude" / "spares")

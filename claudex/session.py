@@ -1,5 +1,5 @@
-"""Per-call project resolution and the allowlist rule shared by hooks, the worker and MCP (design 3.2, 3.10).
-Hooks and the worker act only inside the allowlist; MCP reads global in every folder (owner decision D)."""
+"""Per-call project resolution and the allowlist rule shared by hooks and the worker (design 3.2, 3.10).
+Hooks and the worker act only inside the allowlist; the hook's auto-recall reads global in every folder (decision F)."""
 import json
 import os
 from pathlib import Path
@@ -179,7 +179,7 @@ def current_id(env=None, *, sessions=None, processes=None, pid=None, home=None):
 
 
 def project_dir(env=None, *, sessions=None, processes=None, pid=None, home=None):
-    """Resolve the current project for one MCP call (design 3.10); call it again on every call.
+    """Resolve the current project for one call (design 3.10); call it again on every call.
 
     Returns (path, step). path is normcase(realpath()) of the project, or None when unresolved; step names
     the source that decided: "session" (CLAUDE_CODE_SESSION_ID matched a record's sessionId), "ancestor"
@@ -201,7 +201,7 @@ def project_dir(env=None, *, sessions=None, processes=None, pid=None, home=None)
 
 
 def visible_scopes(allowlist, env=None, **sources):
-    """Scopes one MCP call may read: global plus the allowlisted project's scope; global alone in any other folder,
+    """Scopes one call may read: global plus the allowlisted project's scope; global alone in any other folder,
     a spare or an unresolved one (owner decision D, 2026-12-06)."""
     path, _ = project_dir(env, **sources)
     entry = allowed(path, allowlist) if path else None

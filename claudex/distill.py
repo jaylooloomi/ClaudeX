@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from . import layout, mcp, pool
+from . import layout, pool, schema
 from .session import print_run, within as inside  # design 3.2 and 3.6 tests, shared with hooks and MCP
 
 
@@ -136,7 +136,10 @@ ABANDON = re.compile(r"\b(?:abandon(?:ed|ing)?\b|gave up\b|giving up\b|could(?: 
                      r"|unable to (?:complete|finish|fix)\b|revert(?:ed|ing) (?:the|my|all|these) changes?\b)"
                      r"|放棄|無法完成|沒能完成|未能完成|沒辦法完成|做不到|已還原(?:修改|變更)|撤回(?:修改|變更)", re.I)
 DECISION = re.compile(r"決定|決策|改用|採用|取捨|定案|\b(?:decided|decision|go with|instead of|trade-?off|chose)\b", re.I)
+# The agent already proposed in this session: through the CLI (decision F, 2026-12-08), or through the MCP propose
+# tool in transcripts written before it was removed.
 PROPOSE = re.compile(r"mcp__.*claudex.*__propose\Z")
+CLI_PROPOSE = re.compile(r"-m\s+claudex\b[^\n|;&]*\spropose(?:\s|$)")
 INTERRUPTED = "[Request interrupted by user"
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 REMINDER = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
@@ -358,7 +361,8 @@ def features(records, patterns=None, headless=False):
                 done = len(tasks) >= created and all(s == "completed" for s in tasks.values())
             found["asked"] |= name == "AskUserQuestion"
             found["planned"] |= name == "ExitPlanMode"
-            found["proposed"] |= isinstance(name, str) and bool(PROPOSE.match(name))
+            found["proposed"] |= isinstance(name, str) and bool(PROPOSE.match(name)) or (
+                name in SHELLS and isinstance(args.get("command"), str) and bool(CLI_PROPOSE.search(args["command"])))
             if done and changed:
                 found["verified"], verified_at = True, step
     # C-06: explicit failure signals, text-free: a verification whose last run failed, a change thrown away with
@@ -926,5 +930,5 @@ def proposal(item, job, n, scope, facts, base=None, event_scope=None):
     if item["target_id"]:
         args["base"] = base
     pool.promotable(pool.validate(entry))
-    mcp.validate_args(args, mcp.TOOLS["propose"]["inputSchema"])
+    schema.validate_args(args, schema.PROPOSE)
     return args
