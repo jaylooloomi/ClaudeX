@@ -1,6 +1,6 @@
 # 教學：真實 Goal 驗收（G-01～G-08）
 
-這份教學只要你**說白話、選資料夾**。所有指令都由 Claude 執行；需要改設定時，Claude 會先用白話告訴你會改什麼，你說「好」才做（[擁有者決定 E](owner-decisions-2026-12-06.md)）。
+這份教學只要你**說白話、選資料夾**。所有指令都由 Claude 執行；需要改設定時，Claude 會先用一兩句白話告訴你會改什麼，附一個四個字母的代碼；你在對話框打「同意 代碼」（例如「同意 K7QM」）它才做。只說「好」不算（[擁有者決定 E](owner-decisions-2026-12-06.md)、[在對話中同意擁有者指令](pool.md#owner-approvals)）。
 
 - 驗收全部在另一個 **Goal 驗收庫** `D:\claudex-goal\pool` 做，正式記憶庫 `D:\claudex-m1\pool` 不動（[12/07 條件 4](owner-decisions-2026-12-07.md)）。
 - 合成測試已經跑過，但那不算真人實測。這裡做的是真的。
@@ -148,7 +148,7 @@ Claude 給你看待審卡片之前，會先說它用的是哪個庫。**不是 `
 
 說：「**Goal 驗收做完了，幫我把設定改回來，並確認正式庫沒被碰。**」
 
-Claude 會先用白話告訴你會移除哪些設定（只有 `D:\claudex-goal` 底下的和那 3 筆只給這些資料夾用的連線設定），你說「好」才移除。接著它會和 `before.txt` 比對：正式設定檔一樣、每個資料夾都連回正式庫、正式庫裡沒有 Goal 的經驗。`D:\claudex-goal` 整個留著當證據。
+Claude 會先用白話告訴你會移除哪些設定（只有 `D:\claudex-goal` 底下的和那 3 筆只給這些資料夾用的連線設定），並給一個代碼；你打「同意 代碼」它才移除（兩組設定各問一次）。接著它會和 `before.txt` 比對：正式設定檔一樣、每個資料夾都連回正式庫、正式庫裡沒有 Goal 的經驗。`D:\claudex-goal` 整個留著當證據。
 
 ## 遇到問題
 
@@ -166,18 +166,18 @@ Claude 會先用白話告訴你會移除哪些設定（只有 `D:\claudex-goal` 
 
 ## 附錄：給 Claude 的技術細節
 
-擁有者不用讀這一節。Claude 照這裡執行；只有擁有者能做的事（`init`、`adapter-apply`、`runtime-apply`、改 Goal 的 `hooks.json`），先用白話說明、擁有者在對話裡說「好」，再做（指令用 `env -u CLAUDECODE`）。**`decide`、`confirm`、`feedback` 絕不用 `env -u CLAUDECODE`**：那會被記成擁有者本人，可能讓信任等級被錯誤升級。
+擁有者不用讀這一節。Claude 照這裡執行；只有擁有者能做的事（`init`、`adapter-apply`、`runtime-apply`、Goal 的 `hooks-mode`）一律照 claudex-memory skill 的「擁有者同意」：先一兩句白話說明，跑 `owner-plan`（Goal 的動作帶 `--config $GCFG`，`owner-run` 也帶同一個），原樣轉告 `tell_owner`，擁有者親手打「同意 代碼」後才跑 `owner-run`。只說「好」不算。**絕不用 `env -u CLAUDECODE`**（任何指令都不用）：那會繞過防護，寫入也會被記成擁有者本人在終端機做的，可能讓信任等級被錯誤升級。
 
 變數：`PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"`；Goal 設定 `GCFG=D:/claudex-goal/home/claude-code/hooks.json`；Goal 範圍 `--scope global --scope project:goal-work --scope project:goal-g08`。
 
 **已完成的設定（照這個重建）**：
 
 1. 唯讀記下正式庫 HEAD、`status --short`、正式 `hooks.json` 與 `~/.claude/settings.json` 的 sha256、在 `D:/` 的 `claude.exe mcp get claudex`，寫入 `D:/claudex-goal/plans/before.txt`。
-2. `$PY -I -m claudex --repo D:/claudex-goal/pool init`、`--repo D:/claudex-goal/empty-pool init`（只限新的空資料夾；不要用 `acceptance/goal/run.py --keep`，它會混入合成條目）。
+2. `init` 兩個庫：`$PY -I -m claudex --repo D:/claudex-goal/pool owner-plan --json '{"action":"init"}'`，`empty-pool` 同樣，各自讓擁有者同意後 `owner-run`（只限新的空資料夾；不要用 `acceptance/goal/run.py --keep`，它會混入合成條目）。
 3. 在 `work`、`g08-claudex`、`g08-control` 寫 `CLAUDE.md`（只寫庫路徑、`--repo`／`--config` 規則、`propose` 用 `scope: global`、不碰 `D:/claudex-m1`、不同步；不寫任何任務做法）。
 4. `plans/goal.json`：`host: claude-code`、`config: D:/claudex-goal/work/.claude/settings.json`、allowlist `work`→`project:goal-work`、`g08-claudex`→`project:goal-g08`、`mcp_scope: local`、`root: D:/claudex-goal/home`、`state: D:/claudex-goal/home/restore`、`distill_mode: scheduled`。`plans/control.json`：`g08-control`→`project:goal-control`、`root: D:/claudex-goal/home-control`、`state: .../home-control/restore`、`read_only: true`。**`root`、`state` 一定要寫**，省略會用到正式的 `%USERPROFILE%\.claudex`。
-5. `adapter-plan --file`（goal 用 `--repo D:/claudex-goal/pool`，control 用 `empty-pool`）。檢查：只有 MCP 項目在 `C:\Users\User\.claude.json#local:D:/claudex-goal/...`（goal 兩筆、control 一筆），其他目的地全在 `D:/claudex-goal`。加上 `plan_id` 存成 `*-apply.json`，擁有者同意後 `adapter-apply`。
-6. 在 `work` 開一次會話（`claude -p` 也可以）後，`$PY -I -m claudex --config $GCFG hook-status` 要有 `SessionStart`、`UserPromptSubmit`。再把 `$GCFG` 最外層 `mode` 從 `probe` 改成 `capture`（`distiller.mode` 不動），重跑預覽，不是全部 `satisfied` 就換新 `plan_id` 再套用一次。
+5. `adapter-plan --file`（goal 用 `--repo D:/claudex-goal/pool`，control 用 `empty-pool`）。檢查：只有 MCP 項目在 `C:\Users\User\.claude.json#local:D:/claudex-goal/...`（goal 兩筆、control 一筆），其他目的地全在 `D:/claudex-goal`。加上 `plan_id` 存成 `*-apply.json`，用 `owner-plan --json '{"action":"adapter-apply","file":"D:/claudex-goal/plans/goal-apply.json"}'`（control 用 `control-apply.json` 與 `empty-pool`）請擁有者同意，再 `owner-run`。
+6. 在 `work` 開一次會話（`claude -p` 也可以）後，`$PY -I -m claudex --config $GCFG hook-status` 要有 `SessionStart`、`UserPromptSubmit`。再用 `$PY -I -m claudex --config $GCFG owner-plan --json '{"action":"hooks-mode","args":{"mode":"capture"}}'` 請擁有者同意，`owner-run --config $GCFG` 把最外層 `mode` 從 `probe` 改成 `capture`（`distiller.mode` 不動；不要手改 `hooks.json`），重跑預覽，不是全部 `satisfied` 就換新 `plan_id` 再照上面請擁有者同意套用一次。
 7. 每個 Goal 資料夾跑 `claude.exe mcp get claudex`：`work`、`g08-claudex` 是 Local config、`--repo D:\claudex-goal\pool`；`g08-control` 是 `empty-pool` 加 `--read-only`。顯示正式庫就停下，記「受阻：本機範圍未優先」。
 
 **每個 Goal 會話開頭**：先跑 `claude.exe mcp get claudex`，只有指向 Goal 驗收庫（對照組是空庫）才繼續。Claude Code 每個資料夾也有自己的自動記憶；G-05、G-08 只認 claudex `search`／`get` 的呼叫。
@@ -200,4 +200,5 @@ Claude 會先用白話告訴你會移除哪些設定（只有 `D:\claudex-goal` 
 
 **紀錄**：寫 `acceptance/goal/runs/real-host-<日期>-G-0X.json`，欄位照 `run.py` 的紀錄，另加 `reviewed: false`；固定 `kind: "goal-acceptance"`、`evidence_level: "real-host"`、`real_host: true`、`v1_complete: false`。記宿主與版本、會話 ID、台北時間、Goal 庫 commit、條目 ID、`basis`、`trust`、查詢結果、介入／重工／重教次數（G-08 另有碼表時間與 `g08-plan.md` 的 sha256）、未測與受阻的原因。對話原文不進 repo，只記本機路徑。不寫自評的通過與否。審查後才把 `reviewed` 和審查員的結論寫進紀錄，再更新 `goal-acceptance.csv`、`requirements.csv`；GOAL 列只對審查通過的案例往上調，合成通過或擁有者自己做完都不算。
 
-**改回來**：在 `goal.json`、`control.json` 加 `"remove": true` 另存，`adapter-plan` 預覽（只能移除 `D:/claudex-goal` 的 hooks、`CLAUDE.md` 的 ClaudeX 區塊和本機範圍的 `claudex`），用白話告訴擁有者，同意後 `adapter-apply`。再和 `before.txt` 比對：兩個 sha256 相同；`D:/` 和三個 Goal 資料夾的 `mcp get claudex` 都是使用者範圍、正式庫；正式庫 `status --short` 空；`before..HEAD` 沒有 Goal 的 ID。Goal 驗收庫沒有遠端，不要替它設定遠端。
+**改回來**：在 `goal.json`、`control.json` 加 `"remove": true` 另存，`adapter-plan` 預覽（只能移除 `D:/claudex-goal` 的 hooks、`CLAUDE.md` 的 ClaudeX 區塊和本機範圍的 `claudex`），用白話告訴擁有者，再照上面的 `owner-plan`／`owner-run` 讓擁有者打「同意 代碼」後 `adapter-apply`。
+再和 `before.txt` 比對：兩個 sha256 相同；`D:/` 和三個 Goal 資料夾的 `mcp get claudex` 都是使用者範圍、正式庫；正式庫 `status --short` 空；`before..HEAD` 沒有 Goal 的 ID。Goal 驗收庫沒有遠端，不要替它設定遠端。

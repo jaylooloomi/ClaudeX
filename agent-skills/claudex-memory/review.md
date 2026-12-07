@@ -43,7 +43,7 @@
 - 回 `stale`：卡片在顯示後變了，或有卡片比擁有者那句話新。重新從第 1 節開始，再請擁有者打一次。
 - 部分成功時，可以修好原因後重跑第 1 節再執行 `decide`：第一次執行就固定了每個編號對應的卡片，編號不會跑到別張卡片。
 - 回「no owner decision is recorded」：hook 沒有記到（例如那句話夾了其他內容，或是在別的會話打的）。請擁有者照格式再打一次。
-- 回「not one the owner typed」或「cannot be identified」：照實告訴擁有者，不要繞過。改用第 4 節的 PowerShell。
+- 回「not one the owner typed」或「cannot be identified」：照實告訴擁有者，不要繞過。請擁有者在這台電腦 Claude app 的 Code 分頁開新對話再審一次；擁有者主動說要自己在終端機審查時才用第 4 節。
 - 套用後的新 commit 會在背景推送，結果的 `push` 說明狀態（見 [sync.md](sync.md)）。
 
 ## 2.5 確認暫定條目（轉正）
@@ -60,7 +60,7 @@
 
 - 確認後的層級是 `confirmed`：擁有者的規則，不代表方法已實證；要升 `verified` 只能靠實際使用的結果：擁有者自己在終端機送的回饋，或驗證者收據；Agent 的回報不算。
 - 對卡片打「確認」、對條目打「核准」都回 `error`；條目在擁有者打字之後才改過時回 `stale`，重新顯示再問。
-- 你不能自己確認：`confirm` 只在擁有者的 PowerShell 區塊或 `decide` 裡出現。
+- 你不能自己確認：`confirm` 只來自擁有者自己在終端機的操作，或 `decide` 套用擁有者親手打的「確認 N」。
 
 ## 3. 套用之後
 
@@ -70,11 +70,12 @@
 
 ## 4. 擁有者想自己在終端機審查時
 
-擁有者說「我自己審」或 `decide` 無法使用時，給這一行，由擁有者在 PowerShell 執行（每筆顯示一張卡片，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束；要用 PowerShell 或命令提示字元，Git Bash 不行）：
+只在擁有者主動說「我想自己在終端機審查」時才給，平常一律在對話裡審（第 2 節）。請擁有者從開始功能表開「命令提示字元」（搜尋 `cmd`；不要用 PowerShell，Git Bash 也不行，它不是真正的主控台），貼上這一行（每筆顯示一張卡片，按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）：
 
-```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
+```bat
+"%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
 ```
+
 
 ## 以前的每日按鈕
 

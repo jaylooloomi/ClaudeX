@@ -1,5 +1,7 @@
 # ClaudeX Agent Skills 最終提案（第一批：手動複製安裝）
 
+> **2026-12-08 更新**：下文的「交給擁有者一行 PowerShell」交接格式已停用（擁有者決定 E 再確認：擁有者不用 PowerShell）。現在 Agent 自己做匯入、推送、停用、撤銷、還原；待審卡片由擁有者在對話打字、Agent 以 `decide` 套用；設遠端、安裝、升級等擁有者指令由 Agent 用 `owner-plan` 白話說明並給代碼，擁有者打「同意 代碼」後 Agent 以 `owner-run` 執行（[在對話中同意擁有者指令](pool.md#owner-approvals)）。skill 也改由 Claude 安裝。只有找不到對話紀錄、或擁有者主動要在終端機審查時，才給一行「命令提示字元」指令。現行做法以 `agent-skills/claudex-memory/SKILL.md` 為準；本文保留作設計紀錄。
+
 ## 1. 設計原則（站在使用者角度）
 
 使用者不用記 skill 名稱，也不用懂 `--repo`、`--scope`、JSON 或 Git，只要用平常的話說出想做的事。例如「記下來」「同步記憶」「有什麼待審」「上次怎麼做的」「ClaudeX 有在跑嗎」。

@@ -21,20 +21,16 @@ ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話
 
 你不需要開 PowerShell，也不用記任何指令。安裝、升級和第一次設定 GitHub 遠端這類只有你能做的事，Claude 會用一句話說明要改什麼並附一個四個字母的代碼，你在對話框打「同意 代碼」（例如「同意 K7QM」）它才執行；只說「好」不算（[在對話中同意擁有者指令](docs/pool.md#owner-approvals)）。
 
-卡住時對 Claude 說「ClaudeX 有在跑嗎」，或自己跑下面這行看狀態，各欄位的意思見[試用教學第 7 步](#trial)：
-
-```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
-```
+卡住時對 Claude 說「ClaudeX 有在跑嗎」，它會跑 `hook-status` 給你一行結論和下一步；各欄位的意思見[試用教學第 7 步](#trial)。
 
 <a id="skill"></a>
 
 ### 讓 Claude 幫你操作（claudex-memory skill）
 
-裝上 skill 之後，上面的指令都不用自己組，直接用平常的話跟 Claude 說。在一般 PowerShell 貼這一行安裝（只做一次；`D:\ClaudeX` 換成你 clone 的資料夾）：
+裝上 skill 之後，指令都不用自己組，直接用平常的話跟 Claude 說。安裝也是用說的（只做一次）：對 Claude 說「把 D:\ClaudeX\agent-skills\claudex-memory 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這行，Claude Code 可能先問你要不要允許：
 
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-memory" | Out-Null; Copy-Item D:\ClaudeX\agent-skills\claudex-memory\* "$env:USERPROFILE\.claude\skills\claudex-memory\" -Recurse -Force
+```bash
+mkdir -p "$USERPROFILE/.claude/skills/claudex-memory" && cp -R D:/ClaudeX/agent-skills/claudex-memory/. "$USERPROFILE/.claude/skills/claudex-memory/"
 ```
 
 裝完開新會話就能用：
@@ -44,7 +40,7 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\claudex-mem
 | 「記下來」「把這段對話記進記憶」 | 整理成 1–3 筆經驗送出，大多直接生效，不用你做任何事 |
 | 「把以前的對話沉澱成經驗」 | 列出你以前的對話讓你挑，讀完整理成 2–5 筆經驗送出 |
 | 「有什麼待審」「審查」 | 只列出命中審查關卡的幾筆，編號說明並給建議；你打「第 1 筆核准，第 2 筆退回」，它再套用。暫定條目接在後面編號，你打「確認 3」就轉成你的規則 |
-| 「同步記憶」 | 生效後本來就會自動推送；它會檢查推送狀態，必要時替你推一次。第一次會先帶你設好私有遠端（這一步要你貼一行） |
+| 「同步記憶」 | 生效後本來就會自動推送；它會檢查推送狀態，必要時替你推一次。第一次會先帶你設好私有遠端（它說明要改什麼並給代碼，你打「同意 代碼」） |
 | 「上次怎麼做的」「記憶裡有沒有…」 | 直接回答，附條目 ID 和版本；查不到就說沒有 |
 | 「ClaudeX 有在跑嗎」「停用這條」「剛剛那條不要」「回到上週那版」 | 檢查狀態給一行結論；停用、撤銷照你的話做，整個記憶庫回到舊版前會先讓你確認 |
 
@@ -54,21 +50,21 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 **依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證（由你自己回報或驗證者收據；Claude 自報的結果只能標有爭議，不會升級）。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
 
-匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級仍由你貼上執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後重貼一次安裝那一行即可。
+匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級要你同意：Claude 用一兩句白話說明並給代碼，你打「同意 代碼」它才執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後對 Claude 說「重新安裝 claudex-memory skill」即可。
 
 <a id="trial"></a>
 
 ## 試用教學（Claude Code）
 
-已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被自動擷取。ClaudeX 是全域的：其他資料夾、以前的對話也能查詢與沉澱 `global` 經驗（見[在任何資料夾使用 ClaudeX](docs/usage.md#any-folder)）。一個人只用一個記憶庫，工作與生活用範圍區分。
+已依[安裝指南](docs/install.md)裝好之後，照下面七步試用。你只要說話和打字；指令由 Claude 在它的 Bash 執行，寫在這裡是給 Claude 和想核對的人看。以下 `<python>` 是 `%USERPROFILE%\.claudex\runtime\Scripts\python.exe`，`<pool>` 是你的記憶庫資料夾，`<project>` 是允許清單裡的專案資料夾。只有允許清單裡的專案會被自動擷取。ClaudeX 是全域的：其他資料夾、以前的對話也能查詢與沉澱 `global` 經驗（見[在任何資料夾使用 ClaudeX](docs/usage.md#any-folder)）。一個人只用一個記憶庫，工作與生活用範圍區分。
 
-**1. 確認狀態**（從開始功能表開一般 PowerShell，不要用 Claude 裡的終端機）
+**1. 確認狀態**：對 Claude 說「ClaudeX 有在跑嗎」，它會執行：
 
-```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex hook-status
+```bash
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
 ```
 
-要看到：`config.mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`config.mode` 還是 `probe` 時什麼都不會保存，見安裝指南的[第 6 步](docs/install.md#capture)。
+要看到：`config.mode` 為 `capture`、`pool.available` 為 `true`、`distiller` 為 `{"mode": "scheduled", "login": "not-needed"}`。`config.mode` 還是 `probe` 時什麼都不會保存：說「把 ClaudeX 改成擷取模式」，Claude 說明並給代碼，你打「同意 代碼」（見安裝指南的[第 6 步](docs/install.md#capture)）。
 
 **2. 開會話**：在 Claude app 的 Code 分頁開新會話，資料夾選 `<project>`。
 
@@ -86,13 +82,8 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 **5. 審查待審的幾筆**：在 Claude 對話裡說「有什麼待審」。Claude 只列出命中審查關卡的候選（像密鑰、個資或指令；和既有衝突；外部來源），每筆編號並給建議。你直接打字決定，例如「第 1 筆核准，第 2 筆退回」或「全部核准」，Claude 再執行 `decide` 套用。系統只接受你在這個會話親手打的決定，打字後 10 分鐘內有效。沒有待審就不用做任何事。
 
-想自己在終端機審查時，從開始功能表開 PowerShell（Git Bash 不行），逐筆按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束：
+在對話裡審查就夠了，不需要終端機。真的想在終端機逐筆審查（按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）時，跟 Claude 說「我想自己在終端機審查」，它會給你一行在「命令提示字元」（不是 PowerShell，也不是 Git Bash）執行的指令，見 claudex-memory skill 的 review.md 第 4 節。
 
-```powershell
-& "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> review
-```
-
-`--scope` 要列出允許清單的每個 `project:<名稱>`，有幾個就加幾個；不加只看得到 `global` 的候選。
 
 **6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
 

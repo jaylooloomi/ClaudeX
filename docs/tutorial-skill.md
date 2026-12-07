@@ -1,6 +1,6 @@
 # 教學：把以前的對話沉澱成經驗，再推上 GitHub
 
-這份教學帶你走一次完整流程：在任何一個對話視窗請 Claude 把你以前的對話整理成經驗，經驗直接生效並自動推到 GitHub 私有庫，最後在 GitHub 上看到更新。全程你只需要「說話」，不用開 PowerShell（[擁有者決定 E](owner-decisions-2026-12-06.md)）。
+這份教學帶你走一次完整流程：在任何一個對話視窗請 Claude 把你以前的對話整理成經驗，經驗直接生效並自動推到 GitHub 私有庫，最後在 GitHub 上看到更新。全程你只需要「說話」，不用開 PowerShell 或任何終端機（[擁有者決定 E](owner-decisions-2026-12-06.md)）。偶爾有只有你能同意的設定（例如第一次設定 GitHub 遠端），Claude 會用一兩句白話說明要改什麼並給一個四個字母的代碼，你打「同意 代碼」它才做（[在對話中同意擁有者指令](pool.md#owner-approvals)）。
 
 ## 已經幫你準備好的
 
@@ -95,5 +95,6 @@ Claude 不會把暫定的推論當事實直接執行；只想要正式規則時�
 | Claude 沒有照 skill 做（例如自己組指令、問你 `--repo`） | 說「用 claudex-memory skill」；或確認是新開的會話 |
 | 這個對話裡找不到 ClaudeX 的工具 | 對話比 ClaudeX 安裝得早；開新對話或重新啟動 Claude Code。這次 Claude 會改用命令列，一樣能查與送 |
 | 打了「第 1 筆核准」，Claude 說沒有記到 | 那句要只有編號和動作；照格式再打一次 |
-| 推送一直是 `offline` | 多半是網路或 GitHub 登入；在 PowerShell 跑一次 `git ls-remote https://github.com/jaylooloomi/claudex-pool.git` 讓登入視窗出現，再說「同步記憶」 |
+| 推送一直是 `offline` 或推送失敗 | 先確認網路。網路正常卻一直失敗，多半是 GitHub 登入：對 Claude 說「推送一直失敗，幫我改用 token 登入」。它會請你自己在 Windows 的「編輯您帳戶的環境變數」視窗設好 `GithubSelfToken`（token 不要貼進對話），再說明要改的遠端設定並給代碼，你打「同意 代碼」即可 |
+
 | 整理出的經驗只屬於別的專案 | 通用的經驗記成 `global`；只屬於那個專案的，Claude 會記在那個專案的範圍，只在那個專案查得到 |

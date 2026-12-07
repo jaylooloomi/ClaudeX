@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`confirm`、`feedback-revert` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），以及擁有者在對話裡打「同意 代碼」後才執行擁有者指令的 `owner-plan`、`owner-run`（見[在對話中同意擁有者指令](#owner-approvals)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`、`confirm`）在 Claude Code 裡由擁有者在對話打字、Agent 以 `decide` 套用；`authorize`、`feedback-revert` 等擁有者指令由擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行；擁有者自己在一般終端機執行也可以。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），以及擁有者在對話裡打「同意 代碼」後才執行擁有者指令的 `owner-plan`、`owner-run`（見[在對話中同意擁有者指令](#owner-approvals)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -250,7 +250,8 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
    - hook 已安裝且在 capture 模式時，UserPromptSubmit 也把同意記在 `owner-approvals/ledger-<會話雜湊>.json`（只有提示 ID、對話紀錄路徑、時間、代碼，不存文字，一天後清除）；有這筆紀錄就必須和對話紀錄是同一則提示。
 4. 通過後先把請求移到 `used/`（只能用一次），再在同一個程序裡照擁有者 CLI 的方式執行，通道是 `owner-prompt`；指令自己產生的 commit 照原本的種類記錄。結果不論成敗都在 `owner-approvals/audit.jsonl` 加一行：時間、代碼、指令、摘要值、提示 ID、會話雜湊、hook 紀錄是否吻合、結果。
 
-**找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用。找不到時拒絕，並給出等效的終端機指令，只有這時才請擁有者自己在終端機執行。
+**找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用；第一次 `runtime-apply` 時執行環境還不存在，Agent 在 clone 的資料夾用系統 Python 執行 `python -m claudex owner-plan`／`owner-run`（不加 `-I`，見[安裝指南](install.md)第 2 步）。找不到時拒絕，並給出等效的終端機指令。這時 Agent 先請擁有者在同一台電腦的 Code 分頁開新對話再試；仍找不到、而且擁有者說要自己做時，才給一行在「命令提示字元」執行的指令（不用 PowerShell）。
+
 
 **可以這樣同意的指令**：`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、`layout-migrate`（只限帶 `digest` 的套用）、`reindex`，以及新的 `hooks-mode {"mode": "probe"|"capture"}`（切換 `hooks.json` 的模式，其他欄位不動；不必再手改 `hooks.json`）。不包括：`approve`、`return`、`reject`、`review`、`confirm`、`rebase`（待審卡片用 `decide`，它會核對擁有者看到的卡片）；CLI 的 `propose`（Agent 本來就用 MCP `propose`、`import` 或 `inbox/` 提名，以擁有者身分提名會讓候選冒充擁有者）；`distiller-login`（要擁有者在互動的 claude 視窗登入，Bash 工具裡做不到）；`distiller-check`（會花費 `claude -p` 呼叫，仍由擁有者決定何時跑）。
 

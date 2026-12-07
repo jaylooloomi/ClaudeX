@@ -2,14 +2,14 @@
 
 使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「換電腦前先備份」「先把記憶拉下來」時照這份做。
 
-先跟使用者說清楚：**commit 在生效時已經自動做了**（每次生效或核准都會在本機記憶庫產生 commit）。設了私有遠端之後，**推送也是自動的**（擁有者決定 E）：生效後會在背景推上去，不用使用者操作。同步只在第一次設定遠端、背景推送失敗，或要從遠端拉回來時才需要。都由你執行，不用擁有者開 PowerShell；第一次設定遠端也只要擁有者在對話裡打「同意 代碼」。
+先跟使用者說清楚：**commit 在生效時已經自動做了**（每次生效或核准都會在本機記憶庫產生 commit）。設了私有遠端之後，**推送也是自動的**（擁有者決定 E）：生效後會在背景推上去，不用使用者操作。同步只在第一次設定遠端、背景推送失敗，或要從遠端拉回來時才需要。都由你執行，擁有者不用開 PowerShell 或任何終端機；第一次設定遠端也只要擁有者在對話裡打「同意 代碼」。
 
 ## 0. 先看背景推送的狀態
 
 照 SKILL.md 的「自動取值」跑 `hook-status`，看 `push`：
 
 - `due` 是 `false`：沒有待推的 commit。若 `status` 的 `remote` 有值，已經推上去了。
-- `due` 是 `true`：還有 commit 等著推，`at` 是從何時開始。直接替使用者推一次，不用 PowerShell：
+- `due` 是 `true`：還有 commit 等著推，`at` 是從何時開始。直接替使用者推一次：
 
   ```bash
   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> sync-due
@@ -18,7 +18,7 @@
   - 回 `synchronized`：說「已推上 GitHub @<version 前 7 碼>」。
   - 回 `queued` 或 `waiting`（`code` 是 `offline`、`push-failed`、`remote-moved`，或 `waiting` 時沒有 `code`）：commit 都還在本機，之後會自動重試。說「已存在本機，稍後自動推送」。
     - `offline`：連不上遠端，請使用者確認網路。
-    - `push-failed`：多半是 GitHub 登入；請擁有者在一般 PowerShell 跑一次 `git push`，讓 Git 認證視窗出現。
+    - `push-failed`：多半是 GitHub 登入。不要叫擁有者開終端機跑 `git push`；改用 token 環境變數（第 5 節）。
     - `remote-moved`：遠端在推送時剛好變了，之後會自動重試。
   - 回 `held`，`code` 是 `merge-conflict`：遠端有相關的變更，要擁有者決定。照第 3 節跑一次 `sync` 拿到錯誤原文，照第 4 節說明，不要自己改檔或重試。其他 `held` 代碼（`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`）也一樣照實說明，交給擁有者處理。
   - 回 `local-only`：沒有設遠端，走第 2 節。
@@ -61,10 +61,12 @@
    "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex owner-run --json '{"code":"<代碼>"}'
    ```
 
-   `owner-run` 回「transcript cannot be found」時才改給擁有者這一行 PowerShell（設遠端，成功才接著第一次推送）：
+   跟擁有者說的話例如：「接下來要把記憶庫的備份位置設成你剛建的私有 GitHub 庫，之後新的記憶都會自動推上去。」然後原樣轉告 `tell_owner`。
 
-   ```powershell
-   $py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"; & $py -I -m claudex --repo <pool> remote-set --file D:/claudex-install/remote.json; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m claudex --repo <pool> sync --file - }
+   `owner-plan`／`owner-run` 回「transcript cannot be found」時，先照 SKILL.md 的「找不到對話紀錄時」請擁有者開新對話再試。仍然不行、而且擁有者說要自己做時，先用 Write 工具寫好 `D:/claudex-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`），再給這一行，請擁有者在「命令提示字元」（不是 PowerShell）貼上（設遠端，成功才接著第一次推送）：
+
+   ```bat
+   "%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> remote-set --file D:/claudex-install/remote.json && "%USERPROFILE%\.claudex\runtime\Scripts\python.exe" -I -m claudex --repo <pool> sync --file D:/claudex-install/push.json
    ```
 
    應該會看到：先印出含 `"changed": true` 的結果，再印出 `"status": "synchronized"`。
@@ -102,7 +104,27 @@
 - 否則照錯誤原文說明，並告訴擁有者本機 commit 都還在：
   - `no approved remote`：還沒設遠端，走第 2 節。
   - `a push requires the exact approved remote as expected_remote`：網址和已核准的不同，重新取值再給。
-  - `git push failed`：多半是離線或 GitHub 登入；請擁有者確認網路，或在一般 PowerShell 跑一次 `git push` 讓 Git 認證視窗出現。
+  - `git push failed`：多半是離線或 GitHub 登入；請擁有者確認網路。是登入問題時改用 token 環境變數（第 5 節），不要叫擁有者開終端機。
   - `merge conflict needs review`：兩台電腦改了同一個主題檔，照錯誤裡的 commit 說明，請擁有者決定。
   - `different memory identity`：遠端是另一個記憶庫，不要推。
 - `sync` 只會回三種成功狀態：`synchronized`（一致）、`local-ahead`（沒要求推送，本機領先）、`local-only`（沒有遠端）。
+
+## 5. GitHub 登入失敗：改用 token 環境變數
+
+推送因為 GitHub 登入失敗時（`push-failed`、`git push failed`，或 `hook-status` 的 `push.error` 提到認證），改讓 ClaudeX 從環境變數讀 token，不靠 Windows 的認證視窗：
+
+1. 請擁有者**自己**設定環境變數（不要貼進對話）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token；按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在「使用者變數」按「新增」，名稱填 `GithubSelfToken`，值貼上 token，按「確定」兩次；然後完全關掉 Claude app 再打開，回到對話說「好了」。
+2. 新對話裡確認變數看得到，但不印出值：
+
+   ```bash
+   [ -n "$GithubSelfToken" ] && echo set || echo missing
+   ```
+
+3. 照第 2 節第 3 到 5 步重做一次遠端設定，只是預覽多帶 `"token_env":"GithubSelfToken"`（遠端網址不變）：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> remote-preview --json '{"remote":"<remote>","branch":"main","token_env":"GithubSelfToken"}'
+   ```
+
+   `owner-plan` 的說明會寫「用環境變數 GithubSelfToken 裡的 token 登入（只記名稱，不記 token）」。擁有者打「同意 代碼」、`owner-run` 成功後，照第 3 節推送一次；`status` 的 `remote` 應有 `"token_env_set": true`。
+

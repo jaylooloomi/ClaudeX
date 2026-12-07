@@ -22,8 +22,9 @@ FLAGS_ALONE = {"--read-only"}
 # These read or write candidates in the allowed scopes. Decision A puts most entries in global, and outside the
 # allowlist global is the only scope, so every example must carry global; project scopes are added when there are any.
 SCOPED = {"review-plan", "preview", "pending", "review", "import", "settle", "disable", "undo"}
-# Agent-run examples are bash blocks; blocks the owner pastes are powershell or bat.
-OWNER_BLOCKS = {"powershell", "bat"}
+# Agent-run examples are bash blocks. Owner decision E (reaffirmed 2026-12-08): the owner does not use PowerShell, so the
+# rare blocks the owner pastes (only when the owner asks for the terminal) are Command Prompt (bat) lines.
+OWNER_BLOCKS = {"bat"}
 
 
 def skill_files():
@@ -35,11 +36,11 @@ def commands(text):
     for lang, body in FENCE.findall(text):
         for line in body.splitlines():
             for chunk in line.split("-m claudex")[1:]:
-                lexer = shlex.shlex(chunk, posix=True, punctuation_chars=";|")
+                lexer = shlex.shlex(chunk, posix=True, punctuation_chars=";|&")
                 lexer.whitespace_split = True
                 tokens = []
                 for token in lexer:
-                    if token in {";", "|"} or token.startswith("}"):
+                    if token in {";", "|", "&", "&&"} or token.startswith("}"):
                         break
                     tokens.append(token)
                 values, action, i = {}, None, 0
@@ -125,8 +126,8 @@ class AgentSkillTest(unittest.TestCase):
                  for lang, action, _, _ in commands(path.read_text(encoding="utf-8"))]
         owner = {action for lang, action in found if lang in OWNER_BLOCKS}
         agent = {action for lang, action in found if lang == "bash"}
-        # Owner decision E: the owner pastes PowerShell only to set the remote the first time (with its first push),
-        # or for the terminal review kept as a fallback when decide cannot be used.
+        # Owner decision E: the owner pastes a Command Prompt line only when the chat approval cannot find this
+        # session's transcript (the first remote with its first push), or for the terminal review the owner asks for.
         self.assertIn("remote-set", owner)
         self.assertLessEqual(owner, {"remote-set", "sync", "review"})
         # Everything else the agent runs itself, gated candidates included through decide.
