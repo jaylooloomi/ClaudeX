@@ -384,8 +384,12 @@ def _isolated_module(command):
 
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd")
 HOOK_MODULE = "-m neuron_hands.hook"
+# Installs made before the 2026-12-08 rename (product ClaudeX, package claudex): their hook groups, allow rules and
+# CLAUDE.md blocks are recognized as this product's own, so an update replaces them with the new names.
+LEGACY_HOOK_MODULE = "-m claudex.hook"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-GUIDE_BLOCK = re.compile(r"(?s)<!-- Agents Neuron Hands begin -->.*?<!-- Agents Neuron Hands end -->")
+GUIDE_BLOCK = re.compile(r"(?s)<!-- (Agents Neuron Hands|ClaudeX) begin -->.*?<!-- \1 end -->")
+GUIDE_MARKERS = ("<!-- Agents Neuron Hands ", "<!-- ClaudeX ")
 READY = ("ready", "upgrade", "satisfied")
 CREATE_NO_WINDOW = 0x08000000
 
@@ -496,7 +500,14 @@ def _bash_ok(bash, command):
 
 def _managed(group):
     return isinstance(group, dict) and isinstance(group.get("hooks"), list) and any(
-        isinstance(h, dict) and HOOK_MODULE in str(h.get("command", "")) for h in group["hooks"])
+        isinstance(h, dict) and any(m in str(h.get("command", "")) for m in (HOOK_MODULE, LEGACY_HOOK_MODULE))
+        for h in group["hooks"])
+
+
+def _legacy(groups):
+    """Every group holds only hooks of an install made before the rename (they start -m claudex.hook)."""
+    return bool(groups) and all(LEGACY_HOOK_MODULE in str(h.get("command", "")) for gs in groups.values()
+                                for g in gs for h in g["hooks"])
 
 
 def _hook_groups(obj):
@@ -546,7 +557,7 @@ AGENT_REPO_ACTIONS = ("search", "get", "index", "export", "status", "health", "p
                       "feedback-list", "remote-preview", "revert-preview", "propose", "feedback", "settle", "sync",
                       "sync-due", "disable", "undo", "owner-plan")
 AGENT_PLAIN_ACTIONS = ("hook-status", "decide", "owner-plan", "owner-run")
-AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m neuron_hands .*:\*\)")
+AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m (?:neuron_hands|claudex) .*:\*\)")  # claudex: before the rename
 
 
 def _agent_rule(rule):
@@ -759,8 +770,10 @@ def _hooks_row(settings, expected, state, bash, rules=()):
     status = "ready"
     if live:
         receipt = _json(_read(_receipt(state, settings)) or b"{}")
+        # Groups that start the old package (-m claudex.hook) can only come from an install made before the
+        # 2026-12-08 rename, whose receipts stayed in the old state folder: the update replaces them.
         status = "upgrade" if _digest(_packed(live)) in (receipt.get("managed"), receipt.get("pending_managed")) \
-            else "local-changes"
+            or _legacy(live) else "local-changes"
     if status != "local-changes" and expected:
         if bash is None:
             return dict(row, status="unavailable", reason="bash was not found; give its path as bash"), None
@@ -779,6 +792,16 @@ def _project_guide(repo, scope, nl):
                     "<!-- Agents Neuron Hands end -->"))
 
 
+def _legacy_guide(block, scope):
+    """The block exactly as an install made before the 2026-12-08 rename wrote it (any pool), not edited since."""
+    lines = block.replace("\r\n", "\n").split("\n")
+    if len(lines) != 5 or lines[0] != "<!-- ClaudeX begin -->" or lines[4] != "<!-- ClaudeX end -->":
+        return False
+    pool = lines[1].removeprefix("ClaudeX memory pool: ")
+    return (lines[1] != pool and lines[2] == f"Read {pool}/RULES.md before using or proposing memory."
+            and lines[3] == f"This project's ClaudeX scope: {scope} (read together with global).")
+
+
 def _guide_row(target, block_for, scope, state, remove):
     data = _read(target)
     text = (data or b"").decode("utf-8")
@@ -789,7 +812,7 @@ def _guide_row(target, block_for, scope, state, remove):
     row = {"id": "guide:" + scope, "destination": str(target), "before": None if data is None else _digest(data),
            "managed": None if remove else _digest(block_for("\n").encode())}
     live, status = None, "ready"
-    if len(hits) > 1 or text.count("<!-- Agents Neuron Hands ") != 2 * len(hits):
+    if len(hits) > 1 or sum(text.count(m) for m in GUIDE_MARKERS) != 2 * len(hits):
         return dict(row, status="local-changes"), None
     if hits:
         found = hits[0].group()
@@ -813,7 +836,7 @@ def _guide_row(target, block_for, scope, state, remove):
         new = text + (nl * 2 if text else "") + block + nl
     if live:
         receipt = _json(_read(_receipt(state, target)) or b"{}")
-        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None}:
+        if not live & {receipt.get("managed"), receipt.get("pending_managed")} - {None} and not _legacy_guide(found, scope):
             return dict(row, status="local-changes"), None
         status = "upgrade"
     payload = new.encode("utf-8")

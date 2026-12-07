@@ -47,7 +47,14 @@ TASK_NAME = "Agents Neuron Hands 排程提煉"
 # owner with the skills that explain the rest (owner request 2026-12-08: install the skills first).
 STEPS = (("runtime", "執行環境"), ("skill", "skill"), ("pool", "記憶庫"), ("sync", "GitHub 同步"),
          ("adapter", "Claude Code 接上"), ("capture", "擷取模式"), ("scheduled", "排程資料夾"))
+# The migration step runs only when the plan found an install made before the 2026-12-08 rename (ClaudeX).
+MIGRATE = ("migrate", "舊版搬遷")
 OK, FAILED, SKIPPED = "正常", "失敗", "略過"
+# Names an install made before the 2026-12-08 rename used (product ClaudeX, package claudex).
+LEGACY_SKILLS = ("claudex-memory", "claudex-install")
+LEGACY_TASK = "ClaudeX 排程提煉"
+# hooks.json keys tied to the old root; the adapter writes them again for the new root.
+LEGACY_DROP = ("state_dir", "runtime", "agent_call", "mcp_scope", "repo")
 CLAIM_AGE = 3600
 DENY = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch"]
 # docs/scheduled-distill.md "排程任務的提示", word for word (tests/test_setup.py compares them).
@@ -259,6 +266,80 @@ def _status_of(path, payload):
     return "ready" if data is None else "satisfied" if data == payload else "upgrade"
 
 
+# --- the install before the rename (ClaudeX) ---------------------------------------------------------------------
+
+def legacy_root(env):
+    """The root an install made before the 2026-12-08 rename used: CLAUDEX_HOME when set; otherwise
+    %USERPROFILE%/.claudex on Windows and XDG_STATE_HOME/claudex or ~/.local/state/claudex elsewhere."""
+    if env.get("CLAUDEX_HOME") and os.path.isabs(env["CLAUDEX_HOME"]):
+        return Path(env["CLAUDEX_HOME"])
+    if os.name == "nt":
+        return (Path(env["USERPROFILE"]) if env.get("USERPROFILE") else Path.home()) / ".claudex"
+    base = env.get("XDG_STATE_HOME")
+    return (Path(base) if base and os.path.isabs(base) else Path.home() / ".local" / "state") / "claudex"
+
+
+def _legacy_settings(settings):
+    """(hook groups, allow rules) the old install put in Claude Code's settings.json."""
+    try:
+        obj = json.loads(Path(settings).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0, 0
+    hooks = obj.get("hooks") if isinstance(obj, dict) else None
+    groups = sum(1 for groups in (hooks.values() if isinstance(hooks, dict) else ()) if isinstance(groups, list)
+                 for g in groups if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+                 and any(isinstance(h, dict) and restore.LEGACY_HOOK_MODULE in str(h.get("command", ""))
+                         for h in g["hooks"]))
+    permissions = obj.get("permissions") if isinstance(obj, dict) else None
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    rules = sum(1 for rule in (allow if isinstance(allow, list) else ())
+                if restore._agent_rule(rule) and " -I -m claudex " in rule)
+    return groups, rules
+
+
+def detect_legacy(env, root, claude_dir):
+    """What an install made before the rename left on this computer; None when nothing. Reads only."""
+    old = legacy_root(env)
+    same = os.path.normcase(os.path.normpath(str(old))) == os.path.normcase(os.path.normpath(str(root)))
+    hooks_json = old / "claude-code" / "hooks.json"
+    config = {} if same else _load(hooks_json)
+    root_found = not same and old.is_dir()
+    skills = []
+    for name in LEGACY_SKILLS:
+        for tool, target in (("claude", claude_dir / "skills" / name), ("agents", agents_dir(env) / name)):
+            if target.exists():
+                skills.append({"name": name, "tool": tool, "target": str(target)})
+    groups, rules = _legacy_settings(claude_dir / "settings.json")
+    receipts = sorted(str(p) for p in (old / "restore" / "receipts").glob("*.json")) if root_found else []
+    if not (root_found or skills or groups or rules):
+        return None
+    scheduled = old / "scheduled"
+    return {"root": str(old) if root_found else None, "hooks_config": str(hooks_json) if config else None,
+            "config": config, "skills": skills, "hooks": groups, "rules": rules, "receipts": receipts,
+            "scheduled": str(scheduled) if root_found and scheduled.is_dir() else None}
+
+
+def _same_drive(source, target):
+    if os.name == "nt":
+        return os.path.splitdrive(str(source))[0].lower() == os.path.splitdrive(str(target))[0].lower()
+    try:
+        return os.stat(source).st_dev == os.stat(target.parent).st_dev
+    except OSError:
+        return False
+
+
+def pool_move(source, target):
+    """--move-pool: rename the pool folder source to target on the same drive. Reads only; the run renames."""
+    source, target = _absolute(source, "記憶庫位置"), _absolute(target, "記憶庫的新位置（--move-pool）")
+    require((source / repository.MARKER).exists(), f"{source} 不是記憶庫，沒有東西可以搬")
+    require(os.path.normcase(str(source)) != os.path.normcase(str(target)), f"記憶庫已經在 {target}，不用搬")
+    require(not os.path.lexists(target), f"{target} 已經存在；記憶庫不會搬過去覆蓋它，請換一個新的資料夾名稱")
+    require(target.parent.is_dir(), f"{target.parent} 不存在；新位置的上層資料夾要先存在")
+    require(not within(target, source), f"{target} 在記憶庫裡面，不能搬到那裡")
+    require(_same_drive(source, target), f"{target} 和 {source} 不在同一顆磁碟；記憶庫只能在同一顆磁碟裡改名搬家")
+    return {"from": str(source), "to": str(target)}
+
+
 def make_plan(opts, env=None):
     """The install plan: every input the run needs and every place it writes. Reads only."""
     env = os.environ if env is None else env
@@ -268,14 +349,22 @@ def make_plan(opts, env=None):
     root = default_root(env)
     hooks_json = root / "claude-code" / "hooks.json"
     current = _load(hooks_json)
-    installed = (root / "runtime" / runtime.RECEIPT).is_file() or bool(current)
-    pool_path = opts.get("pool") or current.get("repo") or _default_pool()
+    claude_dir = approval.claude_dir(env)
+    # 2026-12-08 rename: an older ClaudeX install hands over its pool, allowlist and hook settings.
+    legacy = detect_legacy(env, root, claude_dir)
+    carried = (legacy or {}).get("config") or {}
+    installed = (root / "runtime" / runtime.RECEIPT).is_file() or bool(current) or bool(legacy)
+    pool_path = opts.get("pool") or current.get("repo") or carried.get("repo") or _default_pool()
+    moving = pool_move(pool_path, opts["move_pool"]) if opts.get("move_pool") else None
     pool = pool_plan(pool_path, opts.get("remote"), opts.get("branch") or "main",
                      opts.get("token_env", DEFAULT_TOKEN_ENV), env)
+    if moving:
+        pool["path"] = moving["to"]
     if opts.get("project"):
         allowlist = projects(opts["project"])
     else:
-        allowlist = [row for row in current.get("allowlist") or [] if isinstance(row, dict)]
+        allowlist = [row for row in current.get("allowlist") or carried.get("allowlist") or []
+                     if isinstance(row, dict)]
     require(allowlist, NEED_PROJECT)
     exe, version = claude_exe(env)
     preview = runtime.runtime_plan({"commit": commit, "checkout": str(checkout)})
@@ -283,7 +372,6 @@ def make_plan(opts, env=None):
         bad = [f"{row['destination']}（{row['status']}）" for row in preview["items"] if row["status"] not in runtime.READY]
         raise ValueError("執行環境的資料夾有不是 Agents Neuron Hands 放的變動，不能直接覆蓋：" + "、".join(bad))
     product = next(row["destination"] for row in preview["items"] if row["id"] == "product")
-    claude_dir = approval.claude_dir(env)
     settings = claude_dir / "settings.json"
     adapter = {"host": "claude-code", "config": _posix(settings), "allowlist": allowlist, "claude": _posix(exe),
                "distill_mode": "scheduled"}
@@ -326,6 +414,13 @@ def make_plan(opts, env=None):
                                                                                 payload)},
         "task": {"name": TASK_NAME, "folder": str(folder), "every": "1h"},
     }
+    if legacy:
+        plan["legacy"] = legacy
+        if not current and carried:
+            # The new hooks.json starts from the old one (mode, recall and the owner's other settings).
+            plan["legacy"]["seed"] = {k: v for k, v in carried.items() if k not in LEGACY_DROP}
+    if moving:
+        plan["pool_move"] = moving
     return plan
 
 
@@ -352,6 +447,15 @@ def describe(plan):
     pool, adapter = plan["pool"], plan["adapter"]
     doing = "更新" if plan["mode"] == "update" else "安裝"
     lines = [f"{doing} Agents Neuron Hands（版本 {plan['commit'][:12]}），一次做完下面這些事："]
+    legacy = plan.get("legacy")
+    if legacy:
+        lines.append("- 舊版搬遷：這台電腦有改名前的 ClaudeX，這次一起換成 Agents Neuron Hands 的新名稱")
+        if legacy.get("hooks_config"):
+            lines.append(f"- 沿用舊設定：專案清單、記憶庫位置、擷取模式和自動帶入記憶的設定，取自 {legacy['hooks_config']}")
+    move = plan.get("pool_move")
+    if move:
+        lines.append(f"- 記憶庫搬家：把 {move['from']} 改名為 {move['to']}（同一顆磁碟，內容不動；"
+                     "有其他程式正在寫入記憶庫時會停下來，不會硬搬）")
     if plan["runtime"]["status"] == "satisfied":
         lines.append("- 執行環境：已經是這個版本，不用重裝")
     else:
@@ -371,8 +475,11 @@ def describe(plan):
     lines.append(f"- Claude Code 接上：在 {Path(adapter['config'])} 加 Agents Neuron Hands 掛鉤和預先允許的 Agents Neuron Hands 指令"
                  f"（查詢、送出、同步等不再跳出詢問；整庫還原仍會問）、寫 {plan['hooks_config']}，"
                  f"並在 {guides} 加一段 Agents Neuron Hands 說明")
+    if legacy and (legacy.get("hooks") or legacy.get("rules")):
+        lines.append(f"- 移除舊的 ClaudeX 掛鉤（{legacy['hooks']} 組）和預先允許的 ClaudeX 指令（{legacy['rules']} 條），"
+                     "換成新名稱的；舊的 CLAUDE.md 說明段落也換成新的")
     if plan.get("mcp_removal"):
-        lines.append("- 移除舊的 Agents Neuron Hands MCP 登記（決定 F：Agents Neuron Hands 改成只用 skill、掛鉤和 Python）")
+        lines.append("- 移除舊的 ClaudeX MCP 登記（決定 F：Agents Neuron Hands 只用 skill、掛鉤和 Python）")
     folders = "、".join(f"{row['root']}（{row['scope']}）" for row in adapter["allowlist"])
     lines.append(f"- 擷取模式：開始擷取這些專案資料夾的對話：{folders}")
     skill = plan["skill"]
@@ -383,8 +490,16 @@ def describe(plan):
         else:
             backup = f"（原有的先備份到 {skill['backup']}）" if item["status"] == "upgrade" else ""
             lines.append(f"- skill {item['name']}{where}：複製到 {item['target']}{backup}")
+    if legacy:
+        for item in legacy["skills"]:
+            lines.append(f"- 舊的 skill {item['name']}：{item['target']} 先備份到 {skill['backup']}，再移除")
     lines.append(f"- 排程資料夾：建立 {plan['scheduled']['folder']} 和它的 .claude/settings.json（只允許兩個 Agents Neuron Hands 指令）")
+    if legacy:
+        lines.append(f"- 排程提煉：Claude app 裡舊的「{LEGACY_TASK}」排程任務要改成「{TASK_NAME}」、新的資料夾和提示"
+                     "（安裝完成後由 Claude 更新）")
     lines.append("原本的設定檔都會先備份。")
+    if legacy and legacy.get("root"):
+        lines.append(f"可以刪除的舊資料夾：{legacy['root']}（這次不會刪；確認新版正常後可以自己刪掉）")
     return "\n".join(lines)
 
 
@@ -625,9 +740,65 @@ def _scheduled(plan, context):
     return OK, f"已建立 {folder} 和它的權限設定"
 
 
+def _move_pool(move):
+    """Rename the pool folder on the same drive, only when no writer holds its lock and the target is free."""
+    source, target = Path(move["from"]), Path(move["to"])
+    if not source.exists() and (target / repository.MARKER).exists():
+        return f"記憶庫已經在 {target}"
+    require((source / repository.MARKER).exists(), f"{source} 不是記憶庫，沒有搬")
+    require(not os.path.lexists(target), f"{target} 已經存在，記憶庫沒有搬過去")
+    try:
+        with repository.lock(source, wait=0):
+            pass
+    except ValueError:
+        raise ValueError(f"有其他程式正在寫入 {source} 的記憶庫，沒有搬；請等一下再重新規劃") from None
+    try:
+        os.rename(source, target)
+    except OSError as exc:
+        raise ValueError(f"{source} 沒辦法改名為 {target}（可能有程式正開著裡面的檔案：{type(exc).__name__}）；"
+                         "請關掉後重新規劃") from None
+    return f"記憶庫已從 {source} 搬到 {target}"
+
+
+def _migrate(plan, context):
+    """The install before the rename: move the pool if asked, start the new hooks.json from the old one, carry the
+    adapter receipts over (so the old hooks, allow rules and CLAUDE.md blocks count as this product's own), and move
+    the old skill folders to the backups. The old root itself stays; the summary lists it."""
+    legacy, reasons = plan["legacy"], []
+    if plan.get("pool_move"):
+        reasons.append(_move_pool(plan["pool_move"]))
+    hooks_json = Path(plan["hooks_config"])
+    if legacy.get("seed") is not None and not hooks_json.exists():
+        _write(hooks_json, _json_bytes(dict(legacy["seed"], repo=plan["pool"]["path"])))
+        reasons.append(f"已從舊設定建立 {hooks_json}")
+    copied = 0
+    receipts = Path(plan["root"]) / "restore" / "receipts"
+    for name in legacy.get("receipts") or []:
+        source = Path(name)
+        target = receipts / source.name
+        if source.is_file() and not target.exists():
+            _write(target, source.read_bytes())
+            copied += 1
+    if copied:
+        reasons.append(f"帶過來 {copied} 份舊的接上紀錄")
+    backups = Path(plan["skill"]["backup"])
+    for item in legacy.get("skills") or []:
+        target = Path(item["target"])
+        if not target.exists():
+            continue
+        label = ("agents-" if item.get("tool") == "agents" else "") + item["name"]
+        backup = backups / f"{label}-{_stamp()}-{os.urandom(2).hex()}"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(target), str(backup))
+        reasons.append(f"舊的 skill {item['name']} 已移到 {backup}")
+    if legacy.get("root"):
+        reasons.append(f"舊資料夾 {legacy['root']} 留著沒刪，確認新版正常後可以刪掉")
+    return OK, "；".join(reasons) or "沒有要搬的"
+
+
 OWNER = {"actor": "owner", "channel": "owner-prompt", "read_only": False, "scopes": ["global"], "revisions": {}}
 RUNNERS = {"runtime": _runtime, "pool": _pool, "sync": _sync, "capture": _capture, "skill": _skill,
-           "scheduled": _scheduled}
+           "scheduled": _scheduled, "migrate": _migrate}
 
 
 def table(steps):
@@ -636,10 +807,23 @@ def table(steps):
     return "\n".join(rows)
 
 
+def plan_steps(plan):
+    """STEPS, with the migration right after the skills when the plan found an install from before the rename."""
+    if not plan.get("legacy"):
+        return STEPS
+    return STEPS[:2] + (MIGRATE,) + STEPS[2:]
+
+
 def scheduled_task(plan):
     python, hooks_json = plan["runtime"]["interpreter"], plan["hooks_config"]
-    return {"name": TASK_NAME, "folder": _posix(plan["scheduled"]["folder"]), "every": "1h",
+    task = {"name": TASK_NAME, "folder": _posix(plan["scheduled"]["folder"]), "every": "1h",
             "prompt": task_prompt(python, hooks_json)}
+    if plan.get("legacy"):
+        # The old task still runs the old runtime from the old folder; the agent updates it after the install.
+        task["replaces"] = LEGACY_TASK
+        task["note"] = (f"Claude app 裡舊的「{LEGACY_TASK}」排程任務還在用舊的資料夾和指令；安裝完成後請更新它："
+                        f"名稱改成「{TASK_NAME}」，資料夾和提示換成這裡的（沒有舊任務就新建一個）")
+    return task
 
 
 def execute(plan, context=None, adapter=None):
@@ -649,7 +833,7 @@ def execute(plan, context=None, adapter=None):
     adapter = adapter or (lambda p, c: spawn_adapter(p))
     runners = dict(RUNNERS, adapter=adapter)
     steps, failed = [], False
-    for key, name in STEPS:
+    for key, name in plan_steps(plan):
         if failed:
             steps.append({"step": key, "name": name, "status": SKIPPED, "reason": "前一步失敗，沒有執行"})
             continue
@@ -663,6 +847,8 @@ def execute(plan, context=None, adapter=None):
               "table": table(steps)}
     if not failed:
         result["scheduled_task"] = scheduled_task(plan)
+    if plan.get("legacy", {}).get("root"):
+        result["old_folders"] = [plan["legacy"]["root"]]
     return result
 
 
@@ -703,6 +889,8 @@ def main(argv=None):
     plan.add_argument("--branch", default="main")
     plan.add_argument("--token-env", dest="token_env", default=DEFAULT_TOKEN_ENV,
                       help="NAME of the environment variable holding the HTTPS token (never the token)")
+    plan.add_argument("--move-pool", dest="move_pool", metavar="FOLDER",
+                      help="rename the memory pool folder to FOLDER on the same drive (e.g. D:/agents-neuron-hands-memory)")
     plan.add_argument("--project", action="append", metavar="FOLDER=project:NAME",
                       help="a project folder to capture; repeat for more (default: the installed allowlist)")
     run = sub.add_parser("run", help="after the owner typed 同意 CODE, install")

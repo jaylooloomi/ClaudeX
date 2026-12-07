@@ -19,7 +19,7 @@ from neuron_hands import approval, cli, repository, setup
 PRODUCT = Path(__file__).resolve().parents[1]
 SESSION = "5b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a40"
 SECRET = "test-token-value-never-shown-123"
-DROP = ("CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "NEURON_HANDS_HOME",
+DROP = ("CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "NEURON_HANDS_HOME", "CLAUDEX_HOME",
         "GithubSelfToken", "CLAUDE_CODE_ENTRYPOINT")
 
 
@@ -360,6 +360,211 @@ class FlowTest(Sandbox):
         out = run.stdout.decode("utf-8")
         self.assertTrue(out.startswith("沒有辦法規劃："), out)
         self.assertIn("專案資料夾", out)
+
+
+class MigrationTest(Sandbox):
+    """2026-12-08 rename: an install made under the old name ClaudeX (root ~/.claudex, package claudex, skills
+    claudex-memory and claudex-install, a user-scope claudex MCP entry) is updated in the same one approval. Every
+    folder here is a sandbox: USERPROFILE and HOME point at a temporary home."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = self.home / ".claudex"
+        self.old_pool = self.base / "claudex-m1-pool"
+        repository.dispatch("init", self.old_pool, setup.OWNER, {})
+        self.allowlist = [{"root": str(self.project.resolve()), "scope": "project:my-app"}]
+        old_python = (self.old / "runtime" / "Scripts" / "python.exe").as_posix()
+        old_hooks = (self.old / "claude-code" / "hooks.json").as_posix()
+        (self.old / "claude-code").mkdir(parents=True)
+        (self.old / "claude-code" / "hooks.json").write_text(json.dumps({
+            "mode": "capture", "repo": str(self.old_pool), "allowlist": self.allowlist,
+            "recall": {"enabled": True, "limit": 2, "max_chars": 900}, "state_dir": str(self.old / "hooks"),
+            "runtime": str(self.old / "runtime"), "mcp_scope": "user", "distiller": {"mode": "scheduled"}}),
+            encoding="utf-8")
+        (self.old / "runtime").mkdir()
+        (self.old / "runtime" / "claudex-runtime.json").write_text("{}", encoding="utf-8")
+        (self.old / "scheduled").mkdir()
+        (self.old / "restore" / "receipts").mkdir(parents=True)
+        (self.old / "restore" / "receipts" / ("a" * 64 + ".json")).write_text('{"id": "hooks"}', encoding="utf-8")
+        for folder in (self.claude / "skills" / "claudex-memory", self.claude / "skills" / "claudex-install",
+                       self.home / ".agents" / "skills" / "claudex-memory"):
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text("old skill\n", encoding="utf-8")
+        self.old_command = f"'{old_python}' -I -X utf8 -m claudex.hook --config '{old_hooks}' --event SessionStart"
+        self.old_rule = f"Bash('{old_python}' -I -m claudex --repo '{self.old_pool.as_posix()}' search:*)"
+        self.settings = self.claude / "settings.json"
+        self.settings.write_text(json.dumps({
+            "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": self.old_command, "timeout": 10}]},
+                                       {"hooks": [{"type": "command", "command": "echo mine"}]}]},
+            "permissions": {"allow": ["Bash(git status:*)", self.old_rule]}}, indent=2), encoding="utf-8")
+        (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"claudex": {
+            "command": old_python, "args": ["-I", "-m", "claudex", "--repo", str(self.old_pool), "mcp"]}}}),
+            encoding="utf-8")
+
+    def test_detects_the_old_install_and_carries_its_settings(self):
+        plan = setup.make_plan(self.opts(pool=None, project=None))
+        self.assertEqual((plan["mode"], plan["pool"]["mode"]), ("update", "reuse"))
+        self.assertEqual(Path(plan["pool"]["path"]), self.old_pool)  # without --move-pool the old pool keeps working
+        self.assertEqual(plan["adapter"]["allowlist"], self.allowlist)
+        self.assertEqual(Path(plan["root"]), self.root)
+        legacy = plan["legacy"]
+        self.assertEqual(Path(legacy["root"]), self.old)
+        self.assertEqual((legacy["hooks"], legacy["rules"]), (1, 1))
+        self.assertEqual({(i["name"], i["tool"]) for i in legacy["skills"]},
+                         {("claudex-memory", "claude"), ("claudex-install", "claude"), ("claudex-memory", "agents")})
+        self.assertEqual(len(legacy["receipts"]), 1)
+        self.assertEqual(legacy["seed"]["recall"], {"enabled": True, "limit": 2, "max_chars": 900})
+        self.assertEqual(legacy["seed"]["mode"], "capture")
+        for dropped in setup.LEGACY_DROP:
+            self.assertNotIn(dropped, legacy["seed"])
+        self.assertTrue(plan["mcp_removal"])
+        self.assertEqual([key for key, _ in setup.plan_steps(plan)],
+                         ["runtime", "skill", "migrate", "pool", "sync", "adapter", "capture", "scheduled"])
+        text = setup.describe(plan)
+        for needed in ("舊版搬遷", "沿用舊設定", "移除舊的 ClaudeX 掛鉤（1 組）和預先允許的 ClaudeX 指令（1 條）",
+                       "移除舊的 ClaudeX MCP 登記", "舊的 skill claudex-memory", "舊的 skill claudex-install",
+                       "「ClaudeX 排程提煉」", f"可以刪除的舊資料夾：{self.old}"):
+            self.assertIn(needed, text)
+        task = setup.scheduled_task(plan)
+        self.assertEqual((task["name"], task["replaces"]), (setup.TASK_NAME, setup.LEGACY_TASK))
+        self.assertIn((self.root / "claude-code" / "hooks.json").as_posix(), task["prompt"])
+        self.assertIn("-m neuron_hands", task["prompt"])
+        self.assertNotIn(".claudex", task["prompt"] + task["folder"])
+        self.assertEqual(Path(task["folder"]), self.root / "scheduled")
+        self.assertIn("舊的「ClaudeX 排程提煉」", task["note"])
+        # Planning read only: the old install is untouched.
+        self.assertTrue((self.claude / "skills" / "claudex-memory").is_dir())
+        self.assertFalse((self.root / "claude-code" / "hooks.json").exists())
+
+    def test_a_fresh_computer_has_no_migration(self):
+        self.assertIsNone(setup.detect_legacy({"USERPROFILE": str(self.base / "nobody"),
+                                               "HOME": str(self.base / "nobody")}, self.root,
+                                              self.base / "nobody" / ".claude"))
+
+    def test_migrate_step_moves_skills_seeds_hooks_and_keeps_the_old_folder(self):
+        plan = setup.make_plan(self.opts(pool=None, project=None))
+        status, reason = setup._migrate(plan, setup.OWNER)
+        self.assertEqual(status, setup.OK, reason)
+        seeded = json.loads((self.root / "claude-code" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual((seeded["mode"], seeded["repo"], seeded["allowlist"]),
+                         ("capture", str(self.old_pool), self.allowlist))
+        self.assertEqual(seeded["recall"]["limit"], 2)
+        self.assertNotIn("state_dir", seeded)
+        self.assertTrue((self.root / "restore" / "receipts" / ("a" * 64 + ".json")).is_file())
+        for folder in (self.claude / "skills" / "claudex-memory", self.claude / "skills" / "claudex-install",
+                       self.home / ".agents" / "skills" / "claudex-memory"):
+            self.assertFalse(folder.exists(), folder)
+        backups = sorted(p.name for p in (self.root / "install" / "backups").iterdir())
+        self.assertEqual([b.rsplit("-", 3)[0] for b in backups],
+                         ["agents-claudex-memory", "claudex-install", "claudex-memory"])
+        self.assertTrue((self.root / "install" / "backups" / backups[2] / "SKILL.md").is_file())
+        self.assertTrue((self.old / "claude-code" / "hooks.json").is_file())  # the old root stays
+        self.assertIn(f"舊資料夾 {self.old} 留著沒刪", reason)
+        # A second run changes nothing and still succeeds.
+        self.assertEqual(setup._migrate(plan, setup.OWNER)[0], setup.OK)
+
+    def test_move_pool_renames_the_folder_and_the_plan_uses_the_new_path(self):
+        target = self.base / "agents-neuron-hands-memory"
+        plan = setup.make_plan(self.opts(pool=None, project=None, move_pool=str(target)))
+        self.assertEqual(plan["pool_move"], {"from": str(self.old_pool), "to": str(target)})
+        self.assertEqual(Path(plan["pool"]["path"]), target)
+        self.assertIn(str(target / ".git" / "claudex" / "config.json"), plan["destinations"])
+        self.assertIn(f"記憶庫搬家：把 {self.old_pool} 改名為 {target}", setup.describe(plan))
+        self.assertTrue(self.old_pool.is_dir())  # planning moved nothing
+        status, reason = setup._migrate(plan, setup.OWNER)
+        self.assertEqual(status, setup.OK, reason)
+        self.assertFalse(self.old_pool.exists())
+        self.assertTrue((target / repository.MARKER).is_file())
+        self.assertEqual(repository.dispatch("health", target, setup.OWNER, {})["status"], "healthy")
+        seeded = json.loads((self.root / "claude-code" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(seeded["repo"], str(target))
+        self.assertIn("已經在", setup._move_pool(plan["pool_move"]))  # a rerun finds it moved
+
+    def test_move_pool_refuses_an_existing_target_and_a_held_lock(self):
+        taken = self.base / "taken"
+        taken.mkdir()
+        with self.assertRaisesRegex(ValueError, "已經存在"):
+            setup.make_plan(self.opts(pool=None, project=None, move_pool=str(taken)))
+        with self.assertRaisesRegex(ValueError, "上層資料夾"):
+            setup.make_plan(self.opts(pool=None, project=None, move_pool=str(self.base / "no" / "pool")))
+        target = self.base / "agents-neuron-hands-memory"
+        move = setup.pool_move(self.old_pool, target)
+        with repository.lock(self.old_pool):
+            with self.assertRaisesRegex(ValueError, "沒有搬"):
+                setup._move_pool(move)
+        self.assertTrue(self.old_pool.is_dir())
+        self.assertFalse(target.exists())
+        target.mkdir()  # appeared after the plan
+        with self.assertRaisesRegex(ValueError, "已經存在"):
+            setup._move_pool(move)
+
+    def test_one_approval_runs_the_migration_in_order(self):
+        result = setup.plan_command(self.opts(pool=None, project=None))
+        self.assertIn("舊版搬遷", result["tell_owner"])
+        self.assertEqual(result["scheduled_task"]["replaces"], setup.LEGACY_TASK)
+        calls = []
+
+        def fake(name):
+            def run(plan, context):
+                calls.append(name)
+                return setup.OK, "ok"
+            return run
+
+        runners = {name: fake(name) for name in ("runtime", "pool", "sync", "capture", "skill", "scheduled")}
+        with mock.patch.dict(setup.RUNNERS, runners), \
+                mock.patch.object(setup, "spawn_adapter", lambda plan: (calls.append("adapter"), (setup.OK, "ok"))[1]):
+            self.say(f"同意 {result['code']}", time.time() + 1)
+            done = approval.run({"code": result["code"]}, now=time.time() + 2)
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(calls, ["runtime", "skill", "pool", "sync", "adapter", "capture", "scheduled"])
+        steps = done["result"]["steps"]
+        self.assertEqual([s["step"] for s in steps][:3], ["runtime", "skill", "migrate"])
+        self.assertEqual(steps[2]["status"], setup.OK, steps[2])
+        self.assertIn("| 舊版搬遷 | 正常 |", done["result"]["table"])
+        self.assertEqual(done["result"]["old_folders"], [str(self.old)])
+        self.assertFalse((self.claude / "skills" / "claudex-memory").exists())
+
+
+class LegacyAdapterTest(Sandbox):
+    """The adapter recognizes what an install made before the rename wrote, with no receipt in the new state."""
+
+    def test_old_hook_groups_and_allow_rules_are_replaced_and_the_owner_rules_kept(self):
+        from neuron_hands import restore
+        old = "'C:/u/.claudex/runtime/Scripts/python.exe' -I -X utf8 -m claudex.hook --config 'C:/u/.claudex/claude-code/hooks.json' --event Stop"
+        rule = "Bash('C:/u/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo 'D:/pool' search:*)"
+        settings = self.base / "settings.json"
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": old}]},
+                                                           {"hooks": [{"type": "command", "command": "echo mine"}]}]},
+                                        "permissions": {"allow": ["Bash(git status:*)", rule]}}, indent=2),
+                            encoding="utf-8")
+        new = "'C:/u/.neuron-hands/runtime/Scripts/python.exe' -I -X utf8 -m neuron_hands.hook --config 'C:/u/.neuron-hands/claude-code/hooks.json' --event Stop"
+        expected = {"Stop": {"hooks": [{"type": "command", "command": new, "timeout": 30}]}}
+        rules = ["Bash('C:/u/.neuron-hands/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/pool' search:*)"]
+        with mock.patch.object(restore, "_bash_ok", return_value=True):
+            row, payload = restore._hooks_row(settings, expected, self.base / "state", Path("bash"), rules)
+        self.assertEqual(row["status"], "upgrade", row)
+        merged = json.loads(payload)
+        self.assertEqual(merged["hooks"]["Stop"], [expected["Stop"], {"hooks": [{"type": "command", "command": "echo mine"}]}])
+        self.assertNotIn("claudex", json.dumps(merged["hooks"]))
+        self.assertEqual(merged["permissions"]["allow"], ["Bash(git status:*)", *rules])
+
+    def test_old_guide_block_is_replaced_only_when_unedited(self):
+        from neuron_hands import restore
+        block = "\n".join(("<!-- ClaudeX begin -->", "ClaudeX memory pool: D:/claudex-m1/pool",
+                           "Read D:/claudex-m1/pool/RULES.md before using or proposing memory.",
+                           "This project's ClaudeX scope: project:my-app (read together with global).",
+                           "<!-- ClaudeX end -->"))
+        guide = self.project / "CLAUDE.md"
+        guide.write_text("# My app\n\n" + block + "\n", encoding="utf-8")
+        new = lambda nl: restore._project_guide(Path("D:/agents-neuron-hands-memory"), "project:my-app", nl)
+        row, payload = restore._guide_row(guide, new, "project:my-app", self.base / "state", False)
+        self.assertEqual(row["status"], "upgrade", row)
+        text = payload.decode("utf-8").replace("\r\n", "\n")
+        self.assertTrue(text.startswith("# My app\n\n<!-- Agents Neuron Hands begin -->"), text)
+        self.assertNotIn("ClaudeX", text)
+        guide.write_text("# My app\n\n" + block.replace("Read ", "Please read ") + "\n", encoding="utf-8")
+        row, payload = restore._guide_row(guide, new, "project:my-app", self.base / "state", False)
+        self.assertEqual((row["status"], payload), ("local-changes", None))
 
 
 class GuideTest(unittest.TestCase):

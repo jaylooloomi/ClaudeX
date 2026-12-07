@@ -44,6 +44,7 @@ description: 安裝、更新或重裝 Agents Neuron Hands（舊名 ClaudeX；一
    - 第二台電腦加 `--remote https://github.com/jaylooloomi/agents-neuron-hands-memory.git`（token 變數名稱預設 `GithubSelfToken`，要改用 `--token-env 名稱`）。
    - 記憶庫預設放 `D:/agents-neuron-hands-memory`（沒有 D 槽時 `C:/agents-neuron-hands-memory`），要換用 `--pool`。專案多個就重複 `--project`。
    - 更新時可以不帶 `--project`：沿用已裝的專案清單和記憶庫；擁有者要加或換專案時才帶。
+   - 改名前裝過 ClaudeX（有 `~/.claudex`）時，規劃會沿用它的專案清單、記憶庫和設定，並在同一次同意裡換成新名稱（舊掛鉤、舊指令許可、舊 MCP 登記、舊 skill 都換掉，`~/.claudex` 留著給擁有者自己刪）。擁有者想把記憶庫搬到新的預設位置時加 `--move-pool D:/agents-neuron-hands-memory`（同一顆磁碟才行；不加就沿用原來的位置）。
    - 失敗時把輸出的第一行原因照實轉告。說「環境變數 GithubSelfToken 沒有設定」時：請擁有者自己按「開始」搜尋「編輯您帳戶的環境變數」，在「使用者變數」新增 `GithubSelfToken`、值貼上 token、按「確定」兩次，然後完全關掉 Claude app（含系統匣）再打開，回到對話說「token 設好了」，你再規劃一次。
 
 3. **轉告**：把輸出開頭那段（`tell_owner`：會改什麼、改在哪裡，最後一句「如果同意，請在對話框輸入：同意 代碼」）**一字不改**貼給擁有者，等他回覆。
@@ -56,7 +57,7 @@ description: 安裝、更新或重裝 Agents Neuron Hands（舊名 ClaudeX；一
 
    照輸出最後的表格（執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾）逐項回報。有「失敗」時說原因，處理後從第 2 步重來（已完成的會自動略過）。過期、代碼用過、說「不是 同意 代碼」時，也從第 2 步重來。
 
-5. **排程提煉任務**：用你的排程任務工具（Claude app Code 分頁的排程，不是 Dispatch）建立任務：名稱「Agents Neuron Hands 排程提煉」、工作資料夾、每小時一次、提示全部取自 `run` 輸出 JSON 的 `result.scheduled_task`（就是 docs/scheduled-distill.md 的提示，路徑已換好）；不要用略過權限模式。建立後立即執行一次，確認沒有卡在核准；沒有工作時回報 0 個是正常的。工具不能用時，把名稱、資料夾和提示交給擁有者，請他在 Code 分頁的排程裡建立。更新時任務已存在就不用重建；提示和現有任務不同時才更新它。
+5. **排程提煉任務**：用你的排程任務工具（Claude app Code 分頁的排程，不是 Dispatch）建立任務：名稱「Agents Neuron Hands 排程提煉」、工作資料夾、每小時一次、提示全部取自 `run` 輸出 JSON 的 `result.scheduled_task`（就是 docs/scheduled-distill.md 的提示，路徑已換好）；不要用略過權限模式。建立後立即執行一次，確認沒有卡在核准；沒有工作時回報 0 個是正常的。工具不能用時，把名稱、資料夾和提示交給擁有者，請他在 Code 分頁的排程裡建立。更新時任務已存在就不用重建；提示和現有任務不同時才更新它。`scheduled_task` 有 `replaces` 時（改名前的安裝），照 `note` 把舊的「ClaudeX 排程提煉」任務改成新的名稱、資料夾和提示；找不到舊任務就新建。
 
 6. **最後確認**：請擁有者在 Code 分頁開一個**新**對話，資料夾選剛才的專案，隨便說一句話，等回答完回來說「好了」。然後：
 
@@ -64,7 +65,7 @@ description: 安裝、更新或重裝 Agents Neuron Hands（舊名 ClaudeX；一
    "$USERPROFILE/.neuron-hands/runtime/Scripts/python.exe" -I -m neuron_hands hook-status
    ```
 
-   之後的 Agents Neuron Hands 指令改用輸出裡 `config.agent_call` 的開頭（見 neuron-hands-memory skill 的「執行方式」），就不會再跳出權限詢問。`config.mode` 是 `capture`、`events` 有剛才的 `SessionStart`、`UserPromptSubmit`、`Stop` 且 `status` 為 `ok`，就在第 4 步的表格後加一列「掛鉤觸發：正常」回報完成；沒有事件時請他確認是新對話、資料夾是清單裡的專案，再試一次。
+   之後的 Agents Neuron Hands 指令改用輸出裡 `config.agent_call` 的開頭（見 neuron-hands-memory skill 的「執行方式」），就不會再跳出權限詢問。`config.mode` 是 `capture`、`events` 有剛才的 `SessionStart`、`UserPromptSubmit`、`Stop` 且 `status` 為 `ok`，就在第 4 步的表格後加一列「掛鉤觸發：正常」回報完成；沒有事件時請他確認是新對話、資料夾是清單裡的專案，再試一次。第 4 步的輸出有 `result.old_folders` 時，最後加一句「可以刪除的舊資料夾：…（確認新版正常後再自己刪）」；你不要刪。
 
 ## 卡住時
 
