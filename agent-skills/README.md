@@ -1,6 +1,6 @@
 # ClaudeX 的 Agent skills
 
-這個資料夾集中管理本專案給 Agent（Claude Code）用的 skill。`agent-skills/` 底下每個名稱**不以 `_` 開頭**的資料夾都是可安裝的 skill：一句話安裝（[claudex-install](claudex-install/SKILL.md) 第 0 步）和 `install.py run`（`claudex/setup.py`）都會把它們逐一複製到 `%USERPROFILE%\.claude\skills\<名稱>`，原有的先備份到 `%USERPROFILE%\.claudex\install\backups`。`_drafts/` 是草稿，不會安裝。
+這個資料夾集中管理本專案給 Agent（Claude Code）用的 skill。`agent-skills/` 底下每個名稱**不以 `_` 開頭**的資料夾都是可安裝的 skill：一句話安裝（[claudex-install](claudex-install/SKILL.md) 第 0 步）和 `install.py run`（`claudex/setup.py`）都會把它們逐一複製到 `%USERPROFILE%\.claude\skills\<名稱>`，也複製一份到 `%USERPROFILE%\.agents\skills\<名稱>` 給其他 Agent 工具（決定 F），原有的先備份到 `%USERPROFILE%\.claudex\install\backups`。`_drafts/` 是草稿，不會安裝。
 
 | skill | 用途 | 會安裝 | 入口 |
 | --- | --- | --- | --- |

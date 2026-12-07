@@ -17,13 +17,14 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
 
 ## 步驟
 
-0. **先裝 skill**（擁有者要求一開始就裝；只是複製檔案，不改任何設定）：把 `agent-skills/` 底下每個可安裝的 skill（名稱不以 `_` 開頭，目前是 claudex-memory 和 claudex-install；`_drafts/` 是草稿，不裝）複製到 `~/.claude/skills/`，原有的先移到備份資料夾：
+0. **先裝 skill**（擁有者要求一開始就裝；只是複製檔案，不改任何設定）：把 `agent-skills/` 底下每個可安裝的 skill（名稱不以 `_` 開頭，目前是 claudex-memory 和 claudex-install；`_drafts/` 是草稿，不裝）複製到 `~/.claude/skills/`，也複製一份到 `~/.agents/skills/` 給其他 Agent 工具用（決定 F），原有的先移到備份資料夾：
 
    ```bash
    git clone https://github.com/jaylooloomi/ClaudeX D:/ClaudeX   # 已經有就略過；更新時改 git -C D:/ClaudeX pull --ff-only
-   B="$USERPROFILE/.claudex/install/backups"; mkdir -p "$USERPROFILE/.claude/skills" "$B"
+   B="$USERPROFILE/.claudex/install/backups"; mkdir -p "$USERPROFILE/.claude/skills" "$USERPROFILE/.agents/skills" "$B"
    for S in D:/ClaudeX/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) continue;; esac
-     T="$USERPROFILE/.claude/skills/$N"; [ -d "$T" ] && mv "$T" "$B/$N-$(date +%Y%m%d%H%M%S)"; cp -r "${S%/}" "$T"; done
+     for D in .claude .agents; do T="$USERPROFILE/$D/skills/$N"
+       [ -d "$T" ] && mv "$T" "$B/${D#.}-$N-$(date +%Y%m%d%H%M%S)"; cp -r "${S%/}" "$T"; done; done
    ```
 
    回報一行「已裝好 skill：claudex-memory、claudex-install」。skill 在新對話才會自動載入；這個對話裡你先讀 `~/.claude/skills/claudex-memory/SKILL.md`，照它的守則做接下來的步驟。之後第 4 步 `run` 會再從執行環境的版本逐一核對（相同就顯示「已是最新」）。`pull` 失敗（clone 有本機修改）時照實說明，不要自己丟棄修改。
@@ -63,7 +64,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
    "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
    ```
 
-   `config.mode` 是 `capture`、`events` 有剛才的 `SessionStart`、`UserPromptSubmit`、`Stop` 且 `status` 為 `ok`，就在第 4 步的表格後加一列「掛鉤觸發：正常」回報完成；沒有事件時請他確認是新對話、資料夾是清單裡的專案，再試一次。
+   之後的 ClaudeX 指令改用輸出裡 `config.agent_call` 的開頭（見 claudex-memory skill 的「執行方式」），就不會再跳出權限詢問。`config.mode` 是 `capture`、`events` 有剛才的 `SessionStart`、`UserPromptSubmit`、`Stop` 且 `status` 為 `ok`，就在第 4 步的表格後加一列「掛鉤觸發：正常」回報完成；沒有事件時請他確認是新對話、資料夾是清單裡的專案，再試一次。
 
 ## 卡住時
 
