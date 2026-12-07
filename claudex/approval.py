@@ -42,7 +42,10 @@ RETENTION = 86400
 # inbox), rebase (part of card review), distiller-login (an interactive claude session the owner signs in to) and
 # distiller-check (a paid claude -p call best started by the owner).
 APPROVABLE = ("init", "connect", "remote-set", "runtime-apply", "adapter-apply", "restore-apply", "authorize",
-              "feedback-revert", "layout-migrate", "reindex", "hooks-mode")
+              "feedback-revert", "layout-migrate", "reindex", "hooks-mode",
+              # 2026-12-08 one-approval install (claudex/setup.py, install.py): the whole install or update the
+              # install plan JSON lists, approved once.
+              "install")
 # Actions that apply a plan: owner-plan runs the matching preview so the summary names what will be written and a
 # stale plan_id is refused before the owner is asked.
 PLANS = {"runtime-apply": "runtime-plan", "adapter-apply": "adapter-plan", "restore-apply": "restore-plan"}
@@ -240,6 +243,9 @@ def summary(action, args, repo, extra):
         return f"把{where}的條目搬到目前的資料夾結構（依預覽 {str(args.get('digest'))[:12]}，新增一個 commit）。"
     if action == "reindex":
         return f"重建{where}的搜尋索引（不改記憶內容）。"
+    if action == "install":
+        from .setup import describe
+        return describe(args)
     if action == "hooks-mode":
         return (f"把 Claude Code 擷取設定 {args.get('config')} 的模式從 {extra} 改成 {args.get('mode')}"
                 f"（{MODES.get(args.get('mode'), '')}）。")
@@ -309,6 +315,11 @@ def _check(request):
     from . import cli
     action, args = request["action"], request["args"]
     pool.require(request["repo"] is not None or action in cli.REPOLESS, f"{action} needs --repo")
+    if action == "install":
+        from .setup import check
+        pool.require(request.get("file"), "install is approved only with the plan file install.py plan wrote")
+        check(args)
+        return None
     if action == "layout-migrate":
         pool.require(isinstance(args.get("digest"), str) and args["digest"],
                      "layout-migrate is approved only with the digest from its preview")

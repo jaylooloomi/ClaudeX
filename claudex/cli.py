@@ -27,6 +27,7 @@ COMMANDS = {
     "worker": ("hook-status", "distill-next", "distill-submit"),
     "owner": ("decide",),
     "approval": ("owner-plan", "owner-run", "hooks-mode"),
+    "setup": ("install",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
 READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
@@ -69,7 +70,7 @@ CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide", 
               "hooks-mode"}
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
 REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
-                      "distiller-check", "owner-plan", "owner-run", "hooks-mode"}
+                      "distiller-check", "owner-plan", "owner-run", "hooks-mode", "install"}
 # Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
@@ -156,7 +157,7 @@ HELP = {
               "See docs/pool.md#owner-choices",
     "owner-plan": "Describe one owner-only action for the owner's approval in chat and store it under a four-letter "
                   "code (2026-12-08).\nJSON: action (init, connect, remote-set, runtime-apply, adapter-apply, "
-                  "restore-apply, authorize, feedback-revert, layout-migrate, reindex, hooks-mode), and args (the "
+                  "restore-apply, authorize, feedback-revert, layout-migrate, reindex, hooks-mode, install), and args (the "
                   "action's JSON) or file (absolute path of the action's UTF-8 JSON file); --repo, --scope and "
                   "--config as the action takes them (put commit, plan_id, root, digest inside args, not as flags). "
                   "Prints code, summary and tell_owner: relay tell_owner to the owner word for word; never type the "
@@ -167,6 +168,11 @@ HELP = {
     "hooks-mode": "Switch the Claude Code capture between probe (check the hooks only) and capture.\n"
                   "JSON: mode (probe or capture); --config names hooks.json. Inside Claude Code, approve it with "
                   "owner-plan and owner-run.\nSee docs/pool.md#owner-approvals",
+    "install": "Install or update ClaudeX from the plan `python install.py plan` wrote: runtime, memory pool, "
+               "GitHub sync, Claude Code adapter, capture mode, claudex-memory skill and the scheduled folder, "
+               "stopping at the first failure.\nJSON: the install plan (use --file). Inside Claude Code it runs only "
+               "through install.py run (owner-run) after the owner typed 同意 CODE.\n"
+               "See docs/install.md#one-step-install",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
@@ -406,7 +412,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
                         help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-*, hook-status, "
-                             "decide, owner-plan, owner-run and hooks-mode)")
+                             "decide, owner-plan, owner-run, hooks-mode and install)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",

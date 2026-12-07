@@ -8,7 +8,11 @@
 
 ## 快速開始
 
-- **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的步驟，它先用一句話說明並給你一個代碼，你在對話框打「同意 代碼」它才執行。
+- **新電腦安裝**：在 Claude app 的 Code 分頁對 Claude 說這一句：
+
+  > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
+
+  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、記憶庫、接上 Claude Code、擷取模式、skill、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
 - **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [claudex-memory skill](#skill)。
 
 ### 三步上手
@@ -27,7 +31,7 @@ ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話
 
 ### 讓 Claude 幫你操作（claudex-memory skill）
 
-裝上 skill 之後，指令都不用自己組，直接用平常的話跟 Claude 說。安裝也是用說的（只做一次）：對 Claude 說「把 D:\ClaudeX\agent-skills\claudex-memory 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這行，Claude Code 可能先問你要不要允許：
+裝上 skill 之後，指令都不用自己組，直接用平常的話跟 Claude 說。用上面那一句安裝時 skill 已經一起裝好。只想單獨裝 skill 時，對 Claude 說「把 D:\ClaudeX\agent-skills\claudex-memory 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這行，Claude Code 可能先問你要不要允許：
 
 ```bash
 mkdir -p "$USERPROFILE/.claude/skills/claudex-memory" && cp -R D:/ClaudeX/agent-skills/claudex-memory/. "$USERPROFILE/.claude/skills/claudex-memory/"
@@ -50,7 +54,7 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 **依據與信任層級（2026-12-07）**：每條經驗記明依據（實際觀察、你的決定、AI 推論、待驗證假設、外部方法）。直接生效的一律是暫定（`MEMORY.md` 標（暫定）），Claude 不把暫定的推論當事實直接執行；你核准或說「確認 N」的是已確認（你的規則，不代表已實證）；實際用過、兩個不同情境都成功才升已實證（由你自己回報或驗證者收據；Claude 自報的結果只能標有爭議，不會升級）。純知識摘要不收，外部方法只當待實踐候選。見 [docs/pool.md](docs/pool.md#trust) 與[擁有者決定 2026-12-07](docs/owner-decisions-2026-12-07.md)。Goal 驗收在獨立的 Goal 驗收庫進行、正式記憶庫不動，目前只有合成證據，見 [docs/goal-acceptance.md](docs/goal-acceptance.md)。
 
-匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級要你同意：Claude 用一兩句白話說明並給代碼，你打「同意 代碼」它才執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新後對 Claude 說「重新安裝 claudex-memory skill」即可。
+匯入、推送、停用、撤銷、還原都由 Claude 替你執行，每一筆都經過同一套審查關卡。待審的候選只有你能決定：系統只接受你在對話裡親手打的決定，Claude 不能替你核准。設定遠端、安裝與升級要你同意：Claude 用一兩句白話說明並給代碼，你打「同意 代碼」它才執行。skill 的設計見 [docs/agent-skills-plan.md](docs/agent-skills-plan.md)。ClaudeX 更新時說「更新 ClaudeX」，skill 會一起更新。
 
 <a id="trial"></a>
 

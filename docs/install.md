@@ -2,6 +2,28 @@
 
 這份指南從一台新電腦開始，裝到 ClaudeX 會擷取你在 Claude app Code 分頁的工作、由排程任務提煉成經驗並直接生效為止（只有命中[審查關卡](pool.md#review-gates)的才等你決定）。裝完後照 [README 的試用教學](../README.md#trial)試用。
 
+<a id="one-step-install"></a>
+
+## 一句話安裝（建議）
+
+在 Claude app 的 Code 分頁對 Claude 說：
+
+> 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
+
+Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md)：
+
+1. 先問你要自動擷取哪個專案資料夾，以及這是第一台電腦、還是記憶庫已經在 GitHub 上（第二台電腦要先照[第二台電腦](#second-computer)第 2 步設好 `GithubSelfToken` 環境變數）。
+2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/claudex-pool.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
+3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、把 claudex-memory skill 複製到 `%USERPROFILE%\.claude\skills\claudex-memory`（舊的先備份）、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、skill、排程資料夾，各是正常、失敗或略過。
+4. Claude 用排程任務工具建立「ClaudeX 排程提煉」並執行一次（提示與[排程任務](scheduled-distill.md#排程任務)相同，路徑已代入）。
+5. 請你在專案資料夾開一個新對話說一句話，Claude 跑 `hook-status` 確認掛鉤有觸發。
+
+**更新**：說「更新 ClaudeX」。Claude 先 `git pull`，再跑一次 `install.py plan`（不帶 `--project` 就沿用已裝的專案清單與記憶庫），你同意一次即可；執行環境換成新版本，其他設定不變。
+
+一句話安裝做的事和下面的手動步驟相同（只是直接切到擷取模式，不先停在探測模式）；下面保留作為參考與排錯用。
+
+## 手動步驟（參考）
+
 把這份指南交給 Claude Code，對它說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」。**你不用開 PowerShell 或任何終端機**（[擁有者決定 E](owner-decisions-2026-12-06.md)，2026-12-08 再確認）。分工如下：
 
 - **Claude 做**：clone、查版本、產生計畫（`runtime-plan`、`adapter-plan`）、寫計畫用的 JSON、檢查狀態（`hosts`、`health`、`hook-status`）、建立排程任務，以及在你同意後執行只有你能同意的步驟。
@@ -228,7 +250,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 都是跟 Claude 說一句話，遇到只有你能同意的步驟再打「同意 代碼」：
 
 - **加入或移除專案**：說「把 D:\projects\xxx 加進 ClaudeX 的擷取清單」。Claude 改 `claude-code.json` 的 `allowlist`，重跑第 5 步的 `adapter-plan`，再請你同意 `adapter-apply`。
-- **更新 ClaudeX**：說「更新 ClaudeX」。Claude 在 `D:/ClaudeX` 執行 `git pull`，用新的 commit 重跑第 2 步（`runtime-plan` 後請你同意 `runtime-apply`；這時執行環境已存在，但仍照第 2 步用 clone 資料夾的系統 Python 規劃與套用）。已安裝的 hooks 會改用新的快照。
+- **更新 ClaudeX**：說「更新 ClaudeX」。建議照[一句話安裝](#one-step-install)：Claude `git pull` 後重跑 `install.py plan`，你同意一次。手動時，Claude 在 `D:/ClaudeX` 執行 `git pull`，用新的 commit 重跑第 2 步（`runtime-plan` 後請你同意 `runtime-apply`；這時執行環境已存在，但仍照第 2 步用 clone 資料夾的系統 Python 規劃與套用）。已安裝的 hooks 會改用新的快照。
 - **Claude app 更新後**：`version.mismatch` 變成 `true` 時，Claude 用 `hosts` 查新版本，把 `claude` 路徑和 `code_version` 都換掉，重跑第 5 步並請你同意。
 - **移除**：說「移除 ClaudeX 的掛鉤」。Claude 在 `claude-code.json` 加 `"remove": true`，跑 `adapter-plan`，再請你同意 `adapter-apply`；hooks、專案說明與 MCP 會移除，`settings.json` 恢復原狀；記憶庫不受影響。`hooks.json` 與 `%USERPROFILE%\.claudex` 會保留，排程任務要另外在 Claude app 刪除。安裝前沒有 `settings.json` 時，移除後會留下只剩原內容的檔案。
 
