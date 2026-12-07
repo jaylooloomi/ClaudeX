@@ -47,10 +47,10 @@
 
 ## 真實宿主部分：擁有者最小步驟
 
-一步一步的操作（建庫、暫時改指宿主、每案怎麼做、怎麼改回來）見[教學：在真實宿主上做 Goal 驗收](tutorial-goal-acceptance.md)。
+一步一步的操作（建庫、暫時改指宿主、每案怎麼做、怎麼改回來）見[教學：真實 Goal 驗收](tutorial-goal-acceptance.md)。
 
 1. **指定 2–4 件可授權的真實日常工作**（給任務描述即可，不需私人資料）。G-08 需要其中兩組配對。
-2. **指定 Goal 驗收庫位置**：一個新的空資料夾，不在正式庫、`%USERPROFILE%\.claudex`、`%USERPROFILE%\.claude` 或 `D:/claudex-m1` 之內。由擁有者在一般終端機（不是 Claude Code）執行 `claudex --repo <位置> init` 建庫；`init` 在 Claude Code 裡會被拒絕。真實宿主驗收不要用 `acceptance/goal/run.py --keep` 建庫，它會先放入合成條目，和真實結果混在一起。
+2. **指定 Goal 驗收庫位置**：一個新的空資料夾，不在正式庫、`%USERPROFILE%\.claudex`、`%USERPROFILE%\.claude` 或 `D:/claudex-m1` 之內。`init` 只有擁有者能執行；依擁有者決定 E，由 Claude 先用白話說明，擁有者在對話裡同意後代為執行（2026-12-07 已建在 `D:\claudex-goal\pool`）。真實宿主驗收不要用 `acceptance/goal/run.py --keep` 建庫，它會先放入合成條目，和真實結果混在一起。
 3. **授權把宿主暫時指向 Goal 驗收庫**：Code 分頁或 Codex 的 MCP 設定改指 Goal 驗收庫，改前預覽與備份，驗收後改回。正式庫的設定與內容不動。
 4. **G-02**：在一次真實工作中實際糾正一次（例：「以後不要這樣」），或讓一次驗證真的失敗。
 5. **G-05、G-08**：在 Code 分頁或 Codex 實際下指令；G-08 以碼表起停記錄主動注意力時間。G-08 另需 07 §5 的原型布局與風格判斷（CASE-07 未完成部分）。
