@@ -132,7 +132,7 @@
 
 - 依據：
   - 【後續決策】ADDITION-DIFF.md:11-18 候選檔名 experiences/business.md、coding.md、css.md、design.md、idea.md、testing.md（「不代表已實作」）；:20 粒度與映射「仍待後續討論」
-  - 【後續決策】ADDITION-TWO.md:19-29 七大領域 Engineering、Research、Product、Market、Business、Management、Operations；:31「最終檔案命名、映射和遷移另行討論」；:47 專案限定內容可規劃各自資料夾；:56 主領域加關聯領域；drafts/memory-classification/SKILL.md:33 同樣採七大領域
+  - 【後續決策】ADDITION-TWO.md:19-29 七大領域 Engineering、Research、Product、Market、Business、Management、Operations；:31「最終檔案命名、映射和遷移另行討論」；:47 專案限定內容可規劃各自資料夾；:56 主領域加關聯領域；agent-skills/_drafts/memory-classification/SKILL.md:33 同樣採七大領域
   - 【後續決策】07-final-goal.md:29 寫 experiences/<領域>/<主題>.md，未列領域名稱；docs/m1-design.md:14（§0 擁有者決定：領域資料夾加主題檔）、:53-54「起始領域：business、coding、css、design、idea、testing、general」
   - 【程式】claudex/pool.py:24-25 的 REQUIRED／OPTIONAL 沒有 domains；claudex/mcp.py:28-46 的條目結構也沒有
   - 【本次實測】work-items12/approval_probe.out.txt 第 23 行：帶 domains 的候選被拒（unknown or missing entry fields）
@@ -235,7 +235,7 @@
   - 【後續決策】07-final-goal.md:22-25、:54、:85；docs/pool.md:24-34「候選與正式版」；ADDITION-TWO.md:62「候選的抽象判斷原理」、:131「記憶候選」；架構圖上的「摘要候選」「僅候選、可審閱」
   - 【後續決策】ADDITION-DIFF.md:3「候選追加需求」、:9「（新增候選）」、:11「以下為候選檔名，不代表已實作」
   - 【程式】claudex/pool.py:19 STATES 為 active、disabled、superseded；待審紀錄狀態見 :463-466、:480、:648、:370、:331（pending、task-only、duplicate、returned、rejected、prepared、approved）；:442-443 intent 值為 candidate、once、long-term；:424-430 intent=candidate 要自動提升需 repeat_threshold；:69-70 候選可以缺來源或證據；docs/pool.md:44「範圍含糊時用預設 candidate 或 ambiguous: true」；docs/m1-design.md:330
-  - 【後續決策】drafts/memory-classification/SKILL.md:37 建議處置「新增候選／補充候選／修正候選／重複／待釐清／不保留」、:52「尚未確認的方案記為候選／待確認」
+  - 【後續決策】agent-skills/_drafts/memory-classification/SKILL.md:37 建議處置「新增候選／補充候選／修正候選／重複／待釐清／不保留」、:52「尚未確認的方案記為候選／待確認」
   - 【測試／驗收】tests/test_interface.py test_real_stdio_errors_permissions_and_restart（:70-71 送件後 search 結果為空）；docs/requirements.csv:12 POOL-11「候選私有待審｜驗收通過」；work-items12/approval_probe.out.txt 第 24 行
 - 差異：核心語意一致：候選就是待審資料，不進 Git，正式查詢看不到，程式與測試都有落實。但同一個詞指三種不同的東西：ADDITION-DIFF 的「候選」是候選追加需求或檔名，不是記憶候選；程式的 intent=candidate 是「未明示長期」的意圖值（自動提升時需要重複門檻），與「待審」狀態不同，任何 intent 都可能處於 pending；01/03 的「待確認」在程式中沒有獨立狀態，只以 pending 加 ambiguous 旗標表示（pool.py:445、:486）。沒有任何文件把候選當成正式記憶。
 - 限制：用語重疊不改變權限，但讀 ADDITION-DIFF 的「（新增候選）」或 pool.md 的「預設 candidate」時容易混淆。建議在 RULES.md 或 pool.md 給出定義。
@@ -270,7 +270,7 @@
 - 依據：
   - 【後續決策】07-final-goal.md:25「宿主不能核准」、:85；docs/m1-design.md:69、:338、:346「只有擁有者要求時才 propose；永不核准」
   - 【原規劃】04-integrations.md:4「MCP 不開放直接核准」、:25「宿主只能提交候選、不能自行宣告核准」
-  - 【後續決策】分類與核准分離：ADDITION-TWO.md:48「分類試跑結果不等於正式核准」；drafts/memory-classification/SKILL.md:3、:39「分類與核准分離」；ADDITION-RECONCILIATION.md:17
+  - 【後續決策】分類與核准分離：ADDITION-TWO.md:48「分類試跑結果不等於正式核准」；agent-skills/_drafts/memory-classification/SKILL.md:3、:39「分類與核准分離」；ADDITION-RECONCILIATION.md:17
   - 【程式】claudex/pool.py:588-589（host 只能 propose）、:336-372（approve 需要預覽 digest、base 一致、乾淨工作樹，並通過 promotable；人工核准、自動提升與回饋寫入都經過 :349 的 promotable）；claudex/mcp.py:47-67（沒有 approve 工具）
   - 【測試／驗收】tests/test_interface.py test_real_stdio_errors_permissions_and_restart（:63、:72 經 MCP 呼叫 approve 得到 -32602）；tests/test_pool.py test_independent_authority_and_five_reviewers（:97-98 host 不能 authorize）；docs/requirements.csv:68 HOST-02
   - 【本次實測】work-items12/approval_probe.out.txt 第 8、9、12 行（host 呼叫 approve、preview、authorize 都得到 owner review required）
@@ -283,7 +283,7 @@
 - 依據：
   - 【原規劃】03-memory-and-git.md:27「分類由 AI 自動判斷，尚待確認者不進正式規則」
   - 【後續決策】ADDITION-DIFF.md:20；ADDITION-TWO.md:35「分類由 AI 處理，通常不需要使用者逐項確認；目前只是獨立草案，未接入既有程式」、:60、:102「不新增逐筆人工分類程序」；07-final-goal.md:29；docs/m1-design.md:49、:55
-  - 【後續決策】drafts/memory-classification/SKILL.md:8（尚未接入 CLI、MCP、Hooks）、:29（證據不足時標 unclassified）、:39、:52、:54（只做過靜態核對）
+  - 【後續決策】agent-skills/_drafts/memory-classification/SKILL.md:8（尚未接入 CLI、MCP、Hooks）、:29（證據不足時標 unclassified）、:39、:52、:54（只做過靜態核對）
   - 【後續決策】docs/pool.md:38「只有完成分類並具來源、證據者可提升」、:48「來源、權限、分類、適用範圍及高影響變更須重新審查」
   - 【程式】claudex/pool.py:67（接受 unclassified 候選）、:119（promotable 拒絕 unclassified）、:396（自動提升只容許 body、why、evidence、method 變動）、:462 的註解「A corrected classification or scope is high impact and needs a fresh human review」
   - 【本次實測】work-items12/approval_probe.out.txt 第 2 行（unclassified 核准被拒）、第 17 行（改了 type 且收據相符仍為 pending）、第 23 行（domains 欄位被拒）
@@ -756,7 +756,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 
 - 依據：
   - claudex/pool.py:17 TYPES 共 12 種：background、preference、collaboration-rule、judgment-principle、lesson、method、template、acceptance、project-context、decision、progress、resource。pool.py:18 定義 RULES。pool.py:23、100-101、122-123：method 必須附 10 欄交接資料
-  - 01-requirements.md:18；03-memory-and-git.md:29-42；drafts/memory-classification/SKILL.md:14-27 使用同一組 12 個英文識別碼
+  - 01-requirements.md:18；03-memory-and-git.md:29-42；agent-skills/_drafts/memory-classification/SKILL.md:14-27 使用同一組 12 個英文識別碼
   - tests/test_pool.py test_all_types_and_method_handoff（200-212：memory 9 條、rules 3 條）。docs/traceability.md:42-104（12 類 × 4 種來源 × 3 種 scope 的實驗輸出 PASS）。requirements.csv L6 POOL-05 驗收通過
   - 本次合成檢查：pool.TYPES 共 12 種；RULES 為 acceptance、collaboration-rule、judgment-principle
 - 差異：程式、原始規格與 SKILL 草案的 12 種 type 一致。ADDITION-TWO §5 與 SKILL:29 都明確表示不新增也不取代 type。SKILL 的「Rule」呈現群組正好等於 pool.RULES 的三種。
@@ -798,7 +798,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 - 依據：
   - claudex/ 只有一套條目 schema（pool.py:24-26 REQUIRED／OPTIONAL／SYSTEM）、一種正式儲存（主題檔）與一個候選佇列；全文搜尋 domain、moment、seed、dream 都沒有實作命中
   - ADDITION-TWO.md:50-52「新增的 Domain、Moment 與初始資料不是平行的第二套權威資料模型」；ADDITION-DIFF.md:11、20、42
-  - drafts/memory-classification/SKILL.md:8「尚未接入 CLI、MCP、Hooks 或 Dream Mode」；ADDITION-TWO.md:35
+  - agent-skills/_drafts/memory-classification/SKILL.md:8「尚未接入 CLI、MCP、Hooks 或 Dream Mode」；ADDITION-TWO.md:35
   - docs/m1-design.md:53-57 計畫在同一條目上加選填的 domains 欄位，不另建資料庫
 - 差異：目前沒有平行的資料模型，原因是 Domain 與 Moment 都還沒實作。M1 設計的方向（在同一條目加欄位）也沒有另建模型。
 - 限制：這是「尚未新增任何東西」的狀態，不代表 Domain 已經整合；Domain 本身見 4c。
@@ -807,7 +807,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 #### 7f｜規格衝突｜四個呈現群組與目錄對應的文件差異
 
 - 依據：
-  - drafts/memory-classification/SKILL.md:29：偏好歸 preference；規則歸 collaboration-rule、judgment-principle、acceptance；經驗通常對應 lesson；流程對應 method；「其餘維持既有類型」
+  - agent-skills/_drafts/memory-classification/SKILL.md:29：偏好歸 preference；規則歸 collaboration-rule、judgment-principle、acceptance；經驗通常對應 lesson；流程對應 method；「其餘維持既有類型」
   - docs/m1-design.md:40-43（§2.1）：preferences/ 放 preference 與 background；workflows/ 放 method 與 template；experiences/<領域>/ 放 lesson、decision、project-context、progress、resource
   - ADDITION-DIFF.md:36-39：preferences 是個人偏好，experiences 是各領域經驗，workflows 是可重複使用的流程
   - 現行程式 pool.py:159-161 只分 rules/ 與 memory/；f12ea34 沒有修改 §2.1 的對應
@@ -847,8 +847,8 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 #### 9a｜待驗證｜分類規範示例（SKILL.md、ADDITION-TWO §4）與產品驗收的區分
 
 - 依據：
-  - drafts/memory-classification/SKILL.md:3,8 — 只產生供審閱的分類草案，不修改記憶；「尚未接入 CLI、MCP、Hooks 或 Dream Mode」
-  - drafts/memory-classification/SKILL.md:41-46 — 四個合成範例；:54 — 六個合成例「僅靜態文件分類核對，不代表正式宿主、記憶寫入或流程測試已通過」
+  - agent-skills/_drafts/memory-classification/SKILL.md:3,8 — 只產生供審閱的分類草案，不修改記憶；「尚未接入 CLI、MCP、Hooks 或 Dream Mode」
+  - agent-skills/_drafts/memory-classification/SKILL.md:41-46 — 四個合成範例；:54 — 六個合成例「僅靜態文件分類核對，不代表正式宿主、記憶寫入或流程測試已通過」
   - ADDITION-TWO.md:35 —「目前只是獨立草案，未接入既有程式」；:37-40 兩個示例（點子驅動開發、Super Router 歷史討論）；:42 —「並非全量對話處理、獨立程式測試或正式私人記憶寫入」
   - ADDITION-TWO.md:89 — 沉澱／分類 Skill 的驗收證據應是「普通合成文件的分類結果、來源與理由」
   - commits 6547cef、754d22e、e828b90 — 只有文件與草案變更，沒有程式
@@ -874,7 +874,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
   - tests/test_pool.py:200-212 — 十二種 type 都能提案、核准與定位；method 缺交接細節時不能核准；rules 與 memory 目錄分流。docs/requirements.csv:6 POOL-05「驗收通過」
   - docs/traceability.md:42-104 — 12 種 type × 4 種來源 × 3 種 scope 的 CLI 實驗，含停用、取代與還原
   - docs/requirements.csv:10 POOL-09；docs/traceability.md:109-156 — Dot Agent 用 distill 讀合成舊對話，辨識成果、決策、方法與教訓，提成專案範圍的 lesson 並排除未決項
-  - claudex/pool.py:17,67,118-119 — 十二種 type 加上 unclassified，unclassified 不能核准；docs/pool.md:38；drafts/memory-classification/SKILL.md:14-29 的 type 表與 pool.TYPES 一致
+  - claudex/pool.py:17,67,118-119 — 十二種 type 加上 unclassified，unclassified 不能核准；docs/pool.md:38；agent-skills/_drafts/memory-classification/SKILL.md:14-29 的 type 表與 pool.TYPES 一致
   - claudex/pool.py:24-25,159-161；claudex/repository.py:212-213 — 沒有 domains 欄位，檔案只分 rules/ 與 memory/；本次實跑 domains 被拒（work-689j/jcheck.json）
   - docs/requirements.csv:99 FUT-06 — 分類枚舉、細部 schema 與樣本仍待決定；ADDITION-TWO.md:47 — 新目錄與現有 memory/rules 的相容映射尚待設計
   - docs/m1-design.md:51-57（主線）— 起始領域是 business、coding、css、design、idea、testing、general（沿用 ADDITION-DIFF.md:13-18），與 ADDITION-TWO.md:21-29 的七大領域不同；要到 f12ea34 才改成七大領域
@@ -895,7 +895,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 #### 10b｜尚未完成｜README 索引缺漏的文件
 
 - 依據：
-  - README.md:32-40 未列：ADDITION-DIFF.md、ADDITION-TWO.md、ADDITION-RECONCILIATION.md、drafts/memory-classification/SKILL.md、docs/images/claudex-architecture.png、docs/m1-design.md、docs/gaps-2026-11-29.md；也未列 docs/recheck-2026-11-29-windows.md、docs/traceability.md、TODO.md、benchmarks/README.md
+  - README.md:32-40 未列：ADDITION-DIFF.md、ADDITION-TWO.md、ADDITION-RECONCILIATION.md、agent-skills/_drafts/memory-classification/SKILL.md、docs/images/claudex-architecture.png、docs/m1-design.md、docs/gaps-2026-11-29.md；也未列 docs/recheck-2026-11-29-windows.md、docs/traceability.md、TODO.md、benchmarks/README.md
   - 上列檔案在原始匯出（74 個檔案）中皆存在
   - git log：README 最後修改為 c41b42f（只加 07 一行）；ADDITION-DIFF（ba8f458、1b61687、98569b4）、ADDITION-TWO（e9404b0 至 fa6ae90）、分類草案（6547cef、e828b90）、架構圖（96be1c2）、ADDITION-RECONCILIATION（70a44c5）提交時都未更新 README
   - ADDITION-RECONCILIATION.md:25 第 10 項：「核對 README 索引、圖檔及連結是否已存在；如欠缺列待補」
@@ -907,8 +907,8 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 - 依據：
   - README.md 17 個本機連結全部存在
   - 07-final-goal.md:3（docs/requirements.csv、ADDITION-DIFF.md、docs/m1-design.md）、07-final-goal.md:67（benchmarks/README.md）全部存在
-  - ADDITION-TWO.md:35（drafts/memory-classification/SKILL.md）、:74（連結）與 :76（內嵌圖片）docs/images/claudex-architecture.png 皆存在；ADDITION-TWO.md:7 為外部連結（github.com/obra/superpowers，未連網檢查）
-  - ADDITION-DIFF.md、ADDITION-RECONCILIATION.md、drafts/memory-classification/SKILL.md 沒有 Markdown 連結；ADDITION-RECONCILIATION.md:7-9 以文字提及的檔案皆存在
+  - ADDITION-TWO.md:35（agent-skills/_drafts/memory-classification/SKILL.md）、:74（連結）與 :76（內嵌圖片）docs/images/claudex-architecture.png 皆存在；ADDITION-TWO.md:7 為外部連結（github.com/obra/superpowers，未連網檢查）
+  - ADDITION-DIFF.md、ADDITION-RECONCILIATION.md、agent-skills/_drafts/memory-classification/SKILL.md 沒有 Markdown 連結；ADDITION-RECONCILIATION.md:7-9 以文字提及的檔案皆存在
   - 其餘 28 個 Markdown 檔：70 個本機連結 0 缺失；7 個錨點（例 04-integrations.md:31 → docs/usage.md#連接既有庫及匯入、04-integrations.md:32 → 06-v1-acceptance.md#windows-桌面補充驗收、docs/codex-desktop-distillation.md:3 → 01-requirements.md#自動沉澱2026-11-27-後續確認）依 GitHub 標題規則可解析
   - 圖檔 docs/images/claudex-architecture.png：PNG 1672×941、1,780,597 bytes、blob eadd48d（96be1c2）
 - 差異：沒有斷鏈或失效圖片。
@@ -917,11 +917,11 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 #### 10d｜部分符合｜從 README 出發能否抵達 Addition、分類草案、架構圖、M1 設計與缺口清單
 
 - 依據：
-  - 反向連結統計（work-310/reach.py）：ADDITION-TWO.md 與 ADDITION-RECONCILIATION.md 在 main 上 0 個入站連結；drafts/memory-classification/SKILL.md 與 docs/images/claudex-architecture.png 只被 ADDITION-TWO.md:35、:74、:76 連結，因此從 README 不可達
+  - 反向連結統計（work-310/reach.py）：ADDITION-TWO.md 與 ADDITION-RECONCILIATION.md 在 main 上 0 個入站連結；agent-skills/_drafts/memory-classification/SKILL.md 與 docs/images/claudex-architecture.png 只被 ADDITION-TWO.md:35、:74、:76 連結，因此從 README 不可達
   - ADDITION-DIFF.md、docs/m1-design.md 只經 07-final-goal.md:3 可達（深度 2）；docs/gaps-2026-11-29.md 只經 docs/m1-design.md:3 可達（深度 3），07 第 6 節（07-final-goal.md:106-109）定義缺口清單格式卻未連結
   - docs/recheck-2026-11-29-windows.md 只經 PROGRESS.md、docs/acceptance.md、docs/codex-desktop-distillation.md 可達（深度 2）；TODO.md 無入站連結
   - 07／m1／gaps 寫於 c41b42f，其分支 fork 自 98569b4（早於 ADDITION-TWO 首個提交 e9404b0），由 2c75041 合併，因此未引用 ADDITION-TWO
-  - f12ea34（m1a-storage-foundation，未合併）：07-final-goal.md:3 新增 ADDITION-TWO 連結；docs/m1-design.md:3 新增 ADDITION-TWO 與 drafts/memory-classification/SKILL.md 連結；README 未改
+  - f12ea34（m1a-storage-foundation，未合併）：07-final-goal.md:3 新增 ADDITION-TWO 連結；docs/m1-design.md:3 新增 ADDITION-TWO 與 agent-skills/_drafts/memory-classification/SKILL.md 連結；README 未改
 - 差異：在 main 上，讀者從 README 出發找不到 ADDITION-TWO、分類草案、架構圖與核對文件。f12ea34 合併後，ADDITION-TWO（深度 2）、分類草案與架構圖（深度 3）可經 07 抵達，但 ADDITION-RECONCILIATION 仍無任何入站連結，README 索引仍缺。
 - 限制：可達性只計 Markdown 連結，不計文字提及檔名。
 
@@ -930,7 +930,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 - 依據：
   - 全部 34 個 Markdown 檔中，text 程式框只有 02-architecture.md:3-9（架構流程，非目錄）、03-memory-and-git.md:3-15（記憶庫建議目錄）與 docs/m1-design.md:82-87（收件匣格式）；全文沒有樹狀字元（├ └ │）
   - README.md:11-19 只列指令與文件連結；docs/m1-design.md:126-139 以表格列 claudex/ 模組的計畫改動（含新增 layout.py、runtime.py、hook.py、distill.py），不涵蓋 tests/、acceptance/、benchmarks/、docs/、drafts/、examples/
-  - 實際產品樹（匯出）：根目錄規格與 pyproject.toml、claudex/（9 個 .py）、tests/（6）、acceptance/（含 attention/、runs/）、benchmarks/（3）、docs/（含 images/）、drafts/memory-classification/、examples/（含 restore/）
+  - 實際產品樹（匯出）：根目錄規格與 pyproject.toml、claudex/（9 個 .py）、tests/（6）、acceptance/（含 attention/、runs/）、benchmarks/（3）、docs/（含 images/）、agent-skills/_drafts/memory-classification/、examples/（含 restore/）
   - ADDITION-TWO.md:100「正式產品維持 ClaudeX 工具倉庫和 ClaudeX Memory 記憶倉庫兩部分」（只有文字）；兩倉庫分離另見 README.md:11、:45，01-requirements.md:32，05-skills-and-restore.md:19（皆文字）
   - docs/images/claudex-architecture.png 未描繪產品倉庫
 - 差異：產品倉庫沒有任何目錄圖或樹；兩倉庫的分工與關係也只有文字說明，列為待補。
@@ -973,7 +973,7 @@ ADDITION-TWO 的「原始規格仍為既有版本基準」（:84）與「不改�
 #### C｜部分符合｜分類 Skill 的輸出能否存進現有條目 schema
 
 - 依據：
-  - drafts/memory-classification/SKILL.md:37 的輸出欄位：精煉標題、既有 type、主領域（可空）、其他相關領域、scope、來源引用、分類理由、建議處置（新增候選／補充候選／修正候選／重複／待釐清／不保留）
+  - agent-skills/_drafts/memory-classification/SKILL.md:37 的輸出欄位：精煉標題、既有 type、主領域（可空）、其他相關領域、scope、來源引用、分類理由、建議處置（新增候選／補充候選／修正候選／重複／待釐清／不保留）
   - pool.py:24 REQUIRED：id、topic、type、scope、title、body、why、source_ref、applies、excludes、evidence。pool.py:25 OPTIONAL：status、source_kind、source_version、source_url、license、tags、links、code_ref、method、supersedes。pool.py:63 其他欄位一律拒絕；mcp.py:46 additionalProperties 為 False
   - pool.py:76-79 tags：最多 32 個、每個不超過 100 字、去重並保留順序。search.py:120-122 tags 的檢索權重為 8。search.py:190-198 的 search 摘要不含 tags，只有 get 回完整條目。search.py:14-20、228-233、266-271：沒有 tags／domains 過濾參數，index 與 export 也不輸出 tags
   - 狀態對應：pool.py:463-471、474-483（pending、task-only、duplicate 由 ClaudeX 判定）；pool.py:646-649（return 變 returned、reject 變 rejected）；pool.py:437-446（intent 可為 candidate／once／long-term，另有 ambiguous、reviews）

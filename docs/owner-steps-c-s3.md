@@ -1,5 +1,7 @@
 # 階段 C 擁有者步驟：換機與同步（S3）
 
+> **2026-12-08 註**：第 3–8 節的 ClaudeX 寫入指令（`init`、`connect`、`remote-set`、`restore-apply`、`adapter-apply`、`runtime-apply`）現在可以在 Claude Code 裡由 Claude 用 `owner-plan` 說明、你打「同意 代碼」後以 `owner-run` 執行（[在對話中同意擁有者指令](pool.md#owner-approvals)），不用貼到 PowerShell；`approve` 改成在對話裡打「第 N 筆核准」由 Claude `decide`，`sync` 由 Claude 直接執行。建 VM、Hyper-V 等系統管理員步驟與 GitHub token 的設定仍由擁有者自己做（token 用 Windows 的「編輯您帳戶的環境變數」視窗）。下文的 PowerShell 區塊是 12-01 的原始程序，尚未改寫。
+
 2026-12-01（台北）。對應 [07 首版目標](../07-final-goal.md) 的 S3.1–S3.5 與[路線圖](roadmap-to-100-2026-12-01.md)的 C1–C4。本文件分成兩部分：
 
 - 第 1–8 節：擁有者要準備的東西（乾淨 VM、兩個私人 repo），以及 VM 備妥後 Claude 會執行的每一條指令、預期結果、怎麼分辨成功與失敗。

@@ -26,6 +26,8 @@ COMMANDS = {
     "runtime": ("runtime-plan", "runtime-apply"),
     "worker": ("hook-status", "distill-next", "distill-submit"),
     "owner": ("decide",),
+    "approval": ("owner-plan", "owner-run", "hooks-mode"),
+    "setup": ("install",),
 }
 # layout-migrate previews under --read-only; applying it with a digest needs write access.
 READ_ONLY = {"search", "get", "index", "export", "status", "hosts", "mcp", "layout-migrate", "runtime-plan",
@@ -52,7 +54,11 @@ UNGUARDED = {"search", "get", "index", "export", "status", "hosts", "health", "p
              # The scheduled distiller's session (owner decision 2026-11-30): it only creates pending candidates on
              # the claude-code-hook channel, never approves, and runs as a Claude app scheduled task. distill-next
              # prints excerpts, so worker.dispatch refuses both inside an allowlisted project's folder.
-             "distill-next", "distill-submit"}
+             "distill-next", "distill-submit",
+             # 2026-12-08 owner approvals: owner-plan only describes an owner-only action and stores it under a
+             # four-letter code; owner-run runs it only after the owner typed 同意 CODE in this session's own
+             # transcript (claudex/approval.py, docs/pool.md#owner-approvals). The action itself stays guarded.
+             "owner-plan", "owner-run"}
 # Design 2.5: these run the inbox intake first, so new inbox candidates and inbox errors show.
 INTAKE = {"pending", "review-plan", "review"}
 RUNTIME = {"runtime-plan", "runtime-apply"}
@@ -60,10 +66,11 @@ FLAGS = {"digest": {"layout-migrate"}, "commit": RUNTIME, "checkout": RUNTIME, "
          "plan_id": {"runtime-apply"}}
 CHOICES = {"a": "approve", "r": "return", "j": "reject", "s": "skip"}
 # With the hooks configuration, MCP resolves the project on every call (design 3.10).
-CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide"}
+CONFIGURED = {"mcp", "hook-status", "distill-next", "distill-submit", "decide", "owner-plan", "owner-run",
+              "hooks-mode"}
 # These need no --repo: runtime and distiller actions have none, and the hooks actions read it from hooks.json.
 REPOLESS = RUNTIME | {"hook-status", "distill-next", "distill-submit", "decide", "hosts", "distiller-login",
-                      "distiller-check"}
+                      "distiller-check", "owner-plan", "owner-run", "hooks-mode", "install"}
 # Per-action help (FU-01): purpose, JSON fields and the doc section, printed for `claudex <action> --help`.
 HELP = {
     "distill": "Read selected export files page by page so you can distill proposals from them.\n"
@@ -148,6 +155,25 @@ HELP = {
               "JSON: version (from review-plan), shown (the gated cards' event IDs in the order shown), and provisional (the provisional entry IDs shown, numbered after the cards, when the owner typed 確認 N). The agent "
               "gives no verdict or why; a choice older than choice_window (600 s) or already used is refused.\n"
               "See docs/pool.md#owner-choices",
+    "owner-plan": "Describe one owner-only action for the owner's approval in chat and store it under a four-letter "
+                  "code (2026-12-08).\nJSON: action (init, connect, remote-set, runtime-apply, adapter-apply, "
+                  "restore-apply, authorize, feedback-revert, layout-migrate, reindex, hooks-mode, install), and args (the "
+                  "action's JSON) or file (absolute path of the action's UTF-8 JSON file); --repo, --scope and "
+                  "--config as the action takes them (put commit, plan_id, root, digest inside args, not as flags). "
+                  "Prints code, summary and tell_owner: relay tell_owner to the owner word for word; never type the "
+                  "approval yourself.\nSee docs/pool.md#owner-approvals",
+    "owner-run": "Run the request owner-plan stored, once, after the owner typed 同意 CODE (or approve CODE) as the "
+                 "latest message in this Claude Code session, within approval_window (600 s); refused if any file "
+                 "it reads changed. Give the same --config as owner-plan.\nJSON: code.\nSee docs/pool.md#owner-approvals",
+    "hooks-mode": "Switch the Claude Code capture between probe (check the hooks only) and capture.\n"
+                  "JSON: mode (probe or capture); --config names hooks.json. Inside Claude Code, approve it with "
+                  "owner-plan and owner-run.\nSee docs/pool.md#owner-approvals",
+    "install": "Install or update ClaudeX from the plan `python install.py plan` wrote: runtime, memory pool, "
+               "GitHub sync, Claude Code adapter, capture mode, the agent skills (agent-skills/) and the scheduled "
+               "folder, "
+               "stopping at the first failure.\nJSON: the install plan (use --file). Inside Claude Code it runs only "
+               "through install.py run (owner-run) after the owner typed 同意 CODE.\n"
+               "See docs/install.md#one-step-install",
     "review": "Apply batch decisions; asks card by card on a real console when no JSON is given.\n"
               "JSON: decisions [{event_id, decision (approve, return, reject, skip), digest, why}].\n"
               "See docs/pool.md#batch-review",
@@ -204,6 +230,19 @@ def dispatch(action, repo, context, args):
     return module.dispatch(action, repo, context, args)
 
 
+def push_queued(result, repo):
+    """Owner decision E: push the new commit now that the action has released the writer lock. A failure keeps the
+    commit and the push-due marker for the worker or sync-due; only the status is shown. Actions without --repo
+    (decide, distill-submit) push themselves through worker.push."""
+    if isinstance(result, dict) and result.get("push") == "queued" and repo is not None:
+        from .repository import push_due
+        try:
+            result["push"] = push_due(repo)["status"]
+        except (ValueError, OSError, TypeError, KeyError):
+            pass
+    return result
+
+
 def intake(repo):
     """Line 4's inbox procedure; it takes the writer lock per proposal, so callers hold no lock here."""
     report = inbox.ingest(repo)
@@ -213,6 +252,18 @@ def intake(repo):
 def _say(text):
     sys.stdout.buffer.write((text.rstrip("\n") + "\n").encode("utf-8"))
     sys.stdout.flush()
+
+
+def _complain(text):
+    """An error line on stderr as UTF-8, like the JSON on stdout, so Chinese in a message (同意 CODE) survives a
+    legacy console code page; a stream without a buffer (tests) takes the text."""
+    sys.stderr.flush()
+    buffer = getattr(sys.stderr, "buffer", None)
+    if buffer is None:
+        print(text, file=sys.stderr)
+        return
+    buffer.write((text + "\n").encode("utf-8"))
+    buffer.flush()
 
 
 def _terminal():
@@ -361,8 +412,8 @@ def main(argv=None):
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--repo", type=Path,
-                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-*, hook-status "
-                             "and decide)")
+                        help="memory repo root (optional for hosts, runtime-*, distiller-*, distill-*, hook-status, "
+                             "decide, owner-plan, owner-run, hooks-mode and install)")
     parser.add_argument("--scope", type=parse_scope, action="append",
                         help="repeat for each allowed scope; default: global")
     parser.add_argument("--revision", type=parse_revision, action="append", metavar="NAME=SHA",
@@ -379,8 +430,8 @@ def main(argv=None):
     parser.add_argument("--root", help="runtime-plan/apply: the install root "
                                        "(default: CLAUDEX_HOME, else %%USERPROFILE%%/.claudex on Windows)")
     parser.add_argument("--plan-id", dest="plan_id", help="runtime-apply: the reviewed plan_id")
-    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit, decide: "
-                                                    "the Claude Code hooks.json")
+    parser.add_argument("--config", type=Path, help="mcp, hook-status, distill-next, distill-submit, decide, "
+                                                    "owner-plan, owner-run, hooks-mode: the Claude Code hooks.json")
     argv = sys.argv[1:] if argv is None else list(argv)
     action = _help_action(argv)
     if action is not None:
@@ -395,13 +446,16 @@ def main(argv=None):
         # Only stops processes that inherit CLAUDECODE; it is not a hard boundary (design 4.5, 7).
         # FU-33: presence, as in hook.py and the docs, so an empty value is guarded too. propose alone has an
         # in-session route (docs/usage.md, docs/pool.md), so its refusal names it. One line, no usage block.
+        from .approval import APPROVABLE
         other = ("; inside a Claude Code session, use the ClaudeX MCP propose tool, the import action, or write "
                  "the candidate to the memory repository's inbox/ (docs/pool.md)") if opts.action == "propose" else (
             "; inside a Claude Code session, show the gated cards, let the owner type the choice (approve 1) "
             "and run decide (docs/pool.md#owner-choices)") if opts.action in {"approve", "return", "reject",
-                                                                            "review", "confirm"} else ""
-        print(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
-              f"run it from your own terminal{other}", file=sys.stderr)
+                                                                            "review", "confirm"} else (
+            "; inside a Claude Code session, run owner-plan, relay its summary, and after the owner types "
+            "同意 CODE run owner-run (docs/pool.md#owner-approvals)") if opts.action in APPROVABLE else ""
+        _complain(f"claudex: error: {opts.action} is refused inside Claude Code (CLAUDECODE is set); "
+                  f"run it from your own terminal{other}")
         return 2
     if opts.read_only and opts.action not in READ_ONLY:
         parser.error("this action requires write access")
@@ -444,15 +498,7 @@ def main(argv=None):
             result = dispatch(opts.action, repo, context, args)
         if report is not None:
             result["inbox"] = report
-        if isinstance(result, dict) and result.get("push") == "queued" and repo is not None:
-            # Owner decision E: push the new commit now that the action has released the writer lock. A failure
-            # keeps the commit and the push-due marker for the worker or sync-due; only the status is shown.
-            # Actions without --repo (decide, distill-submit) push themselves through worker.push.
-            from .repository import push_due
-            try:
-                result["push"] = push_due(repo)["status"]
-            except (ValueError, OSError, TypeError, KeyError):
-                pass
+        push_queued(result, repo)
         # Markdown export is a text interface that works with shell redirection.
         if opts.action in {"index", "export"}:
             output = result["markdown"]
@@ -463,5 +509,5 @@ def main(argv=None):
             return 1
         return 0
     except (ValueError, OSError, TypeError, KeyError, RecursionError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"claudex: {error}", file=sys.stderr)
+        _complain(f"claudex: {error}")
         return 1

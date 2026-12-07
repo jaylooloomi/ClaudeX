@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`）與 `authorize`、`confirm`、`feedback-revert` 等請從一般終端機執行。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`、`confirm`）在 Claude Code 裡由擁有者在對話打字、Agent 以 `decide` 套用；`authorize`、`feedback-revert` 等擁有者指令由擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行；擁有者自己在一般終端機執行也可以。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），以及擁有者在對話裡打「同意 代碼」後才執行擁有者指令的 `owner-plan`、`owner-run`（見[在對話中同意擁有者指令](#owner-approvals)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -235,6 +235,28 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 這樣做讓冒充的決定留下痕跡，但不是無法偽造：Agent 能讀寫狀態資料夾和對話紀錄。見 [M1 設計](m1-design.md)。
 
+<a id="owner-approvals"></a>
+
+## 在對話中同意擁有者指令（2026-12-08）
+
+擁有者不開 PowerShell（擁有者決定 E）。只有擁有者能做的指令（不在 `UNGUARDED` 裡，Claude Code 裡會被拒）改成兩步：Agent 說明，擁有者在對話裡打字同意，Agent 再執行。
+
+1. Agent 執行 `owner-plan`，JSON 是 `{"action": "<指令>", "file": "<參數檔絕對路徑>"}` 或 `{"action": "<指令>", "args": {...}}`，`--repo`、`--scope`、`--config` 照那個指令本來的寫法放在外面。ClaudeX 檢查指令在允許清單內，算出摘要值（指令、參數、`--repo`／`--scope`、白話說明、建立時間與會話，以及它會讀的檔案內容：參數檔、`authorize` 的 `receipt_file`、`hooks-mode` 的 `hooks.json`；`*-apply` 另外先跑對應的 `*-plan`，`plan_id` 不符就直接拒絕），把請求存在 `<state_dir>/owner-approvals/pending/<代碼>.json`，回傳四個字母的代碼（由摘要值與亂數導出，只用 `ACDEFHJKMNPRTUVWXY`，不會被讀成數字）和一句白話的 `summary`／`tell_owner`。
+2. Agent 把 `tell_owner` 原樣轉告。擁有者打「同意 K7QM」或 `approve K7QM`。整則訊息只能是動詞加代碼（可加「」或結尾一個句號、驚嘆號）；「好」「ok」、問句、引用在長訊息裡的「同意 …」都不算。不用「核准」，免得和[在對話中決定](#owner-choices)的卡片動作混淆。
+3. Agent 執行 `owner-run {"code": "K7QM"}`。通過以下檢查才執行：
+   - 請求還在 `pending/`、沒用過，存檔後沒被改過（重算摘要值和代碼），它讀的檔案內容和建立時一樣；
+   - 是同一個會話建立的請求；
+   - 這個會話自己的對話紀錄裡，**最新一則人打的訊息**（`origin.kind` 或 `turnOrigin` 是 human，`claude -p`／SDK 只有 `headless_human` 時算；工具結果、hook 或系統插入、`isMeta`、子代理、Agent 自己的訊息都不算）正好是這個代碼的同意，時間晚於 `owner-plan`，而且在 `approval_window` 秒內（`hooks.json`，預設 600）。擁有者之後又打了別的話，同意就失效；
+   - hook 已安裝且在 capture 模式時，UserPromptSubmit 也把同意記在 `owner-approvals/ledger-<會話雜湊>.json`（只有提示 ID、對話紀錄路徑、時間、代碼，不存文字，一天後清除）；有這筆紀錄就必須和對話紀錄是同一則提示。
+4. 通過後先把請求移到 `used/`（只能用一次），再在同一個程序裡照擁有者 CLI 的方式執行，通道是 `owner-prompt`；指令自己產生的 commit 照原本的種類記錄。結果不論成敗都在 `owner-approvals/audit.jsonl` 加一行：時間、代碼、指令、摘要值、提示 ID、會話雜湊、hook 紀錄是否吻合、結果。
+
+**找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用；第一次 `runtime-apply` 時執行環境還不存在，Agent 在 clone 的資料夾用系統 Python 執行 `python -m claudex owner-plan`／`owner-run`（不加 `-I`，見[安裝指南](install.md)第 2 步）。找不到時拒絕，並給出等效的終端機指令。這時 Agent 先請擁有者在同一台電腦的 Code 分頁開新對話再試；仍找不到、而且擁有者說要自己做時，才給一行在「命令提示字元」執行的指令（不用 PowerShell）。
+
+
+**可以這樣同意的指令**：`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、`layout-migrate`（只限帶 `digest` 的套用）、`reindex`，以及新的 `hooks-mode {"mode": "probe"|"capture"}`（切換 `hooks.json` 的模式，其他欄位不動；不必再手改 `hooks.json`）。另有組合指令 `install`：由 `python install.py plan` 寫出的安裝計畫檔（`file`）一次涵蓋執行環境、記憶庫、同步、接上 Claude Code、擷取模式、skill 與排程資料夾，擁有者只同意一次，`python install.py run --code 代碼` 就是它的 `owner-run`（見[一句話安裝](install.md#one-step-install)）。其中 `adapter-plan`／`adapter-apply` 要在執行環境的直譯器裡跑，所以由子程序執行；子程序只在 `owner-approvals/used/` 有一小時內用過、內容相同的 `install` 請求時（或不在 Claude Code 裡時）才動手。不包括：`approve`、`return`、`reject`、`review`、`confirm`、`rebase`（待審卡片用 `decide`，它會核對擁有者看到的卡片）；CLI 的 `propose`（Agent 本來就用 MCP `propose`、`import` 或 `inbox/` 提名，以擁有者身分提名會讓候選冒充擁有者）；`distiller-login`（要擁有者在互動的 claude 視窗登入，Bash 工具裡做不到）；`distiller-check`（會花費 `claude -p` 呼叫，仍由擁有者決定何時跑）。
+
+這和[在對話中決定](#owner-choices)一樣是軟性邊界：冒充會留下痕跡，但不是不可能。Agent 能讀寫狀態資料夾和對話紀錄檔，也能自己清掉 `CLAUDECODE`；它擋住的是 Agent 順手、或被注入內容引導，在擁有者沒說的情況下執行擁有者指令。見 [M1 設計](m1-design.md) 4.5 與 7 節。
+
 ## 收件匣
 
 沒有 MCP 的 Agent 把候選寫成記憶庫 `inbox/` 下的 `*.md`（先寫 `*.tmp` 再改名）。`inbox/` 列在 `.gitignore`，永不進 Git。格式為兩條 `---` 之間一行 JSON（選填 `intent`，以及 `body` 以外的條目欄位 `entry`），之後是 `body`：
@@ -253,7 +275,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## 寫入通道與保留規則
 
-每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
+每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定，或擁有者打「同意 代碼」後由 [`owner-run`](#owner-approvals) 執行的擁有者指令。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
 ### 不可見字元的範圍
 

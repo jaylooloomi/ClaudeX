@@ -14,7 +14,7 @@
 
 | 看到 | 意思 | 下一步 |
 | --- | --- | --- |
-| `config.mode` 是 `probe` | 只記錄事件，什麼都還沒存 | 擁有者照安裝指南第 6 步改成 `capture` |
+| `config.mode` 是 `probe` | 只記錄事件，什麼都還沒存 | 你用 `owner-plan` 的 `{"action":"hooks-mode","args":{"mode":"capture"}}` 說明並給代碼，擁有者打「同意 代碼」後 `owner-run`（見 SKILL.md「擁有者同意」）；不要叫擁有者改 `hooks.json` |
 | `pool.available` 是 `false` | 讀不到記憶庫 | 照實說，請擁有者檢查 `pool.path` |
 | `events` 沒有最近的紀錄 | hooks 沒觸發 | 確認會話是在允許清單的專案資料夾開的新會話 |
 | `events.UserPromptSubmit.codes` 有 `skip-machine`、`skip-headless` | 那則訊息不是擁有者親手輸入的（Agent 代送或 `claude -p`） | 長期指示和交接只認擁有者親手打的字 |
@@ -73,7 +73,7 @@
 
 - `the entry changed after that commit`：那條之後又改過。先撤銷較新的那次。
 - `that commit changes more than one entry`：那是整批的變更，用第 5 節。
-- `that commit changed only feedback`：那是回饋紀錄，要用擁有者的 `feedback-revert`。
+- `that commit changed only feedback`：那是回饋紀錄，要用擁有者指令 `feedback-revert`：先白話說明要撤銷哪筆回饋，再用 `owner-plan` 的 `{"action":"feedback-revert","args":{"event_id":"<回饋的 event_id>"}}` 給代碼，擁有者打「同意 代碼」後 `owner-run`（見 SKILL.md「擁有者同意」）。
 
 ## 5. 整個記憶庫回到某個舊版本
 
@@ -83,7 +83,8 @@
    "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> revert-preview --json '{"version":"<完整 SHA>"}'
    ```
 
-2. 把差異用白話摘要給擁有者看：哪些條目會消失、改回、恢復。用 Git Bash 重新導向把同一個指令的輸出原樣存成 `D:/claudex-install/revert.json`（不要用 PowerShell 的 `>`）。
+2. 把差異用白話摘要給擁有者看：哪些條目會消失、改回、恢復。用 Git Bash 重新導向把同一個指令的輸出原樣存成 `D:/claudex-install/revert.json`（不要用 PowerShell 工具的 `>`，會寫成 UTF-16）。
+
 3. 問擁有者：「要整個回到這一版嗎？」擁有者在對話裡明確說好之後，你自己執行：
 
    ```bash

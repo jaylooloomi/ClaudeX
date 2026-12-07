@@ -1,6 +1,6 @@
 # 個人 Git 記憶庫
 
-每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令 `init`、`connect`、`remote-set`、`layout-migrate` 請從一般終端機執行，`layout-migrate` 的預覽也一樣。Claude Code 啟動的程序（環境有 `CLAUDECODE`）可以執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作，以及 Agent 替擁有者做的 `sync`、`sync-due`、`revert`（擁有者決定 E，見[安裝與操作](usage.md#誤操作防護)）。
+每個工作或個人權限邊界使用獨立的本機記憶庫，由擁有者選擇是否連接私有遠端。需要 Python、標準 Git CLI 及一個與產品分開的資料目錄。在產品根目錄執行下列指令，或安裝套件後使用 `claudex`。CLI 的 JSON 參數也可用 `--file path.json` 提供。本頁的寫入指令 `init`、`connect`、`remote-set`、`layout-migrate`（帶 `digest` 的套用）是擁有者指令：在 Claude Code 裡由 Agent 用 `owner-plan` 說明、擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行（[在對話中同意擁有者指令](pool.md#owner-approvals)），擁有者不用開終端機；直接執行會被拒絕。只有 `layout-migrate` 的預覽還不在這條路上，仍要在 Claude Code 以外的終端機執行（只有 M1 之前的舊記憶庫需要）。Claude Code 啟動的程序（環境有 `CLAUDECODE`）可以執行 `status`、`health`、`remote-preview`、`revert-preview` 等唯讀動作，以及 Agent 替擁有者做的 `sync`、`sync-due`、`revert`（擁有者決定 E，見[安裝與操作](usage.md#誤操作防護)）。
 
 <a id="git-init"></a>
 
@@ -58,14 +58,14 @@ python -m claudex --repo /absolute/path/second-pool health --json '{"remote":tru
 
 ## 認證：credential helper、SSH agent 或環境變數
 
-預設不需要設定什麼：HTTPS 遠端由 OS 的 Git credential helper（Windows 是 Git Credential Manager）提供帳密，SSH 遠端由 SSH agent 提供金鑰。ClaudeX 執行 Git 時關掉終端機提示，所以第一次登入要先在一般終端機自己跑一次 `git ls-remote <遠端網址>`，讓登入視窗出現。
+預設不需要設定什麼：HTTPS 遠端由 OS 的 Git credential helper（Windows 是 Git Credential Manager）提供帳密，SSH 遠端由 SSH agent 提供金鑰。ClaudeX 執行 Git 時關掉終端機提示，所以用 credential helper 時，第一次登入要在 Claude Code 以外的終端機自己跑一次 `git ls-remote <遠端網址>`，讓登入視窗出現。不想開終端機時改用下面的環境變數：設變數用 Windows 的視窗，其餘由 Claude 在對話裡請你同意後設定。
 
 不想把 token 存進 credential manager，或第二台電腦（例如公司電腦）不方便登入時，可以讓記憶庫在**每次**連到遠端時從一個環境變數讀 token：
 
 1. 在 GitHub 建一個 fine-grained personal access token：Repository access 只選記憶庫那一個 repo（例如 `jaylooloomi/claudex-pool`），權限只給 **Contents: Read and write**（Metadata: Read 會自動帶上）。其他權限都不要給。
-2. 把 token 存成**使用者環境變數**，名稱自己取，例如 `GithubSelfToken`：按「開始」搜尋「編輯您帳戶的環境變數」，在「使用者變數」按「新增」。用 PowerShell 時不要把 token 寫在指令裡（Windows PowerShell 會把打過的指令以純文字存進 PSReadLine 歷史檔），改用 `$t = Read-Host "貼上 token" -AsSecureString; [Environment]::SetEnvironmentVariable("GithubSelfToken", [Net.NetworkCredential]::new("", $t).Password, "User"); Remove-Variable t`。token 只放在這裡，不要貼進對話、JSON 檔或遠端網址。
+2. 把 token 存成**使用者環境變數**，名稱自己取，例如 `GithubSelfToken`：按「開始」搜尋「編輯您帳戶的環境變數」，在「使用者變數」按「新增」，名稱填 `GithubSelfToken`、值貼上 token，按「確定」兩次。這一步由擁有者自己在視窗裡做，不經過對話，也不要用指令設（指令列與殼層歷史檔會以純文字留下 token）。token 只放在這裡，不要貼進對話、JSON 檔或遠端網址。
 3. **完全關掉 Claude app 再打開**（系統匣也要結束）。環境變數只有在程序啟動時讀進來；hooks、MCP 與排程任務都是 Claude app 啟動的程序，舊的程序看不到新變數。一般終端機也要重開。
-4. 在 `remote-preview`／`remote-set` 或 `connect` 的 JSON 加上 `"token_env": "GithubSelfToken"`（變數的**名稱**）。
+4. 在 `remote-preview`／`remote-set` 或 `connect` 的 JSON 加上 `"token_env": "GithubSelfToken"`（變數的**名稱**）。在 Claude Code 裡由 Claude 寫好 JSON、用 `owner-plan` 說明（說明會寫「用環境變數 GithubSelfToken 裡的 token 登入（只記名稱，不記 token）」），擁有者打「同意 代碼」後執行。
 
 ```json
 {"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken"}
@@ -108,7 +108,8 @@ python -m claudex --repo /absolute/path/personal-pool --read-only layout-migrate
 python -m claudex --repo /absolute/path/personal-pool layout-migrate --digest REVIEWED_DIGEST
 ```
 
-不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`；`entries` 也列出已在正確位置的條目（`from` 等於 `to`），真正要搬的條目數看 `moves`，已遷移過的記憶庫是 `moves: 0`、`files` 為空。預覽不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行；但它不在 `CLAUDECODE` 允許的動作之列，預覽也請從一般終端機執行。核對後帶入同一份 `digest` 套用；記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
+不帶 `--digest` 是預覽：列出每條條目的舊路徑、新路徑、受影響檔案與 `digest`；`entries` 也列出已在正確位置的條目（`from` 等於 `to`），真正要搬的條目數看 `moves`，已遷移過的記憶庫是 `moves: 0`、`files` 為空。預覽不寫任何 Git 物件或檔案，所以可在 `--read-only` 下執行；但它不在 `CLAUDECODE` 允許的動作之列，預覽仍要在 Claude Code 以外的終端機執行。核對後帶入同一份 `digest` 套用（在 Claude Code 裡用 `owner-plan` 的 `{"action":"layout-migrate","args":{"digest":"…"}}`，擁有者打「同意 代碼」後 `owner-run`）；
+記憶庫在預覽後有變動時摘要不符，需重新預覽。重跑沒有變更時不建 commit。套用時也刪除不再使用的舊搜尋索引 `.git/claudex/search-v1.sqlite3`。尚未遷移的條目仍可查詢，並會在下一次核准時移到新目錄。
 
 ## ClaudeX 自己的 commit
 

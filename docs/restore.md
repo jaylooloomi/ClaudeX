@@ -1,6 +1,6 @@
 # 還原與宿主接入
 
-還原由記憶庫擁有者從 CLI 發起，請在一般終端機執行：Claude Code 啟動的程序（環境有 `CLAUDECODE`）只能執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽，`restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕（排程提煉的 `distill-next`、`distill-submit` 例外，見[排程提煉](scheduled-distill.md)）。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
+還原由記憶庫擁有者發起：Claude Code 啟動的程序（環境有 `CLAUDECODE`）可以執行 `hosts`、`restore-plan`、`adapter-plan`、`runtime-plan` 等預覽；直接執行 `restore-apply`、`adapter-apply`、`runtime-apply`、`distiller-login` 與 `distiller-check` 會以結束碼 2 拒絕（排程提煉的 `distill-next`、`distill-submit` 例外，見[排程提煉](scheduled-distill.md)）。其中 `restore-apply`、`adapter-apply`、`runtime-apply` 由 Agent 用 `owner-plan` 說明、擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行，擁有者不用開終端機（[在對話中同意擁有者指令](pool.md#owner-approvals)）；`distiller-login`、`distiller-check` 不在這條路上，排程提煉也用不到它們。選擇完整 Git commit，預覽目的地、來源、版本、雜湊、相容條件及待處理差異，再以同一份輸入和 `plan_id` 套用。記憶和規則由指定的私人／本機 Git checkout 提供。Skill 與套件可還原到一個獨立環境。宿主路徑另由擁有者選定。
 
 <a id="restore-cli-example"></a>
 
@@ -78,7 +78,8 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 
 ## 執行環境
 
-Claude Code 的 hooks 與 MCP 由專用執行環境啟動，不直接指向開發中的 checkout。先由擁有者在 checkout 中以系統 Python 預覽並套用：
+Claude Code 的 hooks 與 MCP 由專用執行環境啟動，不直接指向開發中的 checkout。先在 checkout 中以系統 Python 預覽並套用（在 Claude Code 裡：Agent 在 checkout 資料夾用系統 Python 跑 `python -m claudex runtime-plan`，再用同樣的 `python -m claudex owner-plan`／`owner-run` 讓擁有者在對話裡同意 `runtime-apply`；不加 `-I`，否則找不到 checkout 裡的 `claudex`）：
+
 
 ```sh
 python -m claudex runtime-plan --commit FULL_REVIEWED_SHA
@@ -91,7 +92,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 ## Claude Code
 
-`claude-code` 宿主以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；有執行環境收據時，啟動指令必須是收據中的直譯器。沿用上方的 `plan_id`、狀態鎖、備份、意圖與最終收據。`adapter-plan` 是唯讀的，Agent 可以在 Claude Code 裡代跑；`adapter-apply` 會改 `settings.json`，仍由擁有者在一般 PowerShell 執行。這是[擁有者決定 E](owner-decisions-2026-12-06.md)「不需要 PowerShell」的例外，只在安裝、升級與改設定時出現；日常的匯入、推送、停用、撤銷與待審決定都由 Agent 執行。
+`claude-code` 宿主以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；有執行環境收據時，啟動指令必須是收據中的直譯器。沿用上方的 `plan_id`、狀態鎖、備份、意圖與最終收據。`adapter-plan` 是唯讀的，Agent 可以在 Claude Code 裡代跑；`adapter-apply` 會改 `settings.json`，所以要擁有者同意：Agent 把加了 `plan_id` 的 JSON 交給 `owner-plan`（`{"action":"adapter-apply","file":"…"}`），把一句白話說明和代碼轉告擁有者，擁有者在對話裡打「同意 代碼」後 Agent 執行 `owner-run`（2026-12-08，[在對話中同意擁有者指令](pool.md#owner-approvals)）。`owner-plan` 會先重跑一次 `adapter-plan`，計畫變了就先拒絕，不會去問擁有者。這樣[擁有者決定 E](owner-decisions-2026-12-06.md)「不需要 PowerShell」在安裝、升級與改設定時也成立。
 
 ```json
 {

@@ -1,5 +1,7 @@
 # 階段 A 擁有者操作腳本（S1：Claude Code 實機）
 
+> **2026-12-08 註**：ClaudeX 的擁有者指令（`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`hooks-mode` 等）現在可以請 Claude 在對話裡做：它用一兩句白話說明並給代碼，你打「同意 代碼」它才執行（[在對話中同意擁有者指令](pool.md#owner-approvals)），不用開 PowerShell；6.6 節改 `code_version` 後的 `adapter-apply` 也一樣。本腳本其餘的 PowerShell 區塊是 12-01～12-03 擬定的驗收程序，尚未改寫：觀察迴圈、確認視窗沒有 `CLAUDECODE`、終端機逐筆 `review` 這類步驟本來就是在 Claude Code 外面觀察或操作，仍要在一般終端機做。要照新方式做的步驟，驗收紀錄請註明是「對話同意」。
+
 2026-12-01 擬定，2026-12-03 依 12-02 Agent 代操作的結果修訂（新的 P1 與種子、提示須由擁有者親自輸入、G1 計入 shell 改檔、提煉回答 none 的處理）。對應[進度規劃](roadmap-to-100-2026-12-01.md)階段 A 的 A1–A5；A2 與 A6 由 Agent（以下稱 Claude）接手。依據：[M1 設計](m1-design.md) 5.1 探測清單、5.2 S1 證據；[排程提煉](scheduled-distill.md)；[M1 預驗收報告](acceptance-m1-preflight-2026-11-30.md)。證據的收集方式見 [`acceptance/runs/claude-code-m1-TEMPLATE/README.md`](../acceptance/runs/claude-code-m1-TEMPLATE/README.md)。
 
 這份腳本只描述步驟，本身不是證據。只有擁有者在 Code 分頁親自操作後留下的紀錄才算實機結果；沙盒、假 claude 執行檔或 Claude 代為模擬的結果一律標成「模擬」，不算通過（07 底線 7）。

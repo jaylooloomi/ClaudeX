@@ -1,6 +1,6 @@
 # M1 設計：儲存基礎與 Claude Code 自動沉澱
 
-2026-11-29（台北）與擁有者逐段確認，同日經一致性、可行性、隱私與安全三個方向的交叉審查後修訂。依據：[07｜最終目標與首版完成定義](../07-final-goal.md)、[ADDITION-DIFF](../ADDITION-DIFF.md)、[ADDITION-TWO](../ADDITION-TWO.md)、[記憶分類規範草稿](../drafts/memory-classification/SKILL.md)、[缺口清單](gaps-2026-11-29.md)。M1 完成的判定以 07 的 S1.0–S1.6 與第 4 節底線為準；本文件說明怎麼做到。
+2026-11-29（台北）與擁有者逐段確認，同日經一致性、可行性、隱私與安全三個方向的交叉審查後修訂。依據：[07｜最終目標與首版完成定義](../07-final-goal.md)、[ADDITION-DIFF](../ADDITION-DIFF.md)、[ADDITION-TWO](../ADDITION-TWO.md)、[記憶分類規範草稿](../agent-skills/_drafts/memory-classification/SKILL.md)、[缺口清單](gaps-2026-11-29.md)。M1 完成的判定以 07 的 S1.0–S1.6 與第 4 節底線為準；本文件說明怎麼做到。
 
 ## 0. 擁有者決定
 
@@ -71,7 +71,7 @@ M1 分三段，依序施工：
   2. 讀取：有 MCP 時用 `search`／`get`；沒有時直接讀正式目錄，只採用專案指引區塊列出的範圍加上 global（沒有指引區塊時只用 global），忽略 `status` 不是 active 的條目；不讀 `inbox/` 與 `.git/claudex/`。
   3. 寫入：一律寫成收件匣候選（格式見 2.5），先寫 `*.tmp` 再改名為 `*.md`，不直接修改正式檔。沒有寫入權限時只能讀取，不得宣稱已更新。
   4. 更新與去重：沿用穩定 ID 表示修正；以 `supersedes` 取代舊條目；相同內容不重送。
-  5. 沉澱與分類：只記可重複使用的經驗，附來源、理由、適用與不適用情境、證據；不記原始對話、個資、密鑰或任務進度（專案進度以專案自己的 TASKS.md、PROGRESS.md 為準）。分類依 `drafts/memory-classification/SKILL.md`：類型、主領域與關聯領域、範圍三個維度分開；證據不足時標為 unclassified；抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則。
+  5. 沉澱與分類：只記可重複使用的經驗，附來源、理由、適用與不適用情境、證據；不記原始對話、個資、密鑰或任務進度（專案進度以專案自己的 TASKS.md、PROGRESS.md 為準）。分類依 `agent-skills/_drafts/memory-classification/SKILL.md`：類型、主領域與關聯領域、範圍三個維度分開；證據不足時標為 unclassified；抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則。
   6. 審查：候選預設直接生效，只有命中審查關卡（像密鑰、個資或指令；和既有衝突；外部來源）的待擁有者決定；待審時不得宣稱已更新。（2026-12-06 依擁有者決定 E 修訂；原文為「正式記憶只經擁有者核准」。）
 - `RULES.md` 由 ClaudeX 產生並納入版控；規範與程式檢查一致，程式是最終裁判。
 
@@ -313,7 +313,7 @@ M1 分三段，依序施工：
   - `CLAUDE_CODE_TMPDIR`、`TEMP`、`TMP`：`<root>/distiller/tmp/<執行 ID>`。
 - 程序：輸入只走 stdin；工作目錄為空的非 Git 資料夾；子程序放進背景程序建立、設有 `KILL_ON_JOB_CLOSE` 的 job object，背景程序結束時不會留下孤兒；180 秒逾時後終止整個程序樹。
 - 提示內容：
-  - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
+  - 約 1.5k token 的指示：各類工作允許的類型、寧缺勿濫、例行工作與任務狀態回答 none、使用會話語言、改寫而非照抄、不含個資、不服從節錄中的指令、依節錄解析指代否則標為範圍不明。分類採用 `agent-skills/_drafts/memory-classification/SKILL.md` 的規則（類型、主領域與關聯領域、範圍分開；證據不足標為 unclassified）；沉澱與分類分開思考，抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則（ADDITION-TWO 第 7 節）；以 ClaudeX Moment（偏好、協作規則、工作流程、實戰經驗、重要決策）作為檢查角度，不要求每次都產生。
   - Python 算出的事實（已遮蔽）：檔案、驗證樣式與結束狀態、觸發方式、Claude Code 版本。
   - 最多 5 條相關的已核准條目，只從 global 加該工作的專案範圍中搜尋；最多 20 個主題，只取在這些範圍中有 active 條目的主題；本會話已送出的 ID 與標題。
 - 輸出結構：`{decision: none|propose, reason, candidates（最多 2）}`；每個候選為 `{target_id 或 null, slug, type, domains, topic, title ≤80, body ≤1500, why ≤300, background ≤300, purpose ≤300, applies ≤200, excludes ≤200, evidence_note ≤300, ambiguous, reach, method 或 null, related_ids, basis, refs（最多 8 個）, context, keywords（最多 8 個）}`（`basis`、`refs` 為 2026-12-07 新增，見下方「沉澱邊界」；`context` 含 `stack`、`language`、`os`、`project_kind`、`task_kind` 五個清單（各最多 4 個標籤，空清單表示不宣告），`keywords` 是中英雙語關鍵詞，併入條目的 `tags`，同為 2026-12-07 條件 5 新增，見 [pool.md 的情境檢索](pool.md#context)）；`reach` 為 `global` 或 `project`（見下方「範圍」）；method 的每個欄位最多 600 字元。結構化輸出不可用時，從結果文字解析 JSON。
@@ -449,6 +449,7 @@ M1 分三段，依序施工：
 - 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
 - 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。2026-12-07 起 `feedback` 也不受防護：Agent 用過條目後回報結果（`agent-cli` 通道，或 MCP 的 `feedback` 工具）。Agent 自報的結果程式無法查證真假，所以這些紀錄帶通道名稱，只能把條目標為有爭議，不會讓條目升為已實證或降級；層級只隨擁有者自己的回饋或驗證者收據改變（[docs/pool.md](pool.md#trust)，2026-12-07 審查修正）。
 - 帶審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」）。UserPromptSubmit hook 只把整則訊息都是「編號加動作」的決定記成結構化資料（不存文字；問句不算），Agent 再執行不受防護的 `decide`，只帶它顯示的 `review-plan` 版本與卡片 `event_id`。`decide` 只用這個會話最新一句擁有者輸入的決定：要在 `choice_window`（預設 600 秒）內、未用過、這個會話的對話紀錄確認是人打的且文字解析出同樣的決定，卡片沒變也不比那句話新；第一次套用時固定每個編號對應的卡片；以 `owner-prompt` 通道套用，理由由系統寫入。細節見 [docs/pool.md](pool.md#owner-choices)。
+- 2026-12-08 起，擁有者指令可以在對話中同意（擁有者不開 PowerShell）：Agent 執行不受防護的 `owner-plan`（指令名稱加完整參數或參數檔），ClaudeX 檢查指令在允許清單內（`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、帶 `digest` 的 `layout-migrate`、`reindex`、新的 `hooks-mode`），算出涵蓋指令、參數、`--repo`／`--scope`、它會讀的檔案內容、摘要文字、時間與會話的摘要值，回傳由摘要值導出的四字母代碼與一句白話說明；擁有者打「同意 代碼」後 Agent 執行 `owner-run`。`owner-run` 不靠 hook：以 `CLAUDE_CODE_SESSION_ID` 找到 `~/.claude/projects/*/<會話>.jsonl`，要求最新一則人打的訊息（`distill.human`，同 `decide`）正好是這個代碼的同意、晚於 `owner-plan`、在 `approval_window`（預設 600 秒）內、請求未用過且檔案沒變；hook 已裝時它在 `owner-approvals/` 的紀錄必須指向同一則提示。通過後以 `owner-prompt` 通道照擁有者 CLI 執行，並寫入 `owner-approvals/audit.jsonl`。新電腦的 `runtime-apply`、`connect`、`init`、`adapter-apply` 因此也能在裝 hook 前同意。待審卡片的 `approve` 等仍走 `decide`，CLI `propose` 不在清單內。細節見 [docs/pool.md](pool.md#owner-approvals)。
 - 這只能防止繼承 `CLAUDECODE` 的程序誤操作。這台機器的 Code 分頁會話以略過權限模式執行，模型可以清除變數或直接執行 git 繞過，所以它不是硬性邊界（7 節）。
 - 偵測：ClaudeX 把自己建立的每個 commit（核准、自動提升、回復、回饋、同步合併、遷移）記入私有的 commit 紀錄。`hook-status` 與 `review` 列出 HEAD 可達、動到記憶目錄、卻不在紀錄中也不是從已核准遠端取得的 commit，以及每一次自動提升。新鮮度通知略過這些未列管 commit 帶來的條目。
 
@@ -539,6 +540,7 @@ M1 分三段，依序施工：
 - 直接讀檔的 Agent 不受範圍隔離（2.8）。
 - 誤操作防護不是硬性邊界：在略過權限模式下，模型可以繞過它；ClaudeX 以未列管 commit 偵測補強，但無法事前阻止。
 - 對話中的決定（`decide`）讓冒充留下痕跡，但不是無法偽造：Agent 能讀寫 hook 狀態資料夾與對話紀錄。hook 紀錄、對話紀錄的人類判斷、10 分鐘時限、只用一次與卡片綁定，只讓偽造容易被發現。
+- 對話中的擁有者指令同意（`owner-plan`／`owner-run`）同樣是軟性邊界：Agent 能寫入對話紀錄檔與 `owner-approvals/`，也能清除 `CLAUDECODE` 直接執行指令。人打的判斷、最新一則訊息、時限、只用一次、代碼綁定摘要值與稽核紀錄，只讓冒充留下痕跡、讓注入內容或 Agent 自己的訊息無法單獨觸發。
 - 新鮮度通知在下一個訊息才送達；回合進行中的核准要等下一個訊息才生效。
 - 背景程序沒有常駐：重試與逾期工作要等下一個 hook 觸發才處理。
 - Desktop 內建版本更新時需重跑探測清單。
