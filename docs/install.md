@@ -62,7 +62,7 @@ $py = "$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"
 & $py -I -m claudex --repo D:/claudex-pool health
 ```
 
-`health` 的 `status` 要是 `healthy`。已經有記憶庫（例如另一台電腦推到私有 GitHub 庫的）時改用 `connect`，見[連接既有庫](usage.md#連接既有庫及匯入)。
+`health` 的 `status` 要是 `healthy`。已經有記憶庫（例如另一台電腦推到私有 GitHub 庫的）時改用 `connect`，見[第二台電腦](#second-computer)。
 
 ## 4. 選擇要擷取的專案
 
@@ -154,6 +154,47 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 | `version.mismatch` | `false`；之後 Claude app 更新會變成 `true`，只是提醒，仍會擷取 |
 
 全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），再照 README 裝上 [claudex-memory skill](../README.md#skill)。ClaudeX 的 MCP 預設登記給整個帳號（`mcp_scope: "user"`），裝好後任何資料夾、任何對話都能查詢與沉澱 `global` 經驗；自動擷取仍只在允許清單的專案。
+
+<a id="second-computer"></a>
+
+## 第二台電腦：連接既有的私有 GitHub 記憶庫
+
+第一台電腦已經把記憶庫推到私有 GitHub 庫（例如 `https://github.com/jaylooloomi/claudex-pool.git`）時，第二台電腦（例如公司電腦）不要 `init`，改用 `connect` 下載同一個庫，兩台之後透過 GitHub 互相同步。這裡用環境變數提供 token，不必在這台電腦的 credential manager 登入 GitHub；細節見[認證](git.md#git-auth)。
+
+照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），你說「好」之後由它代為執行，包括只有你能做的 `runtime-apply`、`connect`、`adapter-apply` 與改 `hooks.json`（它會在 Claude Code 外的環境執行，不用你開 PowerShell）。token 一律由你自己處理，不要貼進對話。
+
+1. **準備與取得程式**：照第 0、1、2 步（Python、Git for Windows、clone、`runtime-plan`／`runtime-apply`、設定 `$py`）。
+2. **設定 token 環境變數**（你自己做）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token。這台電腦已經有同名變數就跳過。用 Windows 的視窗設定，token 不會留在任何指令紀錄裡：按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在上半部「使用者變數」按「新增」，變數名稱填 `GithubSelfToken`，變數值貼上 token，按「確定」兩次。
+
+   想用 PowerShell 的話，用下面這段：它會等你貼上 token，畫面只顯示星號，token 不會出現在指令上，也不會被 PowerShell 寫進指令歷史檔。**不要**用把 token 直接寫在指令裡的寫法，Windows PowerShell 會把打過的每一行以純文字存進歷史檔（`%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt`）。
+
+   ```powershell
+   $t = Read-Host "貼上 token" -AsSecureString
+   [Environment]::SetEnvironmentVariable("GithubSelfToken", [Net.NetworkCredential]::new("", $t).Password, "User")
+   Remove-Variable t
+   ```
+
+   然後**完全關掉 Claude app 再打開**，PowerShell 也重開。檢查變數有設好但不印出值：`[bool]$env:GithubSelfToken` 要是 `True`。
+3. **連接記憶庫**（一般 PowerShell）：選一個新的空資料夾（上層要存在、不在任何 Git checkout 裡），例如 `D:\claudex-pool`。把下面內容以 UTF-8 存成 `D:\claudex-install\connect.json`：
+
+   ```json
+   {"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken", "private_confirmed": true}
+   ```
+
+   `token_env` 填變數的**名稱**，不是 token。`private_confirmed: true` 表示你確認這是你自己的私有庫。然後執行：
+
+   ```powershell
+   & $py -I -m claudex --repo D:/claudex-pool connect --file D:/claudex-install/connect.json
+   & $py -I -m claudex --repo D:/claudex-pool health
+   & $py -I -m claudex --repo D:/claudex-pool sync
+   & $py -I -m claudex --repo D:/claudex-pool status
+   ```
+
+   `health` 要是 `healthy`，`sync` 的 `status` 要是 `synchronized`；`status` 的 `remote` 要有 `"token_env": "GithubSelfToken"` 和 `"token_env_set": true`。出現「環境變數 GithubSelfToken 未設定或是空的」表示這個程序看不到變數：確認是「使用者」變數，並重開 PowerShell 與 Claude app。
+4. **接上 Claude Code、探測與擷取、排程提煉、最後檢查**：照第 4 到第 8 步，`--repo` 一律用 `D:/claudex-pool`。這台電腦的允許清單可以和第一台不同。
+5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。背景推送的程序（hooks 的 worker 和 MCP 啟動的 `sync-due`）只會多拿到 `token_env` 指定的那一個變數，交給蒸餾用 `claude -p` 的環境不會有它。`hook-status` 的 `push.error` 出現 `token-env` 時，表示 Claude app 是在設定變數之前開的：完全關掉 Claude app 再打開即可。
+
+已經用 credential manager 登入的電腦也可以改用環境變數：先 `remote-preview` 加 `"token_env": "GithubSelfToken"`，再照預覽 `remote-set`（擁有者指令，在一般 PowerShell 執行）。
 
 ## 之後的維護
 

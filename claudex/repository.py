@@ -38,14 +38,77 @@ PUSH_HELD = frozenset({"merge-conflict", "identity", "remote-refs", "branch", "r
                        "unapproved-paths"})
 # Git children of the windowless background worker must not open console windows.
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+# token_env: the NAME of an environment variable that holds an HTTPS token for the remote (never the token itself).
+TOKEN_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+# Well-known token prefixes (GitHub classic and fine-grained, GitLab); such a value is a token, not a name.
+TOKEN_PREFIX = re.compile(r"(?i)(?:gh[pousr]_|github_pat_|glpat)")
+# The helper reads the token from this fixed variable of the Git child: Python on Windows hands environment names
+# upper-cased, so the owner's own spelling (GithubSelfToken) would not reach Git's sh. Only the child's environment
+# holds the value; argv, files and Git config hold this name and the helper text.
+TOKEN_VAR = "CLAUDEX_REMOTE_TOKEN"
+# The approved remote's host (and port), in a second fixed variable: the helper answers only an https request for
+# that host, so a redirect to another host or a proxy's own authentication request never receives the token.
+TOKEN_HOST = "CLAUDEX_REMOTE_HOST"
+# Answers only "get"; store and erase are ignored, so the token is never written to a credential store.
+TOKEN_HELPER = ('!f() { test "$1" = get || exit 0; p=; h=; while IFS= read -r l; do case "$l" in '
+                'protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; '
+                'test "$p" = https && test -n "$h" && test "$h" = "$' + TOKEN_HOST + '" || exit 0; '
+                "echo username=x-access-token; printf 'password=%s\\n' \"$" + TOKEN_VAR + '"; }; f')
 
 
-def _run(repo, *args, check=True, input_bytes=None):
+def _looks_like_token(value):
+    """A secret pasted where a variable name belongs: a known token prefix, or a long mix of cases and digits."""
+    return bool(TOKEN_PREFIX.match(value) or re.fullmatch(r"[0-9a-fA-F]{32,}", value) or (
+        len(value) >= 30 and re.search(r"[0-9]", value) and re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
+
+
+def _token_env(value, remote):
+    """Validate token_env; errors never repeat the value, which might be a pasted token."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not TOKEN_ENV.fullmatch(value) or _looks_like_token(value):
+        raise ValueError("invalid token_env; give the NAME of the environment variable that holds the token "
+                         "(for example GithubSelfToken), never the token itself; a name of 30 or more characters "
+                         "that mixes upper case, lower case and digits looks like a token, so use a shorter one "
+                         "(token_env 要填環境變數的名稱，不是 token 本身)")
+    if value.upper().startswith("GIT_"):
+        raise ValueError("token_env cannot start with GIT_: ClaudeX removes GIT_* variables before running Git; "
+                         "choose another name")
+    if os.path.isabs(remote) or urlsplit(remote).scheme != "https":
+        raise ValueError("token_env needs an https:// remote; SSH remotes use the SSH agent")
+    return value
+
+
+def _token(name):
+    """The token's value at operation time. Fails naming the variable, never showing a value."""
+    value = os.environ.get(name)
+    if not value:
+        raise ValueError(f"環境變數 {name} 未設定或是空的 (environment variable {name} is not set or is empty); "
+                         "set it as a user environment variable holding the token, then restart the Claude app")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError(f"環境變數 {name} 含有換行或控制字元 (environment variable {name} contains a line break "
+                         "or control character); store only the token")
+    return value
+
+
+def _run(repo, *args, check=True, input_bytes=None, token_env=None, token_url=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_PROTOCOL_FROM_USER="0",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
                LC_ALL="C")
-    cmd = ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
+    auth = []
+    if token_env:
+        # The token goes only to the approved https remote named in this command (or token_url).
+        url = token_url or next((a for a in map(str, args) if a.startswith("https://")), None)
+        host = urlsplit(url).netloc if url else ""
+        if not host:
+            raise ValueError("token_env needs an https:// remote")
+        env[TOKEN_VAR] = _token(token_env)
+        env[TOKEN_HOST] = host
+        # The empty value drops every inherited helper (system, global, per-URL), so the OS credential manager is
+        # neither asked nor given the token to store; the helper is then set for the remote's https URL alone.
+        auth = ["-c", "credential.helper=", "-c", f"credential.https://{host}.helper=" + TOKEN_HELPER]
+    cmd = ["git", *auth, "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
            "-c", "protocol.file.allow=always", "-c", "protocol.ssh.allow=always",
            "-c", "protocol.https.allow=always", "-c", "http.sslVerify=true",
            "-c", "user.name=ClaudeX local", "-c", "user.email=local@claudex.invalid",
@@ -63,13 +126,13 @@ def _run(repo, *args, check=True, input_bytes=None):
     return proc
 
 
-def git_bytes(repo, *args, data=None):
-    return _run(repo, *args, input_bytes=data).stdout
+def git_bytes(repo, *args, data=None, token_env=None):
+    return _run(repo, *args, input_bytes=data, token_env=token_env).stdout
 
 
-def git(repo, *args, input_bytes=None):
+def git(repo, *args, input_bytes=None, token_env=None):
     """Return UTF-8 Git output, preserving embedded NULs and data whitespace."""
-    return git_bytes(repo, *args, data=input_bytes).decode("utf-8").removesuffix("\n")
+    return git_bytes(repo, *args, data=input_bytes, token_env=token_env).decode("utf-8").removesuffix("\n")
 
 
 def head(repo):
@@ -196,7 +259,8 @@ def _remote(value):
             u.password is not None or (u.scheme == "https" and u.username is not None) or
             u.query or u.fragment or not re.fullmatch(r"[A-Za-z0-9_.@:\[\]-]+", u.netloc) or
             not re.fullmatch(r"/[A-Za-z0-9_~./%-]+", u.path)):
-        raise ValueError("invalid remote; store credentials in an OS credential helper or SSH agent")
+        raise ValueError("invalid remote; keep credentials out of the URL: use an OS credential helper, an SSH agent, "
+                         "or token_env (the name of an environment variable holding an HTTPS token)")
     return value
 
 
@@ -207,13 +271,24 @@ def _state(repo):
     if not path.exists():
         return None
     state = json.loads(path.read_text(encoding="utf-8"))
-    return {"remote": _remote(state["remote"]), "branch": _branch(repo, state["branch"])}
+    remote = _remote(state["remote"])
+    return _policy(remote, _branch(repo, state["branch"]), _token_env(state.get("token_env"), remote))
 
 
-def _save_remote(repo, remote, branch):
+def _policy(remote, branch, token_env=None):
+    """The stored remote policy; token_env (a variable name) only when configured."""
+    return {"remote": remote, "branch": branch, **({"token_env": token_env} if token_env else {})}
+
+
+def _token_report(name):
+    """Whether the named variable is set now; the value itself is never returned."""
+    return {"token_env": name, "token_env_set": bool(os.environ.get(name))}
+
+
+def _save_remote(repo, remote, branch, token_env=None):
     directory = private_dir(repo)
     with tempfile.NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8", delete=False) as f:
-        json.dump({"remote": remote, "branch": branch}, f)
+        json.dump(_policy(remote, branch, token_env), f)
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, directory / "remote.json")
@@ -349,7 +424,10 @@ def _status(repo):
         key, _, value = row[2:].partition(" ")
         headers[key] = value
     branch = headers["branch.head"]
-    return {"version": headers["branch.oid"], "clean": clean_tree, "remote": _state(repo),
+    state = _state(repo)
+    if state and state.get("token_env"):
+        state = {**state, **_token_report(state["token_env"])}
+    return {"version": headers["branch.oid"], "clean": clean_tree, "remote": state,
             "branch": "" if branch == "(detached)" else branch}
 
 
@@ -392,6 +470,7 @@ def _create(repo, args, connect):
     repo = _separate(repo)
     branch = args.get("branch", "main")
     remote = _remote(args.get("remote")) if connect else None
+    token_env = _token_env(args.get("token_env"), remote) if connect else None
     if connect and args.get("private_confirmed") is not True:
         raise ValueError("confirm privacy and ownership of the exact remote before connecting")
     if repo.is_dir() and any(repo.iterdir()):
@@ -406,14 +485,16 @@ def _create(repo, args, connect):
             # FU-54: connect only fills an empty or new folder; this one already holds a local-only repository.
             raise ValueError("this folder already holds a memory repository that has no remote; connect only "
                              "fills an empty or new folder, so add the remote with remote-preview and remote-set")
-        if connect and state != {"remote": remote, "branch": branch}:
-            raise ValueError("existing repository has a different remote; preview a remote change")
+        if connect and state != _policy(remote, branch, token_env):
+            raise ValueError("existing repository has a different remote or token_env; preview a remote change")
         return {"repo": str(repo), "version": head(repo), "changed": False}
     if repo.exists() and not repo.is_dir():
         # FU-03: refuse before staging; afterwards it would read as a destination that changed during setup.
         raise ValueError("the target is a file, not a folder; choose an empty or new folder")
     if not repo.parent.is_dir():
         raise ValueError("create the parent directory first")
+    if token_env:
+        _token(token_env)  # fail before staging when the variable is missing
     # Never leave an incomplete init/clone in the chosen destination.
     with tempfile.TemporaryDirectory(prefix=".claudex-setup-", dir=repo.parent) as stage:
         staged = Path(stage) / "memory"
@@ -422,12 +503,12 @@ def _create(repo, args, connect):
         git(staged, "init", "--quiet", "-b", branch)
         if connect:
             _check_route(staged, remote)
-            git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+            git(staged, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}", token_env=token_env)
             _require_marker(staged, "FETCH_HEAD", branch)
             _check_tree(staged, "FETCH_HEAD")
             record_commits(staged, git(staged, "rev-list", "--reverse", "FETCH_HEAD").split(), "fetched")
             git(staged, "merge", "--ff-only", "FETCH_HEAD")
-            _save_remote(staged, remote, branch)
+            _save_remote(staged, remote, branch, token_env)
         else:
             # Blobs hold the generated LF text exactly, whatever the local line ending settings.
             files = {MARKER: f"claudex-memory-v1 {uuid.uuid4().hex}\n", "MEMORY.md": layout.memory_index([]),
@@ -464,9 +545,9 @@ def _names_remote(expected, remote):
     return os.path.normcase(str(Path(expected).resolve())) == os.path.normcase(remote)
 
 
-def _remote_head(repo, remote, branch):
+def _remote_head(repo, remote, branch, token_env=None):
     _check_route(repo, remote)
-    lines = git(repo, "ls-remote", "--heads", "--", remote, f"refs/heads/{branch}")
+    lines = git(repo, "ls-remote", "--heads", "--", remote, f"refs/heads/{branch}", token_env=token_env)
     return lines.split("\t")[0] if lines else None
 
 
@@ -547,15 +628,15 @@ def _sync(repo, args):
         if args.get("push"):
             raise ValueError("no approved remote; local commits retained")
         return {"status": "local-only", "version": current}
-    remote, branch = state["remote"], state["branch"]
+    remote, branch, token_env = state["remote"], state["branch"], state.get("token_env")
     if git(repo, "symbolic-ref", "-q", "HEAD") != f"refs/heads/{branch}":
         raise ValueError("switch to the approved local branch before synchronizing")
     push = args.get("push", False)
     if not isinstance(push, bool) or (push and not _names_remote(args.get("expected_remote"), remote)):
         raise ValueError("a push requires the exact approved remote as expected_remote")
-    advertised = _remote_head(repo, remote, branch)
+    advertised = _remote_head(repo, remote, branch, token_env)
     if advertised:
-        git(repo, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}")
+        git(repo, "fetch", "--no-tags", "--", remote, f"refs/heads/{branch}", token_env=token_env)
         fetched = git(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
         _require_marker(repo, fetched, branch)
         _check_tree(repo, fetched)
@@ -573,7 +654,7 @@ def _sync(repo, args):
             record_commits(repo, [merged], "sync-merge")
             git(repo, "merge", "--ff-only", merged)
     local = head(repo)
-    if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote):
+    if push and not advertised and git(repo, "ls-remote", "--refs", "--", remote, token_env=token_env):
         raise ValueError("remote contains other refs but no approved branch; inspect the destination")
     if push and advertised != local:
         # Changes later removed from HEAD still travel in Git history. Inspect all
@@ -586,10 +667,11 @@ def _sync(repo, args):
         probe = "claudex-" + uuid.uuid4().hex
         update = _run(repo, "-c", f"remote.{probe}.url={remote}",
                       "-c", f"remote.{probe}.pushurl={remote}",
-                      "push", "--porcelain", "--", probe, f"HEAD:refs/heads/{branch}", check=False)
+                      "push", "--porcelain", "--", probe, f"HEAD:refs/heads/{branch}", check=False,
+                      token_env=token_env, token_url=remote)
         if update.returncode:
             raise ValueError(f"git push failed ({update.returncode}); local commits retained")
-    actual = _remote_head(repo, remote, branch)
+    actual = _remote_head(repo, remote, branch, token_env)
     if push and actual != local:
         raise ValueError("the remote no longer points at the local commit; fetch and review")
     return {"status": "synchronized" if actual == local else "local-ahead",
@@ -651,7 +733,10 @@ def _push_code(message):
                          ("Git URL rewriting", "remote-policy"),
                          ("switch to the approved local branch", "branch"), ("local changes preserved", "local-changes"),
                          ("finish the existing Git operation", "local-changes"), ("git push failed", "push-failed"),
-                         ("the remote no longer points", "remote-moved")):
+                         ("the remote no longer points", "remote-moved"),
+                         # token_env names a variable that is missing or empty: retried, as the next process (after
+                         # the owner sets it and restarts the Claude app) can read it.
+                         ("環境變數", "token-env")):
         if message.startswith(prefix):
             return code
     return "offline"
@@ -759,7 +844,8 @@ def dispatch(action, repo, context, args):
                 state = _state(repo)
                 if not state:
                     raise ValueError("no approved remote to check")
-                report["remote_version"] = _remote_head(repo, state["remote"], state["branch"])
+                report["remote_version"] = _remote_head(repo, state["remote"], state["branch"],
+                                                        state.get("token_env"))
                 if report["remote_version"] != report["version"]:
                     raise ValueError("local and remote commits differ; review sync status")
                 report["remote_check"] = "matching commit"
@@ -768,15 +854,23 @@ def dispatch(action, repo, context, args):
             remote = _remote(args.get("remote"))
             branch = _branch(repo, args.get("branch", "main"))
             old = _state(repo)
+            # token_env: a name sets it, null clears it; left out, it is kept only for the same remote, so a token
+            # never follows a change to another host.
+            token_env = args["token_env"] if "token_env" in args else (
+                old.get("token_env") if old and old["remote"] == remote else None)
+            token_env = _token_env(token_env, remote)
             preview = {"expected_head": head(repo), "expected_old": old["remote"] if old else None,
-                       "remote": remote, "branch": branch}
+                       "remote": remote, "branch": branch, "token_env": token_env,
+                       **(_token_report(token_env) if token_env else {})}
             if action == "remote-preview":
                 return preview
             if (args.get("private_confirmed") is not True or "expected_old" not in args or
-                    any(args.get(k) != preview[k] for k in ("expected_head", "expected_old"))):
+                    any(args.get(k) != preview[k] for k in ("expected_head", "expected_old")) or
+                    # A kept token_env must be the one the owner saw: send the preview's token_env back.
+                    (token_env and "token_env" not in args)):
                 raise ValueError("review the current remote preview and confirm private access")
-            _save_remote(repo, remote, branch)
-            return {**preview, "changed": old != {"remote": remote, "branch": branch}}
+            _save_remote(repo, remote, branch, token_env)
+            return {**preview, "changed": old != _policy(remote, branch, token_env)}
         if action == "sync":
             result = _sync(repo, args)
             if args.get("push") and result["status"] == "synchronized":

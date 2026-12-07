@@ -174,7 +174,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
   - Claude Code 背景程序每輪都檢查標記；`distill-submit` 和 `decide` 不帶 `--repo`，送完由自己推一次（推到 `hooks.json` 的記憶庫），回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
   - Agent 也可以自己跑 `sync-due`；它不帶參數，只推到已核准的遠端，所以在 Claude Code 裡也能執行。
 - 推送成功就刪掉標記。失敗時標記和本機 commit 都留著，只記代碼（`error`），不記 Git 的原文：
-  - `offline`、`push-failed`、`remote-moved`：依 1 分、5 分、30 分、2 小時、12 小時的間隔重試，`next_at` 是下一次的時間。
+  - `offline`、`push-failed`、`remote-moved`、`token-env`（`token_env` 指定的環境變數沒設定或是空的，例如 Claude app 在設定變數之前就開著；背景推送的程序只多帶這一個變數，見[認證](git.md#git-auth)）：依 1 分、5 分、30 分、2 小時、12 小時的間隔重試，`next_at` 是下一次的時間。
   - `merge-conflict`（遠端有相關或同一主題的變更，例如「related entries require review」）、`identity`、`remote-refs`、`branch`、`remote-policy`、`local-changes`、`unapproved-paths`：不自動重試，等擁有者處理。擁有者手動 `sync` 推送成功後，標記一併清掉。
 - `hook-status` 的 `push` 顯示 `due`（有沒有待推）、`at`（從何時開始待推）、`attempts`、`error` 和 `next_at`。
 - 本機 commit 不算已同步；只有 `sync` 或 `sync-due` 回 `synchronized` 才算。

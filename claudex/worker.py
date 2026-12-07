@@ -50,12 +50,27 @@ SPOOL = {"session": "session_id", "prompt": "prompt_id", "background": "hold", "
 KINDS = {"stop": "stop", "precompact": "precompact", "sessionend": "session-end", "correction": "correction"}
 
 
-def environment(source=None):
-    """The worker's allowlisted environment plus CLAUDEX_WORKER=1, matching Windows names case-insensitively."""
+def environment(source=None, extra=()):
+    """The worker's allowlisted environment plus CLAUDEX_WORKER=1, matching Windows names case-insensitively.
+    extra adds named variables for one child only (the pool's token_env for a process that pushes)."""
     upper = {k.upper(): v for k, v in (os.environ if source is None else source).items()}
-    env = {name: upper[name.upper()] for name in KEEP if name.upper() in upper}
+    env = {name: upper[name.upper()] for name in (*KEEP, *extra) if name.upper() in upper}
     env["CLAUDEX_WORKER"] = "1"
     return env
+
+
+def token_names(repo):
+    """The pool's token_env NAME as a 0- or 1-tuple, for environment(extra=...); the value is never read here.
+    Only a process that pushes gets it: the distiller's environment (environment() with no extra) never does."""
+    # Read remote.json directly (no Git child, as this runs inside the hook's time budget); the pushing process
+    # validates the whole policy again before any network operation.
+    try:
+        path = repository.private_dir(Path(repo), create=False) / "remote.json"
+        name = json.loads(path.read_text(encoding="utf-8")).get("token_env") if path.is_file() else None
+    except (OSError, ValueError, AttributeError):
+        return ()
+    ok = isinstance(name, str) and repository.TOKEN_ENV.fullmatch(name) and not name.upper().startswith("GIT_")
+    return (name,) if ok else ()
 
 
 def scheduled(config):
@@ -110,7 +125,8 @@ def spawn(config_path):
                else Path(sys.executable).with_name("pythonw.exe"))  # the hook runs as <runtime>/Scripts/python.exe
         subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.hook", "--worker", "--config", str(config_path)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=state,
-                         env=environment(), creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, close_fds=True)
+                         env=environment(extra=token_names(config["repo"])),
+                         creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, close_fds=True)
         return True
     except (OSError, ValueError):
         return False
@@ -128,7 +144,7 @@ def spawn_push(repo, runtime_dir=None):
                    else {"start_new_session": True})
         subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex", "--repo", str(repo), "sync-due"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         cwd=str(repo), env=environment(), close_fds=True, **options)
+                         cwd=str(repo), env=environment(extra=token_names(repo)), close_fds=True, **options)
         return True
     except (OSError, ValueError):
         return False

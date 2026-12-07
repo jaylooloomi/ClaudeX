@@ -62,7 +62,7 @@ claudex --repo "$pool" export --json '{"query":"deliverable","limit":3}'
 
 ### 連接既有庫及匯入
 
-- **連接**。擁有人先確認目的地、分支及私人權限，再執行 `claudex --repo 目的地 connect --file connection.json`。輸入形如 `{"remote":"/absolute/authorized-private-bare.git","branch":"main","private_confirmed":true}`。執行 `health`；對獲准的既有遠端可傳入 `{"remote":true}` 核對版本。
+- **連接**。擁有人先確認目的地、分支及私人權限，再執行 `claudex --repo 目的地 connect --file connection.json`。輸入形如 `{"remote":"/absolute/authorized-private-bare.git","branch":"main","private_confirmed":true}`。私有 GitHub 庫要從環境變數讀 token 時，加上變數的名稱（不是 token），例如 `{"remote":"https://github.com/<帳號>/<庫>.git","branch":"main","token_env":"GithubSelfToken","private_confirmed":true}`，見[認證](git.md#git-auth)。執行 `health`；對獲准的既有遠端可傳入 `{"remote":true}` 核對版本。
 - **從歷史匯入**。在舊對話請宿主僅精煉獲准存取的片段。保留方法、條件、決策及 why、來源代號、證據，記錄歷史缺口。CLI 的 `import --file batch.json` 接受 `{"proposals":[...]}`，每個元素與上例的單筆 `propose` 格式相同。於新庫先執行 `init`，匯入後執行 `health`。沒有命中審查關卡的候選會直接生效；命中的可由 `pending` 和 `preview` 人工核查。
 - **檢查狀態**。`status` 顯示本機版本和遠端設定。Git 同步、衝突及回復、審查權與證據收據另見下列文件。[Git 流程](git.md) · [記憶審查](pool.md) · [環境還原](restore.md)
 

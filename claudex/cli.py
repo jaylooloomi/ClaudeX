@@ -73,20 +73,25 @@ HELP = {
     "init": "Create a new standalone memory repository in an empty folder.\nJSON: none.\n"
             "See docs/git.md#git-init",
     "connect": "Clone an existing private memory repository into a new folder.\n"
-               "JSON: remote, branch (default main), private_confirmed: true.\nSee docs/git.md#git-sync",
+               "JSON: remote, branch (default main), private_confirmed: true, optional token_env (the NAME of an "
+               "environment variable holding an HTTPS token, for example GithubSelfToken; never the token itself; "
+               "https remotes only).\nSee docs/git.md#git-auth",
     "health": "Check the repository layout, entries and history.\nJSON: optional remote (true compares with the "
               "remote).\nSee docs/git.md#git-init",
-    "status": "Show the local version, working tree and remote settings.\nJSON: none.\nSee docs/git.md#git-sync",
+    "status": "Show the local version, working tree and remote settings (with token_env, the variable's name and "
+              "token_env_set, never its value).\nJSON: none.\nSee docs/git.md#git-sync",
     "sync": "Fetch and fast-forward or merge from the remote; push only when asked.\n"
             "JSON: optional push: true with expected_remote (the configured remote again).\n"
             "See docs/git.md#git-sync",
     "sync-due": "Push commits waiting for the background push (owner decision E) to the approved remote.\n"
                 "JSON: none. A failure keeps the commits and the push-due marker with a code; a merge refusal waits "
                 "for a manual sync.\nSee docs/pool.md#auto-push",
-    "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main).\n"
-                      "See docs/git.md#git-sync",
-    "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, expected_head and expected_old from "
-                  "remote-preview, private_confirmed: true.\nSee docs/git.md#git-sync",
+    "remote-preview": "Preview a remote destination change.\nJSON: remote, branch (default main), optional "
+                      "token_env (a variable NAME, or null to clear it; left out, it is kept for the same remote).\n"
+                      "See docs/git.md#git-sync and docs/git.md#git-auth",
+    "remote-set": "Apply a reviewed remote change.\nJSON: remote, branch, token_env, expected_head and expected_old "
+                  "from remote-preview, private_confirmed: true. token_env is an environment variable's NAME, or null "
+                  "to clear it.\nSee docs/git.md#git-sync and docs/git.md#git-auth",
     "revert-preview": "Preview restoring memory content to an older commit.\nJSON: version (full commit SHA).\n"
                       "See docs/git.md#git-revert",
     "revert": "Apply a reviewed revert as a new commit.\nJSON: the revert-preview output (version, review, "
