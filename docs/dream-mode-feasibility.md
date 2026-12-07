@@ -41,10 +41,10 @@
 
 | 需求 | 現有元件 | 檔案位置 |
 |---|---|---|
-| 排程執行、權限白名單、工作資料夾隔離 | Code 分頁排程任務「ClaudeX 排程提煉」的整套做法 | `docs/scheduled-distill.md`（「排程任務」「權限」「設定」三節） |
-| 唯讀取題、可重複取 | `distill_next`（記下 served HEAD；鎖忙碌或 Git 逾時時回 deferred） | `claudex/worker.py:830` |
-| 冪等送件、驗證回答 | `distill_submit`、`_answer`、`_receipt` | `claudex/worker.py:866`、`:860`、`:784` |
-| 每日預算、記錄 | `_budget`、`_note`；預設 daily_calls 40、daily_candidates 8、pending_pause 10 | `claudex/worker.py:437`、`:416`、`:616` |
+| 排程執行、權限白名單、工作資料夾隔離 | Code 分頁排程任務「Agents Neuron Hands 排程提煉」（舊名「ClaudeX 排程提煉」）的整套做法 | `docs/scheduled-distill.md`（「排程任務」「權限」「設定」三節） |
+| 唯讀取題、可重複取 | `distill_next`（記下 served HEAD；鎖忙碌或 Git 逾時時回 deferred） | `neuron_hands/worker.py:830` |
+| 冪等送件、驗證回答 | `distill_submit`、`_answer`、`_receipt` | `neuron_hands/worker.py:866`、`:860`、`:784` |
+| 每日預算、記錄 | `_budget`、`_note`；預設 daily_calls 40、daily_candidates 8、pending_pause 10 | `neuron_hands/worker.py:437`、`:416`、`:616` |
 | 鎖、單例 | `_locked`、`singleton`、`repository.lock` | `worker.py:182`、`:156`；`repository.py:138` |
 | 游標、狀態檔、過期清理 | `_cursor`、`_advance`、`_write`、`_read`、`_expire`（QUEUE_TTL 7 天） | `worker.py:552`、`:537`、`:135`、`:148`、`:812` |
 | 空閒訊號 | `_last_events`、`hook_status` | `worker.py:1061`、`:1125` |
@@ -60,7 +60,7 @@
 
 ### 需要新增
 
-1. **`claudex/dream.py`**：Python 預篩，不花 token。
+1. **`neuron_hands/dream.py`**：Python 預篩，不花 token。
    - 用 `repository._topics(repo, HEAD)` 掃描主題檔。
    - 只處理增量：上次 Dream commit 到 HEAD 之間有變動的主題，加上它們的近鄰。
    - 找出完全重複、同範圍的近似重複、unclassified、目錄漂移、回饋偏負、`code_ref` 失效、年齡偏高的條目，並分成群組。
@@ -73,7 +73,7 @@
 5. **設定**：`hooks.json` 新增 `dream: {windows, quiet_minutes, at, policy, daily_dream_batches}`，由 `adapter-plan`／`adapter-apply` 寫入，寫法比照 `distill_mode`。
 6. **狀態檔**：`<狀態資料夾>/dream/<run>.json`，只存主題路徑、條目 ID、基準 HEAD、已完成清單，不存文字。
 7. **（只在選了自動套用時）**新增 `pool._dream_apply`、`dream-undo`，`repository.COMMIT_KINDS`（`repository.py:28`）加 `'dream'`。
-8. **文件**：`docs/dream-mode.md`、排程提示原文；`claudex-memory` skill 加觸發語。
+8. **文件**：`docs/dream-mode.md`、排程提示原文；`neuron-hands-memory` skill 加觸發語。
 9. **資料模型決定**：「過時」要怎麼表示（見第 9 節）。
 
 溯源欄位已經先做好（擁有者決定 B）：每條新條目都有 `background`（背景）、`why`（原因）、`purpose`（目的），合併出來的原則或流程用 `derived_from` 列出根據的原始條目 ID。核准時會檢查這些 ID 存在且看得到，來源條目可以保持 active。Dream Mode 的 `merge` 就靠 `derived_from` 連回原始經驗，見 [pool.md](pool.md#provenance)。
@@ -82,7 +82,7 @@
 
 | 項目 | 定時 04:00 | 閒置偵測 | 手動 |
 |---|---|---|---|
-| 做法 | (a) 另開 Code 分頁任務，Custom cron `0 4 * * *`；或 (b) 掛在現有每小時提煉任務上，04:00 只是門檻裡的預設時段 | (a) 用 hook 事件時間判斷：距最後一個事件超過 N 分鐘，且在允許時段內；或 (b) Windows 工作排程器的 IdleTrigger | `claudex-memory` skill 的自然語言觸發，例如「整理記憶」「claudex dream」；或建一個 Manual 排程任務，用 Run now 執行 |
+| 做法 | (a) 另開 Code 分頁任務，Custom cron `0 4 * * *`；或 (b) 掛在現有每小時提煉任務上，04:00 只是門檻裡的預設時段 | (a) 用 hook 事件時間判斷：距最後一個事件超過 N 分鐘，且在允許時段內；或 (b) Windows 工作排程器的 IdleTrigger | `neuron-hands-memory` skill 的自然語言觸發，例如「整理記憶」「neuron hands dream」；或建一個 Manual 排程任務，用 Run now 執行 |
 | 需要 app 開著、電腦醒著 | 需要。電腦睡眠時那次會跳過 | (a) 需要；(b) 不需要 | 需要（使用者本來就在用） |
 | 可靠度 | 錯過的時段會在開機或喚醒時補跑，補跑時間常常正好是開始工作的時候；另有補跑沒執行的 bug 回報（GitHub #66976、claudeissues 76304） | (a) 看不到別的機器或別的宿主上的活動；(b) 由 OS 判斷使用者是否在場，比較準 | 高 |
 | 會不會搶占工作 | 會，除非指令自己有門檻 | 不會（這就是它的目的） | 由使用者自己決定時機 |
@@ -98,7 +98,7 @@
 4. 期間有新增或變動的條目
 5. 鎖沒有被佔用
 
-定時觸發優先選 (b)，掛在現有每小時任務上，避免兩個排程任務互相跳過。手動不叫 `/dream`，改用自然語言或 `claudex dream`。OS 閒置觸發列為之後的選項。
+定時觸發優先選 (b)，掛在現有每小時任務上，避免兩個排程任務互相跳過。手動不叫 `/dream`，改用自然語言或 `neuron-hands dream`。OS 閒置觸發列為之後的選項。
 
 ## 5 整理流程設計草案
 
@@ -168,7 +168,7 @@
 | revert 範圍過大 | 整個快照還原會連帶還原 Dream 之後的其他 commit | 新增依群組的 `dream-undo` |
 | 自動政策下很晚才發現錯誤 | 自動結構性變更出錯，使用者沒察覺 | 每次 run 都通知摘要；追蹤撤銷率，作為放寬的前提 |
 | 紀錄留副本 | 排程會話的紀錄會留在 `~/.claude/projects/<工作資料夾>`，包含讀到的條目全文 | 與排程提煉相同，屬於已接受的取捨；記憶庫若含敏感內容要重新評估 |
-| 名稱混淆 | Claude Code 內建的 Auto Dream 和 `consolidate-memory` skill 整理的是 Claude 自己的記憶，不是 ClaudeX 記憶庫 | 不用 `/dream` 這個名稱；文件裡寫明兩者的差別 |
+| 名稱混淆 | Claude Code 內建的 Auto Dream 和 `consolidate-memory` skill 整理的是 Claude 自己的記憶，不是 Agents Neuron Hands 記憶庫 | 不用 `/dream` 這個名稱；文件裡寫明兩者的差別 |
 | 合成語料不代表真實分布 | 在合成語料上表現好，不保證對真實記憶庫有用 | 擁有者在隔離副本上試跑一次真實記憶庫，記錄接受率和撤銷率 |
 
 **未知項：**
