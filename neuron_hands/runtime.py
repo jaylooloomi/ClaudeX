@@ -1,4 +1,4 @@
-"""Runtime install from a reviewed commit: product snapshot, dedicated venv and claudex.pth (design 4.1)."""
+"""Runtime install from a reviewed commit: product snapshot, dedicated venv and neuron_hands.pth (design 4.1)."""
 import contextlib
 import hashlib
 import io
@@ -21,7 +21,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 NAME = re.compile(r'[^\x00-\x1f<>:"\\|?*]*[^\x00-\x1f<>:"\\|?* .]\Z')
 ORIGIN = "_origin.json"
 RECEIPT = "claudex-runtime.json"
-PROBE = "import claudex,sys;sys.stdout.buffer.write(claudex.__file__.encode())"
+PROBE = "import neuron_hands,sys;sys.stdout.buffer.write(neuron_hands.__file__.encode())"
 READY = ("ready", "upgrade", "satisfied")
 DIFFERS = "the archive differs from git ls-tree -r; check export-ignore and export-subst attributes"
 
@@ -84,7 +84,7 @@ def default_root(env=None):
     base = env.get("XDG_STATE_HOME")
     root = Path(base) if base else Path.home() / ".local" / "state"
     require(root.is_absolute(), "set XDG_STATE_HOME to an absolute folder")
-    return root / "claudex"
+    return root / "neuron_hands"
 
 
 def root_warnings(root, env=None):
@@ -104,10 +104,10 @@ def root_warnings(root, env=None):
 
 
 def product_roots(product=None):
-    """The running product, plus the checkout that claudex/_origin.json records when it is a runtime snapshot.
+    """The running product, plus the checkout that neuron_hands/_origin.json records when it is a runtime snapshot.
     Checks that keep state, targets and memory out of the product cover every returned folder (design 4.1)."""
     product = Path(repository.PRODUCT if product is None else product).resolve()
-    origin = product / "claudex" / ORIGIN
+    origin = product / "neuron_hands" / ORIGIN
     if not origin.exists() and not origin.is_symlink():
         return [product]
     try:
@@ -116,7 +116,7 @@ def product_roots(product=None):
         data = None
     require(isinstance(data, dict) and set(data) == {"checkout", "commit"} and isinstance(data["checkout"], str)
             and os.path.isabs(data["checkout"]) and data["commit"] == product.name,
-            "invalid product origin in claudex/" + ORIGIN + "; reinstall the runtime")
+            "invalid product origin in neuron_hands/" + ORIGIN + "; reinstall the runtime")
     return [product, Path(data["checkout"]).resolve()]
 
 
@@ -146,7 +146,7 @@ def _layout(root, commit):
     runtime = root / "runtime"
     purelib = sysconfig.get_path("purelib", "venv", vars={"base": str(runtime), "platbase": str(runtime)})
     python = runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    return root / "product" / commit, runtime, python, Path(purelib) / "claudex.pth"
+    return root / "product" / commit, runtime, python, Path(purelib) / "neuron_hands.pth"
 
 
 def _portable(path):
@@ -174,7 +174,7 @@ def _blob_id(data, oid):
 
 
 def _verify(folder, files, origin):
-    """Per-file sha256 when folder holds exactly the commit's files plus claudex/_origin.json, else None.
+    """Per-file sha256 when folder holds exactly the commit's files plus neuron_hands/_origin.json, else None.
     Python writes __pycache__ folders on import; they are not part of the snapshot."""
     found = {}
     for top, dirs, names in os.walk(folder):
@@ -182,7 +182,7 @@ def _verify(folder, files, origin):
         for name in names:
             path = Path(top, name)
             found[path.relative_to(folder).as_posix()] = None if path.is_symlink() else path.read_bytes()
-    if found.pop("claudex/" + ORIGIN, None) != origin or found.keys() != files.keys():
+    if found.pop("neuron_hands/" + ORIGIN, None) != origin or found.keys() != files.keys():
         return None
     if any(data is None or _blob_id(data, files[path][1]) != files[path][1] for path, data in found.items()):
         return None
@@ -214,7 +214,7 @@ def _snapshot(checkout, commit, files, product, origin):
         data = repository.git_bytes(checkout, "--no-replace-objects", "-c", "core.autocrlf=false",
                                     "archive", "--format=tar", commit)
         _extract(data, staging, files)
-        (staging / "claudex" / ORIGIN).write_bytes(origin)
+        (staging / "neuron_hands" / ORIGIN).write_bytes(origin)
         # Read back from disk: a missing file or names that collide on a case-insensitive volume differ here.
         digests = _verify(staging, files, origin)
         require(digests is not None, DIFFERS)
@@ -276,8 +276,8 @@ def _plan(args, repo):
     require(within(top, checkout) and within(checkout, top), "give the top folder of the ClaudeX checkout")
     require(repository.git(checkout, "cat-file", "-t", commit) == "commit", "the SHA must identify a commit")
     files = _tree(checkout, commit)
-    require("claudex/__init__.py" in files and "claudex/" + ORIGIN not in files,
-            "the reviewed commit must hold the claudex package and no claudex/" + ORIGIN)
+    require("neuron_hands/__init__.py" in files and "neuron_hands/" + ORIGIN not in files,
+            "the reviewed commit must hold the neuron_hands package and no neuron_hands/" + ORIGIN)
     product, runtime, python, pth = _layout(root, commit)
     require(not within(sys.executable, runtime), "run runtime-plan with the base Python, not the runtime")
     origin = _json({"checkout": str(checkout), "commit": commit})
@@ -310,7 +310,7 @@ def _plan(args, repo):
 
 
 def runtime_plan(args, repo=None):
-    """Read-only preview of runtime-apply: the snapshot, the venv and claudex.pth with their statuses."""
+    """Read-only preview of runtime-apply: the snapshot, the venv and neuron_hands.pth with their statuses."""
     return _plan(args, repo)[0]
 
 
@@ -339,7 +339,7 @@ def runtime_apply(args, repo=None):
             if rows["runtime"]["status"] == "ready":
                 _venv(runtime, root)
                 done("runtime")
-            stage = "pth"  # The probe below checks what claudex.pth now points at.
+            stage = "pth"  # The probe below checks what neuron_hands.pth now points at.
             if rows["pth"]["status"] != "satisfied":
                 # Intent first: after a crash before the final receipt, a later plan still knows this digest.
                 _write(runtime / RECEIPT, _json(dict(work["receipt"], pending=rows["pth"]["sha256"])))
@@ -348,7 +348,7 @@ def runtime_apply(args, repo=None):
             module = _probe(python, root)
             require(within(module, product), "the runtime imports ClaudeX from outside product/" + plan["commit"])
         except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as exc:
-            if stage == "pth":  # Put the previous claudex.pth and receipt back; the runtime keeps its last snapshot.
+            if stage == "pth":  # Put the previous neuron_hands.pth and receipt back; the runtime keeps its last snapshot.
                 _restore(pth, kept[0])
                 _restore(runtime / RECEIPT, kept[1])
                 plan["installed"] = [key for key in plan["installed"] if key != "pth"]

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from claudex import hook, owner, pool, repository
+from neuron_hands import hook, owner, pool, repository
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -190,14 +190,14 @@ class DecideTest(unittest.TestCase):
         self.type("approve 2")
         version, shown = self.plan()
         env = dict(self.env, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID=SESSION, PYTHONDONTWRITEBYTECODE="1")
-        done = subprocess.run([sys.executable, "-B", "-m", "claudex", "decide", "--config", str(self.config),
+        done = subprocess.run([sys.executable, "-B", "-m", "neuron_hands", "decide", "--config", str(self.config),
                                "--json", json.dumps({"version": version, "shown": shown})],
                               capture_output=True, cwd=PRODUCT, env=env)
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         reply = json.loads(done.stdout)
         self.assertEqual([(r["n"], r["status"]) for r in reply["results"]], [(2, "approved")])
         self.assertEqual(self.row("g-one")["status"], "pending")
-        refused = subprocess.run([sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "approve",
+        refused = subprocess.run([sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.repo), "approve",
                                   "--json", "{}"], capture_output=True, cwd=PRODUCT, env=env)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("decide", refused.stderr.decode("utf-8", "replace"))
@@ -211,7 +211,7 @@ class DecideTest(unittest.TestCase):
         self.type("approve 2")
         version, shown = self.plan()
         env = dict(self.env, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID=SESSION, PYTHONDONTWRITEBYTECODE="1")
-        done = subprocess.run([sys.executable, "-B", "-m", "claudex", "decide", "--config", str(self.config),
+        done = subprocess.run([sys.executable, "-B", "-m", "neuron_hands", "decide", "--config", str(self.config),
                                "--json", json.dumps({"version": version, "shown": shown})],
                               capture_output=True, cwd=PRODUCT, env=env)
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))

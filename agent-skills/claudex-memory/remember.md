@@ -66,7 +66,7 @@
 再自己執行（開頭照 SKILL.md「執行方式」的 `config.agent_call.repo`；範圍照 SKILL.md 的「必帶範圍」填齊）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' propose --scope global --scope project:<名稱> --file 'D:/claudex-install/propose-remember-20261206-windows-paths.json'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' propose --scope global --scope project:<名稱> --file 'D:/claudex-install/propose-remember-20261206-windows-paths.json'
 ```
 
 不在允許清單的資料夾只帶 `--scope global`，`entry.scope` 也只能是 `global`。

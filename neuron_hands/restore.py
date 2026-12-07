@@ -371,7 +371,7 @@ def _isolated_module(command):
     hint = "install ClaudeX into this interpreter (dedicated venv) and rerun adapter-plan from it"
     with tempfile.TemporaryDirectory(prefix="claudex-probe-") as neutral:
         try:
-            run = subprocess.run([str(command), "-I", "-c", "import claudex,sys;sys.stdout.buffer.write(claudex.__file__.encode())"],
+            run = subprocess.run([str(command), "-I", "-c", "import neuron_hands,sys;sys.stdout.buffer.write(neuron_hands.__file__.encode())"],
                                  cwd=neutral, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(hint) from exc
@@ -383,7 +383,7 @@ def _isolated_module(command):
 # ---- claude-code adapter host (design 4.2) -------------------------------------------------------------------
 
 CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd")
-HOOK_MODULE = "-m claudex.hook"
+HOOK_MODULE = "-m neuron_hands.hook"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GUIDE_BLOCK = re.compile(r"(?s)<!-- ClaudeX begin -->.*?<!-- ClaudeX end -->")
 READY = ("ready", "upgrade", "satisfied")
@@ -546,17 +546,17 @@ AGENT_REPO_ACTIONS = ("search", "get", "index", "export", "status", "health", "p
                       "feedback-list", "remote-preview", "revert-preview", "propose", "feedback", "settle", "sync",
                       "sync-due", "disable", "undo", "owner-plan")
 AGENT_PLAIN_ACTIONS = ("hook-status", "decide", "owner-plan", "owner-run")
-AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m claudex .*:\*\)")
+AGENT_RULE = re.compile(r"Bash\('[^']*' -I -m neuron_hands .*:\*\)")
 
 
 def _agent_rule(rule):
-    """A Bash allow rule ClaudeX wrote: the quoted interpreter, -I -m claudex and a prefix match."""
+    """A Bash allow rule ClaudeX wrote: the quoted interpreter, -I -m neuron_hands and a prefix match."""
     return isinstance(rule, str) and AGENT_RULE.fullmatch(rule) is not None
 
 
 def agent_call(command, repo):
     """The exact command prefixes the skill tells the agent to use: plain (no --repo) and repo (with the pool)."""
-    plain = f"{_shell_path(command)} -I -m claudex"
+    plain = f"{_shell_path(command)} -I -m neuron_hands"
     return {"plain": plain, "repo": f"{plain} --repo {_shell_path(repo)}"}
 
 
@@ -848,7 +848,7 @@ def _claude_version(exe):
 
 
 def _mcp_entry(claude_json, scope, cwd):
-    """The claudex entry only, read from the claude configuration (never copied)."""
+    """The legacy claudex MCP entry only, read from the claude configuration (never copied)."""
     data = _read(claude_json)
     obj = json.loads(data) if data and data.strip() else {}
     if not isinstance(obj, dict):
@@ -1116,7 +1116,7 @@ def _plan_claude_code(repo, args, state):
 
 # ---- distiller login and check (design 4.3) ------------------------------------------------------------------
 
-SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"claudex distiller-check\"}\n"
+SYNTHETIC = ("Job kind: stop\nFacts: {\"synthetic\": true, \"source\": \"neuron_hands distiller-check\"}\n"
              "<untrusted_transcript_excerpt>\nuser: This is a synthetic distiller check. Nothing here is worth "
              "keeping.\nassistant: Understood.\n</untrusted_transcript_excerpt>\n")
 
@@ -1175,7 +1175,7 @@ def distiller_login(args):
     _, _, item = _distiller(args)
     _prepare(item)
     env = dict(_child_env(), CLAUDE_CONFIG_DIR=item["config_dir"], DISABLE_AUTOUPDATER="1", CLAUDEX_DISTILLER="1")
-    print("claudex: in the claude session, run /login, then /exit", file=sys.stderr)
+    print("neuron_hands: in the claude session, run /login, then /exit", file=sys.stderr)
     try:
         run = subprocess.run([item["exe"]], cwd=item["workdir"], env=env)
     except OSError as exc:
@@ -1184,7 +1184,7 @@ def distiller_login(args):
     shutil.rmtree(Path(item["config_dir"]) / "projects" / encoded(Path(item["workdir"])), ignore_errors=True)
     work_empty = not any(Path(item["workdir"]).iterdir())
     return {"ok": run.returncode == 0 and work_empty, "exe": item["exe"], "config_dir": item["config_dir"],
-            "returncode": run.returncode, "workdir_empty": work_empty, "next": "claudex distiller-check"}
+            "returncode": run.returncode, "workdir_empty": work_empty, "next": "neuron_hands distiller-check"}
 
 
 def distiller_check(args):

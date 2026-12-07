@@ -113,7 +113,7 @@ def load(config_path):
 
 
 def spawn(config_path):
-    """Start the detached, windowless worker from the runtime's pythonw.exe as `-m claudex.hook --worker`
+    """Start the detached, windowless worker from the runtime's pythonw.exe as `-m neuron_hands.hook --worker`
     (design 3.6); None when a worker already runs, False when it cannot start."""
     try:
         config = load(config_path)
@@ -123,7 +123,7 @@ def spawn(config_path):
             return None
         exe = (Path(config["runtime"]) / "Scripts" / "pythonw.exe" if config.get("runtime")
                else Path(sys.executable).with_name("pythonw.exe"))  # the hook runs as <runtime>/Scripts/python.exe
-        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex.hook", "--worker", "--config", str(config_path)],
+        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "neuron_hands.hook", "--worker", "--config", str(config_path)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=state,
                          env=environment(extra=token_names(config["repo"])),
                          creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, close_fds=True)
@@ -133,7 +133,7 @@ def spawn(config_path):
 
 
 def spawn_push(repo, runtime_dir=None):
-    """Owner decision E: start a detached, windowless `claudex --repo <pool> sync-due`, so a request
+    """Owner decision E: start a detached, windowless `neuron_hands --repo <pool> sync-due`, so a request
     never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
     try:
         exe = (Path(runtime_dir) / "Scripts" / "pythonw.exe" if runtime_dir
@@ -142,7 +142,7 @@ def spawn_push(repo, runtime_dir=None):
             exe = Path(sys.executable)
         options = ({"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                    else {"start_new_session": True})
-        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "claudex", "--repo", str(repo), "sync-due"],
+        subprocess.Popen([str(exe), "-I", "-X", "utf8", "-m", "neuron_hands", "--repo", str(repo), "sync-due"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          cwd=str(repo), env=environment(extra=token_names(repo)), close_fds=True, **options)
         return True
@@ -957,7 +957,7 @@ def distill_next(config, limit=3, config_path=None, now=None):
             if record.get("served") != built[3]["version"]:  # distill-submit checks the answer against this HEAD
                 _write(path, dict(record, served=built[3]["version"]))
     config_path = Path(config_path or runtime.default_root() / "claude-code" / "hooks.json")
-    submit_command = (f"'{Path(sys.executable).as_posix()}' -I -m claudex --config '{config_path.as_posix()}' "
+    submit_command = (f"'{Path(sys.executable).as_posix()}' -I -m neuron_hands --config '{config_path.as_posix()}' "
                       "distill-submit --file -")
     return {"instructions": INSTRUCTIONS, "system": distill.SYSTEM, "schema": distill.SCHEMA, "submit": submit_command,
             "jobs": jobs, "dropped": dropped, "deferred": deferred,
@@ -1331,7 +1331,7 @@ def dispatch(action, repo, context, args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="claudex.worker")
+    parser = argparse.ArgumentParser(prog="neuron_hands.worker")
     parser.add_argument("--config", required=True)
     opts = parser.parse_args(argv)
     try:

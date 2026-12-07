@@ -1,6 +1,6 @@
 """Static checks for the agent skills in agent-skills/: they must match the CLI they drive.
 
-Every folder directly under agent-skills/ whose name does not start with "_" is an installable skill (claudex/setup.py
+Every folder directly under agent-skills/ whose name does not start with "_" is an installable skill (neuron_hands/setup.py
 copies each one); agent-skills/_drafts/ holds drafts that are never installed."""
 import json
 import os
@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from claudex import cli, restore, schema
+from neuron_hands import cli, restore, schema
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -31,7 +31,7 @@ OWNER_BLOCKS = {"bat"}
 
 
 # Repository paths a skill may mention in text (not only as links); each must exist in the product.
-REPO_PATH = re.compile(r"(?<![\w/.~-])((?:agent-skills|claudex|docs|tests)/[\w./-]*\w\.(?:md|py|csv))")
+REPO_PATH = re.compile(r"(?<![\w/.~-])((?:agent-skills|neuron_hands|docs|tests)/[\w./-]*\w\.(?:md|py|csv))")
 # Paths that name a file in the owner's own project as an example (remember.md: refs such as docs/plan.md).
 EXAMPLE_PATHS = {"docs/plan.md"}
 
@@ -45,10 +45,10 @@ def skill_files():
 
 
 def commands(text):
-    """Each claudex invocation in a fenced block: (block language, flags, action, values by flag)."""
+    """Each neuron_hands invocation in a fenced block: (block language, flags, action, values by flag)."""
     for lang, body in FENCE.findall(text):
         for line in body.splitlines():
-            for chunk in line.split("-m claudex")[1:]:
+            for chunk in line.split("-m neuron_hands")[1:]:
                 lexer = shlex.shlex(chunk, posix=True, punctuation_chars=";|&")
                 lexer.whitespace_split = True
                 tokens = []
@@ -125,7 +125,7 @@ class AgentSkillTest(unittest.TestCase):
             if listed:
                 declared.append(folder.name)
                 self.assertEqual({a.strip() for a in listed.group(1).split(",")}, cli.UNGUARDED, folder)
-        # claudex-memory is the skill that runs claudex actions, so it must always declare the list.
+        # claudex-memory is the skill that runs neuron_hands actions, so it must always declare the list.
         self.assertIn("claudex-memory", declared)
 
     def test_commands_parse_and_respect_the_guard(self):
@@ -153,8 +153,8 @@ class AgentSkillTest(unittest.TestCase):
         <action>:*)), puts every other flag after the action, and passes JSON only through --file."""
         call = restore.agent_call("C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe", "<pool>")
         rules = [rule[len("Bash("):-len(":*)")] for rule in restore.agent_rules(call)]
-        bootstrap = ('"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status',
-                     'cd "D:/ClaudeX" && python -m claudex ')
+        bootstrap = ('"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m neuron_hands hook-status',
+                     'cd "D:/ClaudeX" && python -m neuron_hands ')
         checked = 0
         for path in skill_files():
             for lang, action, values, line in commands(path.read_text(encoding="utf-8")):
@@ -267,7 +267,7 @@ class SkillFlowTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *args, repo=True, scopes=(), data=None, expect=0):
-        cmd = [sys.executable, "-m", "claudex", *(["--repo", str(self.pool)] if repo else [])]
+        cmd = [sys.executable, "-m", "neuron_hands", *(["--repo", str(self.pool)] if repo else [])]
         for scope in scopes:
             cmd += ["--scope", scope]
         result = subprocess.run([*cmd, *args], input=data, capture_output=True, cwd=PRODUCT, env=ENV,

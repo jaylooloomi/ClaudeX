@@ -76,7 +76,7 @@ class Run:
 
     def cli(self, step, repo, action, expect=0, **args):
         """One ClaudeX CLI call; returns (exit, parsed stdout or stderr text)."""
-        argv = [self.python, "-I", "-B", "-m", "claudex"] + (["--repo", repo] if repo else []) + [action, "--file", "-"]
+        argv = [self.python, "-I", "-B", "-m", "neuron_hands"] + (["--repo", repo] if repo else []) + [action, "--file", "-"]
         proc = self.run(step, argv, json.dumps(args))
         try:
             out = json.loads(proc.stdout) if proc.stdout.strip() else proc.stderr.strip()
@@ -116,11 +116,11 @@ def proposal(name, event_id=None, **changes):
 def setup(run):
     """Product copy and a venv that imports it with -I (what runtime-apply builds on the VM)."""
     product = run.root / "product"
-    shutil.copytree(PRODUCT / "claudex", product / "claudex", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(PRODUCT / "neuron_hands", product / "neuron_hands", ignore=shutil.ignore_patterns("__pycache__"))
     venv = run.root / "venv"
     run.run("setup", [sys.executable, "-m", "venv", "--without-pip", venv])
     site = next((venv / "Lib").glob("site-packages")) if os.name == "nt" else next(venv.glob("lib/python3*/site-packages"))
-    (site / "claudex.pth").write_text(str(product) + "\n", encoding="utf-8")
+    (site / "neuron_hands.pth").write_text(str(product) + "\n", encoding="utf-8")
     run.python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     commit = subprocess.run(["git", "-C", PRODUCT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     return {"product_commit": commit, "python": run.run("setup", [run.python, "--version"]).stdout.strip(),

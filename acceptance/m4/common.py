@@ -23,7 +23,7 @@ def scopes():
 def cli(repo, action, args, scope=("global",)):
     """One public CLI call. The CLI writes UTF-8 whatever the console code page is (ACC-1)."""
     flags = [arg for name in scope for arg in ("--scope", name)]
-    cmd = [sys.executable, "-B", "-m", "claudex", "--repo", str(repo), *flags, action, "--file", "-"]
+    cmd = [sys.executable, "-B", "-m", "neuron_hands", "--repo", str(repo), *flags, action, "--file", "-"]
     result = subprocess.run(cmd, input=json.dumps(args), capture_output=True, text=True, encoding="utf-8",
                             cwd=PRODUCT, timeout=60)
     if result.returncode:

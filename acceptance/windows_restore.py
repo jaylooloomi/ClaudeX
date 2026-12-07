@@ -48,7 +48,7 @@ def verify_adapters(root, python, repo, env):
     neutral.mkdir()
 
     def cli(action, **args):
-        return json.loads(run(python, "-I", "-B", "-m", "claudex", "--repo", repo, action, "--file", "-",
+        return json.loads(run(python, "-I", "-B", "-m", "neuron_hands", "--repo", repo, action, "--file", "-",
                               cwd=neutral, env=env, inputs=json.dumps(args)))
 
     def apply(**args):
@@ -97,7 +97,7 @@ def verify(root, host_version, binary=None):
     source = root / "product"
     source.mkdir()
     shutil.copyfile(PRODUCT / "pyproject.toml", source / "pyproject.toml")
-    shutil.copytree(PRODUCT / "claudex", source / "claudex", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(PRODUCT / "neuron_hands", source / "neuron_hands", ignore=shutil.ignore_patterns("__pycache__"))
     wheels = root / "wheels"
     no_index = ("--no-index", "--no-deps", "--disable-pip-version-check")
     run(sys.executable, "-m", "pip", "wheel", *no_index, "--no-build-isolation",
@@ -113,7 +113,7 @@ def verify(root, host_version, binary=None):
                    "-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}", *args, cwd=root, env=env)
 
     def cli(repo, action, **args):
-        return json.loads(run(python, "-I", "-B", "-m", "claudex", "--repo", repo, action,
+        return json.loads(run(python, "-I", "-B", "-m", "neuron_hands", "--repo", repo, action,
                               "--file", "-", cwd=root, env=env, inputs=json.dumps(args)))
 
     first = root / "source-memory"

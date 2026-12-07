@@ -14,9 +14,9 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-import claudex
-from claudex import hook, pool
-from claudex import worker as real_worker  # held before setUp swaps claudex.worker for a stand-in
+import neuron_hands
+from neuron_hands import hook, pool
+from neuron_hands import worker as real_worker  # held before setUp swaps neuron_hands.worker for a stand-in
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -75,16 +75,16 @@ class HookTest(unittest.TestCase):
         patcher = patch.object(hook, "_exit", self.exit)
         patcher.start()
         self.addCleanup(patcher.stop)
-        # Line 6b provides claudex.worker; a stand-in keeps every test from starting a real worker.
-        self.worker = types.ModuleType("claudex.worker")
+        # Line 6b provides neuron_hands.worker; a stand-in keeps every test from starting a real worker.
+        self.worker = types.ModuleType("neuron_hands.worker")
         self.worker.spawn, self.worker.run, self.worker.main = Mock(), Mock(), Mock(return_value=0)
-        patcher = patch.object(claudex, "worker", self.worker, create=True)
+        patcher = patch.object(neuron_hands, "worker", self.worker, create=True)
         patcher.start()
         self.addCleanup(patcher.stop)
-        previous = sys.modules.get("claudex.worker")
-        sys.modules["claudex.worker"] = self.worker
-        self.addCleanup(lambda: sys.modules.__setitem__("claudex.worker", previous) if previous
-                        else sys.modules.pop("claudex.worker", None))
+        previous = sys.modules.get("neuron_hands.worker")
+        sys.modules["neuron_hands.worker"] = self.worker
+        self.addCleanup(lambda: sys.modules.__setitem__("neuron_hands.worker", previous) if previous
+                        else sys.modules.pop("neuron_hands.worker", None))
 
     def write_config(self, **changes):
         config = {"mode": "capture", "repo": str(self.repo), "git": "git", "state_dir": str(self.hooks),
@@ -310,7 +310,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual([(r["phase"], r.get("status")) for r in self.records()], [("start", None), ("end", "timeout")])
 
     def test_module_entry_point_ends_hung_stdin_with_zero(self):
-        command = [sys.executable, "-X", "utf8", "-m", "claudex.hook", "--config", str(self.config),
+        command = [sys.executable, "-X", "utf8", "-m", "neuron_hands.hook", "--config", str(self.config),
                    "--event", "UserPromptSubmit"]
         proc = subprocess.Popen(command, cwd=PRODUCT, env=self.env, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -513,9 +513,9 @@ class HookTest(unittest.TestCase):
         self.assertFalse({"_emit", "main", "_handle"} & silent)
 
     def test_entry_point_keeps_precompact_silent(self):
-        launcher = ("import sys, types; from unittest.mock import Mock; worker = types.ModuleType('claudex.worker'); "
-                    "worker.spawn = Mock(); sys.modules['claudex.worker'] = worker; "
-                    "from claudex import hook; sys.exit(hook.main())")
+        launcher = ("import sys, types; from unittest.mock import Mock; worker = types.ModuleType('neuron_hands.worker'); "
+                    "worker.spawn = Mock(); sys.modules['neuron_hands.worker'] = worker; "
+                    "from neuron_hands import hook; sys.exit(hook.main())")
         payload = self.payload("PreCompact", trigger="auto", custom_instructions="")
         result = subprocess.run([sys.executable, "-X", "utf8", "-c", launcher, "--config", str(self.config),
                                  "--event", "PreCompact"], input=json.dumps(payload).encode("utf-8"),
@@ -585,7 +585,7 @@ class HookTest(unittest.TestCase):
         (self.state() / "status.json").write_text(json.dumps({"blocked": "not-logged-in"}), encoding="ascii")
         with patch.object(hook, "machine_key", side_effect=ValueError("invalid machine key")):
             answer = self.prompt("以後不要用 tabs")
-        self.assertIn("claudex hook-status", answer["systemMessage"])
+        self.assertIn("neuron_hands hook-status", answer["systemMessage"])
         self.worker.spawn.assert_called_once_with(str(self.config))
         end = self.records()[-1]
         self.assertEqual((end["status"], end["error"]), ("ok", None))
@@ -769,7 +769,7 @@ class HookTest(unittest.TestCase):
                 notice.unlink()
             status.write_text(json.dumps(value), encoding="ascii")
             first, second = self.prompt("請把輸出檔名改成小寫"), self.prompt("請把輸出檔名改成小寫")
-            self.assertIn("claudex hook-status", first["systemMessage"])
+            self.assertIn("neuron_hands hook-status", first["systemMessage"])
             self.assertNotIn("hookSpecificOutput", first)
             self.assertIsNone(second)
         status.write_text(json.dumps({"blocked": None, "failures": 2}), encoding="ascii")
@@ -802,7 +802,7 @@ class HookTest(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         head = self.git("rev-parse", "HEAD")
         if listed:
-            from claudex import repository
+            from neuron_hands import repository
             repository.record_commits(self.repo, [head], "approval")
         return head
 
@@ -817,7 +817,7 @@ class HookTest(unittest.TestCase):
 
     def real_pool(self, *entries):
         """A real memory pool (init, then owner proposals) for auto-recall (decision F)."""
-        from claudex import repository
+        from neuron_hands import repository
         owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global", "project:m1-demo", "project:other"]}
         repository.dispatch("init", self.repo, owner, {})
         for n, item in enumerate(entries):
@@ -852,7 +852,7 @@ class HookTest(unittest.TestCase):
         self.assertIn("recall-repeat", self.records()[-1]["codes"])
         self.assertIn("csv-bom", self.context(self.prompt("Export a CSV for Excel again", session="s-2")))
         # A changed entry comes back.
-        from claudex import repository
+        from neuron_hands import repository
         owner = {"actor": "owner", "channel": "owner-cli", "scopes": ["global"]}
         head = repository.head(self.repo)
         changed = {"event_id": "fix", "base": head, "entry": dict(
@@ -883,16 +883,16 @@ class HookTest(unittest.TestCase):
             self.assertEqual(self.context(self.prompt("CSV Excel BOM export", session=f"off-{off}")), "")
             self.assertIn("recall-off", self.records()[-1]["codes"])
         # limit and max_chars come from hooks.json.
-        self.write_config(recall={"limit": 1, "max_chars": 400}, agent_call={"repo": "'py' -I -m claudex --repo 'p'"})
+        self.write_config(recall={"limit": 1, "max_chars": 400}, agent_call={"repo": "'py' -I -m neuron_hands --repo 'p'"})
         text = self.context(self.prompt("CSV Excel BOM export", session="small"))
         self.assertLessEqual(len(text), 400)
         self.assertIn("csv-bom", text)
-        self.assertIn("'py' -I -m claudex --repo 'p'", text)
+        self.assertIn("'py' -I -m neuron_hands --repo 'p'", text)
 
     def test_auto_recall_fails_soft_on_timeout_and_error(self):
         self.real_pool({"id": "csv-bom", "title": "CSV for Excel needs a UTF-8 BOM",
                         "body": "Write CSV exports for Excel as UTF-8 with BOM."})
-        from claudex import search
+        from neuron_hands import search
         with patch.object(hook, "RECALL_BUDGET", 0.2), \
                 patch.object(search, "dispatch", side_effect=lambda *a: time.sleep(1.5)):
             self.assertEqual(self.context(self.prompt("CSV Excel BOM export")), "")

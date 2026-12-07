@@ -36,7 +36,7 @@ CHOICE_VERBS = {"approve": ("核准", "批准", "通過", "approve", "accept"), 
                 "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip"),
                 # 2026-12-07: the owner confirms a provisional entry review-plan numbered (owner.decide).
                 "confirm": ("確認", "轉正", "confirm")}
-# 2026-12-08 owner approvals (claudex/approval.py): the owner approves one owner-only action in chat by typing a verb
+# 2026-12-08 owner approvals (neuron_hands/approval.py): the owner approves one owner-only action in chat by typing a verb
 # and the four-letter code owner-plan printed, and nothing else. The alphabet leaves out letters that look like digits
 # or each other (B G I L O Q S Z), so a code is never a number decide could read. 核准 and the other card verbs stay
 # with decide.
@@ -825,7 +825,7 @@ def _alert(run):
     marker = os.path.join(run.state, "prompt-state", time.strftime("notice-%Y%m%d"))
     if os.path.exists(marker):
         return None, None
-    return "ClaudeX 自動擷取目前受阻或累積失敗；請執行 claudex hook-status 查看。", marker
+    return "ClaudeX 自動擷取目前受阻或累積失敗；請執行 neuron_hands hook-status 查看。", marker
 
 
 def _head(repo):
@@ -1157,7 +1157,7 @@ HANDLERS = {"UserPromptSubmit": _prompt, "SessionStart": _start, "Stop": _stop, 
 
 
 def _worker(config_path):
-    """Design 3.6 starts the worker as `-m claudex.hook --worker --config X`; worker.main runs it and leaves a
+    """Design 3.6 starts the worker as `-m neuron_hands.hook --worker --config X`; worker.main runs it and leaves a
     text-free trace in status.json when the body fails."""
     try:
         from . import worker

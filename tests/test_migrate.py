@@ -3,8 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from claudex import layout, migrate, pool, scaffold
-from claudex import repository as r
+from neuron_hands import layout, migrate, pool, scaffold
+from neuron_hands import repository as r
 
 
 OLD_INDEX = ("# Experience Pool\n\nUse scoped search for relevant rules and memory topics. "

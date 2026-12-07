@@ -12,8 +12,8 @@ import sys
 from common import KIT, PRODUCT, SHEET_COLUMNS, TIMING_COLUMNS, cli, scopes, task_folder
 
 sys.path.insert(0, str(PRODUCT))
-from claudex.runtime import default_root  # noqa: E402
-from claudex.session import within  # noqa: E402
+from neuron_hands.runtime import default_root  # noqa: E402
+from neuron_hands.session import within  # noqa: E402
 
 
 def watched(root):
@@ -68,7 +68,7 @@ def server(pool):
     the action (search, get, propose --file). -P keeps the task folder off the import path (SEC-1)."""
     return {"claudex-m4": {
         "command": sys.executable,
-        "args": ["-P", "-B", "-m", "claudex", "--repo", str(pool), "--scope", "global"],
+        "args": ["-P", "-B", "-m", "neuron_hands", "--repo", str(pool), "--scope", "global"],
         "env": {"PYTHONPATH": str(PRODUCT), "PYTHONUTF8": "1"}}}
 
 

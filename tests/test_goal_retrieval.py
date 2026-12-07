@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from claudex import concepts, pool, repository, search
+from neuron_hands import concepts, pool, repository, search
 
 OWNER = {"actor": "owner", "scopes": ["global", "project:alpha", "project:beta"]}
 

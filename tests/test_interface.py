@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import cli, pool, repository, schema
+from neuron_hands import cli, pool, repository, schema
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ class InterfaceTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.repo = Path(work.name) / "synthetic-pool"
-        self.cmd = [sys.executable, "-m", "claudex", "--repo", str(self.repo)]
+        self.cmd = [sys.executable, "-m", "neuron_hands", "--repo", str(self.repo)]
         self.cli("init", {})
 
     def cli(self, name, args, *flags, expect=0):
@@ -49,7 +49,7 @@ class InterfaceTests(unittest.TestCase):
         """One CLI call as an agent inside Claude Code makes it (decision F: agent-cli, JSON through --file)."""
         request = Path(tempfile.mkdtemp(dir=self.repo.parent)) / "args.json"
         request.write_text(json.dumps(args), encoding="utf-8")
-        done = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(repo or self.repo), action, *flags,
+        done = subprocess.run([sys.executable, "-m", "neuron_hands", "--repo", str(repo or self.repo), action, *flags,
                                "--file", str(request)], cwd=PRODUCT, env=dict(ENV, CLAUDECODE="1"),
                               capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(done.returncode, code, (action, done.stderr))
@@ -91,7 +91,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(self.cli("propose", {"event_id": "seed", "entry": seeded}, "--scope", "project:demo")["status"],
                          "approved")
         empty = self.repo.parent / "empty-pool"
-        subprocess.run([sys.executable, "-m", "claudex", "--repo", str(empty), "init", "--json", "{}"],
+        subprocess.run([sys.executable, "-m", "neuron_hands", "--repo", str(empty), "init", "--json", "{}"],
                        cwd=PRODUCT, env=ENV, check=True, capture_output=True)
         replies = [self.agent("propose", {"event_id": "probe", "entry": ENTRY}, repo=repo) for repo in (self.repo, empty)]
         hidden, absent = replies
@@ -161,8 +161,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual([line for line in markdown.splitlines() if line.startswith(("ID: ", "Domains: "))],
                          ["ID: paths", "Domains: engineering"])
 
-    def claudex(self, *args, env=ENV, data=None, stdin=None):
-        return subprocess.run([sys.executable, "-m", "claudex", *args], input=data, stdin=stdin, cwd=PRODUCT,
+    def neuron_hands(self, *args, env=ENV, data=None, stdin=None):
+        return subprocess.run([sys.executable, "-m", "neuron_hands", *args], input=data, stdin=stdin, cwd=PRODUCT,
                               env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def test_claudecode_guard_refuses_changes_but_not_reads(self):
@@ -172,7 +172,7 @@ class InterfaceTests(unittest.TestCase):
         guarded_actions = sorted(set(cli.ACTIONS) - cli.UNGUARDED)
         self.assertIn("import", guarded_actions)
         for action in guarded_actions:
-            refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
+            refused = self.neuron_hands(*repo, action, "--json", "{}", env=guarded)
             self.assertEqual(refused.returncode, 2, action)
             self.assertIn("CLAUDECODE", refused.stderr, action)
             self.assertIn("run it from your own terminal", refused.stderr, action)
@@ -196,7 +196,7 @@ class InterfaceTests(unittest.TestCase):
                          "connect", "confirm", "feedback-revert", "layout-migrate"} <= set(guarded_actions))
         for action, args in (("search", {"query": "x"}), ("status", {}), ("pending", {}), ("review-plan", {}),
                              ("feedback-list", {}), ("health", {})):
-            allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
+            allowed = self.neuron_hands(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
         self.assertEqual(sorted(cli.UNGUARDED - set(cli.ACTIONS)), [])  # every allowed action exists
         self.assertNotIn("mcp", cli.ACTIONS)  # decision F: archived in archive/mcp-server-before-skill-only-2026-12-08
@@ -207,7 +207,7 @@ class InterfaceTests(unittest.TestCase):
         repo = ["--repo", str(self.repo)]
 
         def run(action, args, code=0):
-            done = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
+            done = self.neuron_hands(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(done.returncode, code, (action, done.stderr))
             return json.loads(done.stdout) if code == 0 else done.stderr
 
@@ -237,15 +237,15 @@ class InterfaceTests(unittest.TestCase):
         # FU-33: the guard applies whenever CLAUDECODE is present (as hook.py and the docs say), empty included,
         # and the refusal is a single error line instead of the whole argparse usage block.
         for value in ("", "1"):
-            refused = self.claudex("--repo", str(self.repo), "approve", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
+            refused = self.neuron_hands("--repo", str(self.repo), "approve", "--json", "{}", env=dict(ENV, CLAUDECODE=value))
             self.assertEqual(refused.returncode, 2, value)
             self.assertEqual(refused.stdout, "")
             lines = refused.stderr.splitlines()
             self.assertEqual(len(lines), 1, refused.stderr)
-            self.assertTrue(lines[0].startswith("claudex: error: approve is refused inside Claude Code"), lines)
+            self.assertTrue(lines[0].startswith("neuron_hands: error: approve is refused inside Claude Code"), lines)
             self.assertIn("run decide", lines[0])  # owner decision E: the in-session route for a gated decision
             self.assertNotIn("usage:", refused.stderr)
-        allowed = self.claudex("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
+        allowed = self.neuron_hands("--repo", str(self.repo), "status", env=dict(ENV, CLAUDECODE=""))
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
     def test_each_action_has_its_own_help(self):
@@ -253,38 +253,38 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(set(cli.HELP), set(cli.ACTIONS))
         for action, text in cli.HELP.items():
             self.assertIn("docs/", text, action)
-        approve = self.claudex("approve", "--help")
+        approve = self.neuron_hands("approve", "--help")
         self.assertEqual(approve.returncode, 0, approve.stderr)
-        self.assertIn("claudex [options] approve", approve.stdout)
+        self.assertIn("neuron_hands [options] approve", approve.stdout)
         self.assertIn("event_id", approve.stdout)
         self.assertIn("digest", approve.stdout)
         self.assertIn("docs/pool.md", approve.stdout)
         # Options before the action, -h, and a Claude Code process all show the same text; nothing runs.
-        search = self.claudex("--repo", str(self.repo), "search", "-h", env=dict(ENV, CLAUDECODE="1"))
+        search = self.neuron_hands("--repo", str(self.repo), "search", "-h", env=dict(ENV, CLAUDECODE="1"))
         self.assertEqual(search.returncode, 0, search.stderr)
         self.assertIn("query", search.stdout)
         self.assertIn("domains", search.stdout)
         # The usage line offers only what the action accepts: runtime-* and others add flags.
-        usage = {action: self.claudex(action, "--help").stdout.splitlines()[0]
+        usage = {action: self.neuron_hands(action, "--help").stdout.splitlines()[0]
                  for action in ("runtime-apply", "layout-migrate", "hook-status")}
         self.assertIn("[--json OBJECT | --file PATH] [--commit SHA] [--checkout PATH] [--root PATH] [--plan-id ID]",
                       usage["runtime-apply"])
         self.assertIn("[--digest DIGEST]", usage["layout-migrate"])
         self.assertIn("[--config PATH]", usage["hook-status"])
         self.assertNotIn("--commit", approve.stdout.splitlines()[0])
-        guarded = self.claudex("--repo", str(self.repo), "approve", "--help", env=dict(ENV, CLAUDECODE="1"))
+        guarded = self.neuron_hands("--repo", str(self.repo), "approve", "--help", env=dict(ENV, CLAUDECODE="1"))
         self.assertEqual((guarded.returncode, guarded.stderr), (0, ""))
         # The global help still lists every action.
-        top = self.claudex("--help")
+        top = self.neuron_hands("--help")
         self.assertEqual(top.returncode, 0, top.stderr)
-        self.assertIn("usage: claudex", top.stdout)
+        self.assertIn("usage: neuron_hands", top.stdout)
         self.assertIn("feedback-revert", top.stdout)
-        self.assertIn("claudex <action> --help", " ".join(top.stdout.split()))
+        self.assertIn("neuron_hands <action> --help", " ".join(top.stdout.split()))
 
     def test_help_and_version_end_lines_alike(self):
         # FU-01 (round two): global help, --version and `<action> --help` all end lines with LF, as JSON output does.
         for args in (("--help",), ("--version",), ("approve", "--help")):
-            run = subprocess.run([sys.executable, "-m", "claudex", *args], cwd=PRODUCT, env=ENV,
+            run = subprocess.run([sys.executable, "-m", "neuron_hands", *args], cwd=PRODUCT, env=ENV,
                                  capture_output=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(run.stdout.endswith(b"\n"), args)
@@ -294,7 +294,7 @@ class InterfaceTests(unittest.TestCase):
         # FU-01 (round two): some viewers cannot jump to anchors made from Chinese headings, so every link the
         # CLI prints uses an ASCII anchor that the doc declares with <a id="...">.
         texts = list(cli.HELP.values())
-        from claudex import worker
+        from neuron_hands import worker
         texts.append(Path(worker.__file__).read_text(encoding="utf-8"))
         links = {link for text in texts for link in __import__("re").findall(r"docs/[a-z0-9-]+\.md#[^\s),]+", text)}
         self.assertTrue(links)
@@ -317,7 +317,7 @@ class InterfaceTests(unittest.TestCase):
         text = (PRODUCT / "docs" / "restore.md").read_text(encoding="utf-8")
         recipe = text.split("### 在沙箱試用", 1)[1].split("### 提煉程序", 1)[0]
         self.assertIn("SB=$(cygpath -m /d/claudex-sandbox)", recipe)
-        self.assertIn("cygpath -m", recipe.split("claudex.pth", 1)[0].rsplit("\n", 1)[1])
+        self.assertIn("cygpath -m", recipe.split("neuron_hands.pth", 1)[0].rsplit("\n", 1)[1])
         self.assertIn("D:/", recipe)
         self.assertNotIn("SB=/d/", recipe)
 
@@ -342,23 +342,23 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(repository.commit_log(self.repo)[-1]["kind"], "layout-migrate")
 
     def test_runtime_plan_runs_without_a_memory_repository(self):
-        checkout, root = self.repo.parent / "product", self.repo.parent / "state" / "claudex"
-        (checkout / "claudex").mkdir(parents=True)
-        (checkout / "claudex" / "__init__.py").write_text('__version__ = "0-synthetic"\n', encoding="utf-8")
+        checkout, root = self.repo.parent / "product", self.repo.parent / "state" / "neuron_hands"
+        (checkout / "neuron_hands").mkdir(parents=True)
+        (checkout / "neuron_hands" / "__init__.py").write_text('__version__ = "0-synthetic"\n', encoding="utf-8")
         repository.git(checkout, "init", "-q", "-b", "main")
         repository.git(checkout, "add", "--all")
         repository.git(checkout, "commit", "-qm", "Synthetic product")
         commit = repository.head(checkout)
         env = dict(ENV, LOCALAPPDATA=str(self.repo.parent / "localappdata"),
                    CLAUDEX_HOME=str(self.repo.parent / "claudex-home"))
-        planned = self.claudex("runtime-plan", "--commit", commit, "--checkout", str(checkout), "--root", str(root), env=env)
+        planned = self.neuron_hands("runtime-plan", "--commit", commit, "--checkout", str(checkout), "--root", str(root), env=env)
         self.assertEqual(planned.returncode, 0, planned.stderr)
         plan = json.loads(planned.stdout)
         self.assertEqual((plan["commit"], plan["ok"], [item["status"] for item in plan["items"]]),
                          (commit, True, ["ready", "ready", "ready"]))
         self.assertFalse(root.exists())
-        self.assertEqual(self.claudex("runtime-plan", "--commit", commit, "--plan-id", plan["plan_id"], env=env).returncode, 2)
-        self.assertIn("--repo", self.claudex("pending", "--json", "{}", env=env).stderr)
+        self.assertEqual(self.neuron_hands("runtime-plan", "--commit", commit, "--plan-id", plan["plan_id"], env=env).returncode, 2)
+        self.assertIn("--repo", self.neuron_hands("pending", "--json", "{}", env=env).stderr)
 
     def test_pending_and_review_take_the_inbox_then_apply_decisions(self):
         inbox = self.repo / "inbox"
@@ -373,7 +373,7 @@ class InterfaceTests(unittest.TestCase):
         plan = self.cli("review-plan", {})
         card = plan["groups"][0]["candidates"][0]
         self.assertEqual((card["event_id"], card["channel"], plan["inbox"]["errors"][0]["file"]), (event, "inbox", "broken.md"))
-        refused = self.claudex("--repo", str(self.repo), "review", stdin=subprocess.DEVNULL)
+        refused = self.neuron_hands("--repo", str(self.repo), "review", stdin=subprocess.DEVNULL)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("--file or --json", refused.stderr)
         decided = self.cli("review", {"decisions": [{"event_id": event, "decision": "approve",

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, pool, repository, restore
+from neuron_hands import layout, pool, repository, restore
 
 
 class LayoutTest(unittest.TestCase):

@@ -7,7 +7,7 @@
 只跑這一個（真正唯讀）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex hook-status
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands hook-status
 ```
 
 （開頭照 SKILL.md「執行方式」的 `config.agent_call`；第一次不知道時用 `"$USERPROFILE/.claudex/runtime/Scripts/python.exe"`。）回一行結論，加一個下一步，寫明由誰做。時間欄位是 UTC（結尾 `Z`），加 8 小時換成台灣時間。
@@ -40,7 +40,7 @@
 - **生效失敗**：送出時回 `promotion: "failed"`，多半是記憶庫有本機修改。照實告訴擁有者；記憶庫恢復乾淨後，你自己跑一次 `settle` 重新生效（範圍照 SKILL.md 的「必帶範圍」）：
 
   ```bash
-  'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' settle --scope global --scope project:<名稱>
+  'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' settle --scope global --scope project:<名稱>
   ```
 
 只是本次例外（例如「這次先不要跑測試」）不會變成長期記憶，這是正常的。
@@ -51,7 +51,7 @@
 2. 你自己停用（範圍照 SKILL.md 的「必帶範圍」填齊）：先用 Write 把 `{"event_id":"disable-<日期>-<id>","id":"<id>","why":"<擁有者的原話>"}` 寫成 UTF-8 的 `D:/claudex-install/disable.json`，再執行：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' disable --scope global --scope project:<名稱> --file 'D:/claudex-install/disable.json'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' disable --scope global --scope project:<名稱> --file 'D:/claudex-install/disable.json'
    ```
 
    應該會看到：`"status": "approved"` 和新的 `version`。已經停用的回 `duplicate`。停用是一個新的 commit，會自動推上 GitHub。
@@ -69,7 +69,7 @@
 先把 `{"target_event":"<event_id>","why":"<擁有者的原話>"}` 寫成 `D:/claudex-install/undo.json`：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' undo --scope global --scope project:<名稱> --file 'D:/claudex-install/undo.json'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' undo --scope global --scope project:<名稱> --file 'D:/claudex-install/undo.json'
 ```
 
 應該會看到：`"status": "approved"` 和新的 `version`。
@@ -83,7 +83,7 @@
 1. 找到要回去的 commit（完整 40 碼），把 `{"version":"<完整 SHA>"}` 寫成 `D:/claudex-install/revert-preview.json`。預覽：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' revert-preview --file 'D:/claudex-install/revert-preview.json'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' revert-preview --file 'D:/claudex-install/revert-preview.json'
    ```
 
 2. 把差異用白話摘要給擁有者看：哪些條目會消失、改回、恢復。用 Git Bash 重新導向把同一個指令的輸出原樣存成 `D:/claudex-install/revert.json`（不要用 PowerShell 工具的 `>`，會寫成 UTF-16）。
@@ -91,7 +91,7 @@
 3. 問擁有者：「要整個回到這一版嗎？」擁有者在對話裡明確說好之後，你自己執行：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' revert --file 'D:/claudex-install/revert.json'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' revert --file 'D:/claudex-install/revert.json'
    ```
 
    應該會看到：新的 `version`。回 `stale revert preview` 表示中間又有變動，重做第 1、2、3 步。

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks import retrieval
-from claudex import search
+from neuron_hands import search
 
 
 class RetrievalBenchmarkTests(unittest.TestCase):

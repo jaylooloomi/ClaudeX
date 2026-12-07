@@ -19,7 +19,7 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from claudex import setup  # noqa: E402
+from neuron_hands import setup  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(setup.main())

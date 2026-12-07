@@ -1,4 +1,4 @@
-"""Runtime snapshots, venv and claudex.pth built from synthetic checkouts in temporary folders only."""
+"""Runtime snapshots, venv and neuron_hands.pth built from synthetic checkouts in temporary folders only."""
 import hashlib
 import json
 import os
@@ -9,13 +9,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from claudex import repository, runtime
-from claudex.session import within
+from neuron_hands import repository, runtime
+from neuron_hands.session import within
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-PACKAGE = {"claudex/__init__.py": '"""Synthetic ClaudeX product."""\n__version__ = "0-synthetic"\n',
-           "claudex/notes.txt": "first line\nsecond line\n", "README.md": "# Synthetic product\n"}
+PACKAGE = {"neuron_hands/__init__.py": '"""Synthetic ClaudeX product."""\n__version__ = "0-synthetic"\n',
+           "neuron_hands/notes.txt": "first line\nsecond line\n", "README.md": "# Synthetic product\n"}
 
 
 class RuntimeTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class RuntimeTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.checkout = self.base / "checkout"
-        self.root = self.base / "state" / "claudex"
+        self.root = self.base / "state" / "neuron_hands"
         self.checkout.mkdir()
         repository.git(self.checkout, "init", "-q", "-b", "main")
         repository.git(self.checkout, "config", "core.autocrlf", "true")
@@ -90,8 +90,8 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["installed"], ["product", "runtime", "pth"])
         product = self.root / "product" / self.first
         # The checkout converts line endings (core.autocrlf=true); the snapshot keeps the committed bytes.
-        self.assertEqual((product / "claudex" / "notes.txt").read_bytes(), b"first line\nsecond line\n")
-        origin = json.loads((product / "claudex" / runtime.ORIGIN).read_text(encoding="utf-8"))
+        self.assertEqual((product / "neuron_hands" / "notes.txt").read_bytes(), b"first line\nsecond line\n")
+        origin = json.loads((product / "neuron_hands" / runtime.ORIGIN).read_text(encoding="utf-8"))
         self.assertEqual(origin, {"checkout": str(self.checkout), "commit": self.first})
         pth = Path(result["items"][2]["destination"])
         self.assertEqual(pth.read_text(encoding="utf-8"), str(product) + "\n")
@@ -108,14 +108,14 @@ class RuntimeTests(unittest.TestCase):
             data = (product / path).read_bytes()
             self.assertEqual(hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), oid)
             self.assertEqual(receipt["files"][path], hashlib.sha256(data).hexdigest())
-        # A claudex package in the host's working folder cannot replace the snapshot.
+        # A neuron_hands package in the host's working folder cannot replace the snapshot.
         decoy = self.base / "host-project"
-        (decoy / "claudex").mkdir(parents=True)
-        (decoy / "claudex" / "__init__.py").write_text("raise SystemExit('decoy')\n", encoding="utf-8")
-        run = subprocess.run([result["interpreter"], "-I", "-c", "import claudex; print(claudex.__file__)"],
+        (decoy / "neuron_hands").mkdir(parents=True)
+        (decoy / "neuron_hands" / "__init__.py").write_text("raise SystemExit('decoy')\n", encoding="utf-8")
+        run = subprocess.run([result["interpreter"], "-I", "-c", "import neuron_hands; print(neuron_hands.__file__)"],
                              cwd=decoy, env=ENV, capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(Path(run.stdout.strip()), product / "claudex" / "__init__.py")
+        self.assertEqual(Path(run.stdout.strip()), product / "neuron_hands" / "__init__.py")
         # Rerunning reports satisfied and rewrites nothing; Python's own __pycache__ is not a local change.
         before = (self.root / "runtime" / runtime.RECEIPT).read_bytes()
         again = runtime.runtime_plan(self.args(self.first))
@@ -149,7 +149,7 @@ class RuntimeTests(unittest.TestCase):
         product = self.root / "product" / self.first
         pth = Path(installed["items"][2]["destination"])
         for change in ((product / "README.md").write_bytes, (product / "extra.py").write_bytes,
-                       (product / "claudex" / runtime.ORIGIN).write_bytes):
+                       (product / "neuron_hands" / runtime.ORIGIN).write_bytes):
             original = {p: p.read_bytes() for p in product.rglob("*") if p.is_file()}
             change(b"edited\n")
             plan = runtime.runtime_plan(self.args(self.first))
@@ -168,16 +168,16 @@ class RuntimeTests(unittest.TestCase):
     def test_upgrade_switches_snapshots_and_a_failed_probe_rolls_back(self):
         installed = self.install(self.first)
         pth = Path(installed["items"][2]["destination"])
-        second = self.commit({"claudex/__init__.py": '"""Synthetic ClaudeX, second release."""\n'}, "Second release")
+        second = self.commit({"neuron_hands/__init__.py": '"""Synthetic ClaudeX, second release."""\n'}, "Second release")
         plan = runtime.runtime_plan(self.args(second))
         self.assertEqual(self.statuses(plan), ["ready", "satisfied", "upgrade"])
         result = runtime.runtime_apply(self.args(second, plan_id=plan["plan_id"]))
         self.assertEqual((result["ok"], result["installed"]), (True, ["product", "pth"]))
         self.assertTrue(within(result["module"], self.root / "product" / second))
-        self.assertTrue((self.root / "product" / self.first / "claudex" / "__init__.py").is_file())
+        self.assertTrue((self.root / "product" / self.first / "neuron_hands" / "__init__.py").is_file())
         self.assertEqual(self.receipt()["commit"], second)
         kept = (pth.read_bytes(), (self.root / "runtime" / runtime.RECEIPT).read_bytes())
-        broken = self.commit({"claudex/__init__.py": "raise ImportError('synthetic broken release')\n"}, "Broken")
+        broken = self.commit({"neuron_hands/__init__.py": "raise ImportError('synthetic broken release')\n"}, "Broken")
         plan = runtime.runtime_plan(self.args(broken))
         result = runtime.runtime_apply(self.args(broken, plan_id=plan["plan_id"]))
         self.assertFalse(result["ok"])
@@ -187,13 +187,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.statuses(runtime.runtime_plan(self.args(broken))), ["satisfied", "satisfied", "upgrade"])
 
     def test_archive_that_differs_from_the_tree_is_refused(self):
-        commits = [self.commit({".gitattributes": "claudex/notes.txt export-subst\n",
-                                "claudex/notes.txt": "at $Format:%H$\n"}, "Synthetic export-subst rule"),
+        commits = [self.commit({".gitattributes": "neuron_hands/notes.txt export-subst\n",
+                                "neuron_hands/notes.txt": "at $Format:%H$\n"}, "Synthetic export-subst rule"),
                    self.commit({".gitattributes": "README.md export-ignore\n"}, "Synthetic export-ignore rule")]
         if os.name == "nt":  # Two names that differ only in case land on one NTFS file.
-            commits.append(self.raw_commit({"claudex/__init__.py": ("100644", b""),
-                                            "claudex/Notes.txt": ("100644", b"upper\n"),
-                                            "claudex/notes.txt": ("100644", b"lower\n")}))
+            commits.append(self.raw_commit({"neuron_hands/__init__.py": ("100644", b""),
+                                            "neuron_hands/Notes.txt": ("100644", b"upper\n"),
+                                            "neuron_hands/notes.txt": ("100644", b"lower\n")}))
         for commit in commits:
             plan = runtime.runtime_plan(self.args(commit))
             self.assertTrue(plan["ok"])
@@ -207,21 +207,21 @@ class RuntimeTests(unittest.TestCase):
         other = self.base / "other-git"
         other.mkdir()
         repository.git(other, "init", "-q")
-        package = {"claudex/__init__.py": ("100644", b"")}
+        package = {"neuron_hands/__init__.py": ("100644", b"")}
         tree = repository.git(self.checkout, "rev-parse", self.first + "^{tree}")
         cases = [
             (self.args(self.first[:12]), "full reviewed commit"),
             (self.args(tree), "identify a commit"),
-            (self.args(self.raw_commit({"README.md": ("100644", b"no package\n")})), "claudex package"),
-            (self.args(self.raw_commit({**package, "claudex/_origin.json": ("100644", b"{}")})), "claudex package"),
-            (self.args(self.raw_commit({**package, "link": ("120000", b"claudex")})), "regular files"),
-            (self.args(self.raw_commit({**package, "claudex/aux.txt": ("100644", b"")})), "Windows"),
-            (self.args(self.raw_commit({**package, "claudex/a:b": ("100644", b"")})), "Windows"),
+            (self.args(self.raw_commit({"README.md": ("100644", b"no package\n")})), "neuron_hands package"),
+            (self.args(self.raw_commit({**package, "neuron_hands/_origin.json": ("100644", b"{}")})), "neuron_hands package"),
+            (self.args(self.raw_commit({**package, "link": ("120000", b"neuron_hands")})), "regular files"),
+            (self.args(self.raw_commit({**package, "neuron_hands/aux.txt": ("100644", b"")})), "Windows"),
+            (self.args(self.raw_commit({**package, "neuron_hands/a:b": ("100644", b"")})), "Windows"),
             (self.args(self.first, root=str(self.checkout / "state")), "apart"),
             (self.args(self.first, root=str(self.base)), "apart"),
             (self.args(self.first, root=str(other / "state")), "outside Git"),
             (self.args(self.first, root="state"), "absolute"),
-            (self.args(self.first, checkout=str(self.checkout / "claudex")), "top folder"),
+            (self.args(self.first, checkout=str(self.checkout / "neuron_hands")), "top folder"),
         ]
         for args, message in cases:
             with self.assertRaisesRegex(ValueError, message, msg=args):
@@ -236,7 +236,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.product_roots(self.checkout), [self.checkout])
         self.assertEqual(runtime.product_roots(product), [product, self.checkout])
         self.assertEqual(runtime.product_roots(), [repository.PRODUCT])
-        origin = product / "claudex" / runtime.ORIGIN
+        origin = product / "neuron_hands" / runtime.ORIGIN
         for text in ("{", "[]", json.dumps({"checkout": "relative", "commit": self.first}),
                      json.dumps({"checkout": str(self.checkout), "commit": "0" * 40})):
             origin.write_text(text, encoding="utf-8")
@@ -250,11 +250,11 @@ class RuntimeTests(unittest.TestCase):
         result = runtime.runtime_apply(dict(args, plan_id=runtime.runtime_plan(args)["plan_id"]))
         self.assertTrue(result["ok"], result)
         product = self.root / "product" / head
-        self.assertEqual(Path(result["module"]), product / "claudex" / "__init__.py")
+        self.assertEqual(Path(result["module"]), product / "neuron_hands" / "__init__.py")
         self.assertEqual(runtime.product_roots(product), [product, repository.PRODUCT])
-        run = subprocess.run([result["interpreter"], "-I", "-m", "claudex", "--version"], cwd=self.root, env=ENV,
+        run = subprocess.run([result["interpreter"], "-I", "-m", "neuron_hands", "--version"], cwd=self.root, env=ENV,
                              capture_output=True, text=True, timeout=60)
-        self.assertEqual((run.returncode, run.stdout.split()[:1]), (0, ["claudex"]), run.stderr)
+        self.assertEqual((run.returncode, run.stdout.split()[:1]), (0, ["neuron_hands"]), run.stderr)
 
     def test_runtime_root_stays_apart_from_the_origin_checkout(self):
         # Running from a snapshot, the checkout recorded in _origin.json is product too.
@@ -307,15 +307,15 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "USERPROFILE"):
                 runtime.default_root({"USERPROFILE": "relative"})
         else:
-            self.assertEqual(runtime.default_root(local), self.base / "xdg" / "claudex")
+            self.assertEqual(runtime.default_root(local), self.base / "xdg" / "neuron_hands")
 
     def test_plan_refuses_msix_package_folders_and_warns_under_localappdata(self):
         local = self.base / "localappdata"
-        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "claudex"
+        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "neuron_hands"
         for action in (runtime.runtime_plan, runtime.runtime_apply):
             with self.assertRaisesRegex(ValueError, "Packages"):
                 action(self.args(self.first, root=str(packaged), plan_id="0" * 64))
-        plan = runtime.runtime_plan(self.args(self.first, root=str(local / "claudex")))
+        plan = runtime.runtime_plan(self.args(self.first, root=str(local / "neuron_hands")))
         if os.name == "nt":
             self.assertEqual(len(plan["warnings"]), 1)
             self.assertIn("may be virtualized for MSIX apps such as Claude Desktop", plan["warnings"][0])

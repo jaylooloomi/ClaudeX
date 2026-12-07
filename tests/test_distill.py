@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from claudex import distill
+from neuron_hands import distill
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -241,7 +241,7 @@ class GateTest(unittest.TestCase):
         proposed = [*verified, *tool("mcp__claudex__propose", {"event_id": "e"}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
         # Decision F: the agent proposes through the CLI; a search through the same CLI is not a proposal.
-        cli = "'C:/u/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo 'D:/pool' {} --scope global --file 'x'"
+        cli = "'C:/u/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/pool' {} --scope global --file 'x'"
         proposed = [*verified, *tool("Bash", {"command": cli.format("propose")}, "p1")]
         self.assertEqual(distill.gate("stop", distill.features(proposed)), (False, "proposed"))
         searched = [*verified, *tool("Bash", {"command": cli.format("search")}, "p1")]
@@ -850,7 +850,7 @@ class ProposalTest(unittest.TestCase):
             distill.proposal(candidate(type="unclassified"), self.stop, 0, "global", self.facts)
 
     def test_a_global_correction_keeps_the_capture_scope_event_id(self):
-        from claudex import hook
+        from neuron_hands import hook
         fix = {"kind": "correction", "session_id": SESSION, "fingerprint": "0123456789abcdef" * 4}
         facts = dict(self.facts, kind="correction", files=[], checks=[])
         args = distill.proposal(candidate(type="preference"), fix, 0, "global", facts, event_scope="project:m1-demo")
@@ -859,7 +859,7 @@ class ProposalTest(unittest.TestCase):
         self.assertNotEqual(args["event_id"], hook.correction_event("global", fix["fingerprint"]))
 
     def test_pool_accepts_the_proposal_on_the_hook_channel(self):
-        from claudex import cli, repository
+        from neuron_hands import cli, repository
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         repo = Path(temp.name) / "pool"

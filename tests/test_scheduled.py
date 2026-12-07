@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import distill, repository, worker
+from neuron_hands import distill, repository, worker
 import test_distill
 from test_worker import Distiller, SessionBase, output
 
@@ -262,7 +262,7 @@ class SubmitTest(ScheduledBase):
                          ([], [], [{"job": path.stem, "code": "retry"}], 1))
         self.assertEqual((result["status"], result["code"], result["candidates"]), ("deferred", "retry", []))
         # An unavailable pool blocks the run and shows in hook-status like the worker's own block.
-        unavailable = ValueError(worker.UNAVAILABLE + "; run claudex init")
+        unavailable = ValueError(worker.UNAVAILABLE + "; run neuron_hands init")
         with patch.object(worker.repository, "git", side_effect=unavailable):
             served = worker.distill_next(self.config, config_path=self.config_path, now=310.0)
             result = worker.distill_submit(self.config, path.stem, answer, now=310.0)
@@ -329,7 +329,7 @@ class SubmitTest(ScheduledBase):
 
 
 class CliTest(ScheduledBase):
-    def claudex(self, *args, data=None, claudecode=True, cwd=PRODUCT, **extra):
+    def neuron_hands(self, *args, data=None, claudecode=True, cwd=PRODUCT, **extra):
         home = self.root / "home"
         home.mkdir(exist_ok=True)
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_PROJECT_DIR")}
@@ -337,7 +337,7 @@ class CliTest(ScheduledBase):
                    HOME=str(home), USERPROFILE=str(home), PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(PRODUCT), **extra)
         if claudecode:
             env["CLAUDECODE"] = "1"
-        return subprocess.run([sys.executable, "-B", "-m", "claudex", "--config", str(self.config_path), *args],
+        return subprocess.run([sys.executable, "-B", "-m", "neuron_hands", "--config", str(self.config_path), *args],
                               input=data, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                               timeout=120)
 
@@ -350,7 +350,7 @@ class CliTest(ScheduledBase):
         # An ordinary Code-tab session in project A, by its working folder or by CLAUDE_PROJECT_DIR.
         for where in ({"cwd": inside}, {"CLAUDE_PROJECT_DIR": str(self.demo)}):
             for args, data in ((("distill-next",), None), (("distill-submit", "--file", "-"), answer)):
-                proc = self.claudex(*args, data=data, **where)
+                proc = self.neuron_hands(*args, data=data, **where)
                 self.assertEqual(proc.returncode, 1, (where, args))
                 self.assertIn("outside every allowlisted project", proc.stderr)
                 self.assertNotIn("Fix the export", proc.stdout + proc.stderr)
@@ -359,28 +359,28 @@ class CliTest(ScheduledBase):
 
     def test_the_scheduled_session_runs_both_actions_inside_claude_code(self):
         self.park_stop(at=time.time() - 200)  # the CLI runs on the real clock, so the job must not have expired
-        proc = self.claudex("distill-next", "--json", '{"limit": 5}')
+        proc = self.neuron_hands("distill-next", "--json", '{"limit": 5}')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         served = json.loads(proc.stdout)
         (job,) = served["jobs"]
         self.assertIn("[owner] Fix the export", job["prompt"])
         answer = {"job": job["job"], "output": {"decision": "propose", "reason": "r",
                                                 "candidates": [test_distill.candidate()]}}
-        proc = self.claudex("distill-submit", "--file", "-", data=json.dumps(answer))
+        proc = self.neuron_hands("distill-submit", "--file", "-", data=json.dumps(answer))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertEqual(len(result["candidates"]), 1)
         self.assertEqual(self.record(result["candidates"][0])["status"], "approved")
-        proc = self.claudex("distill-next", "--json", '{"limit": 0}')
+        proc = self.neuron_hands("distill-next", "--json", '{"limit": 0}')
         self.assertEqual(proc.returncode, 1)
         self.assertIn("limit", proc.stderr)
 
     def test_the_documented_scheduled_task_prompt_uses_the_real_command_forms(self):
         guide = (PRODUCT / "docs" / "scheduled-distill.md").read_text("utf-8")
-        self.assertIn("""-I -m claudex --config '<hooks.json>' distill-next --json '{"limit": 5}'""", guide)
+        self.assertIn("""-I -m neuron_hands --config '<hooks.json>' distill-next --json '{"limit": 5}'""", guide)
         # The documented forms run as written: distill-next with and without its JSON, and the printed submit command.
         for args in (("distill-next",), ("distill-next", "--json", '{"limit": 5}')):
-            proc = self.claudex(*args)
+            proc = self.neuron_hands(*args)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             served = json.loads(proc.stdout)
             self.assertEqual((served["jobs"], served["remaining"]), ([], 0))
@@ -388,10 +388,10 @@ class CliTest(ScheduledBase):
         self.assertIn("distill-submit --file -", guide)
         # The permission rules allow exactly the prompt's two command forms (the scheduled session has Bash).
         for action in ("distill-next", "distill-submit"):
-            self.assertIn(f"\"Bash('<python>' -I -m claudex --config '<hooks.json>' {action}:*)\"", guide)
-        self.assertIn("""'<python>' -I -m claudex --config '<hooks.json>' distill-next --json""", guide.split("### 權限")[0])
+            self.assertIn(f"\"Bash('<python>' -I -m neuron_hands --config '<hooks.json>' {action}:*)\"", guide)
+        self.assertIn("""'<python>' -I -m neuron_hands --config '<hooks.json>' distill-next --json""", guide.split("### 權限")[0])
         self.assertTrue(served["submit"].startswith(
-            f"'{Path(sys.executable).as_posix()}' -I -m claudex --config '{self.config_path.as_posix()}' distill-submit"))
+            f"'{Path(sys.executable).as_posix()}' -I -m neuron_hands --config '{self.config_path.as_posix()}' distill-submit"))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""2026-12-08 one-approval install (claudex/setup.py, install.py, agent-skills/claudex-install). Everything runs in temporary
+"""2026-12-08 one-approval install (neuron_hands/setup.py, install.py, agent-skills/claudex-install). Everything runs in temporary
 folders with a fake Claude app (LOCALAPPDATA/Claude-Data), CLAUDEX_HOME, CLAUDE_CONFIG_DIR and a synthetic transcript;
 nothing touches the real ~/.claude or ~/.claudex, and no runtime is installed."""
 from datetime import datetime, timezone
@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest import mock
 
-from claudex import approval, cli, repository, setup
+from neuron_hands import approval, cli, repository, setup
 
 PRODUCT = Path(__file__).resolve().parents[1]
 SESSION = "5b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a40"
@@ -82,7 +82,7 @@ class PieceTest(Sandbox):
         want = json.loads(block.replace("<python>", python).replace("<hooks.json>", hooks_json))
         self.assertEqual(json.loads(setup.scheduled_settings(python, hooks_json)), want)
         filled = setup.task_prompt(python, hooks_json)
-        self.assertIn(f"'{python}' -I -m claudex --config '{hooks_json}' distill-next", filled)
+        self.assertIn(f"'{python}' -I -m neuron_hands --config '{hooks_json}' distill-next", filled)
         self.assertNotIn("<python>", filled)
 
     def test_projects(self):

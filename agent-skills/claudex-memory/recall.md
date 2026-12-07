@@ -21,19 +21,19 @@
 ```
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' search --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/search.json'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/search.json'
 ```
 
 有用的結果再用 `get` 展開，`D:/claudex-install/get.json` 寫 `{"id": "<條目 ID>", "task": "<現在在做什麼>"}`：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' get --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/get.json'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' get --scope global --scope project:<名稱> --read-only --file 'D:/claudex-install/get.json'
 ```
 
 不在允許清單的資料夾只帶 `--scope global`（帶別的專案範圍會回 `not open to the agent`）：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' search --scope global --read-only --file 'D:/claudex-install/search.json'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' search --scope global --read-only --file 'D:/claudex-install/search.json'
 ```
 
 - `limit` 是 1–10；可加 `domains`（例如 `["engineering"]`），但沒有標領域的條目會被排除，一般不要加。

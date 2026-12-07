@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from claudex import restore, runtime, worker
+from neuron_hands import restore, runtime, worker
 
 import test_distill
 
@@ -111,7 +111,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
                        "root": str(self.root), "allowlist": [{"root": str(self.project), "scope": "project:m1-demo"}]}
 
     def cli(self, action, args, code=0, repo=True, env=ENV):
-        command = [self.python, "-m", "claudex"] + (["--repo", str(self.repo)] if repo else [])
+        command = [self.python, "-m", "neuron_hands"] + (["--repo", str(self.repo)] if repo else [])
         proc = subprocess.run(command + [action, "--json", json.dumps(args)], text=True, encoding="utf-8",
                               cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
@@ -124,7 +124,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
 
     def command(self, event):
         python, hooks = self.python.replace("\\", "/"), str(self.hooks).replace("\\", "/")
-        return f"'{python}' -I -X utf8 -m claudex.hook --config '{hooks}' --event {event}"
+        return f"'{python}' -I -X utf8 -m neuron_hands.hook --config '{hooks}' --event {event}"
 
     def rows(self, plan):
         return {row["id"]: row for row in plan["items"]}
@@ -148,15 +148,15 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         # Decision F: the agent's ClaudeX commands are pre-allowed after the owner's own rules.
         self.assertEqual(data["permissions"], {"allow": ["Bash(ls:*)", *plan["permissions"]]})
         python, pool = self.python.replace("\\", "/"), self.repo.as_posix()
-        self.assertEqual(plan["agent_call"], {"plain": f"'{python}' -I -m claudex",
-                                              "repo": f"'{python}' -I -m claudex --repo '{pool}'"})
-        self.assertIn(f"Bash('{python}' -I -m claudex --repo '{pool}' propose:*)", plan["permissions"])
-        self.assertIn(f"Bash('{python}' -I -m claudex owner-run:*)", plan["permissions"])
+        self.assertEqual(plan["agent_call"], {"plain": f"'{python}' -I -m neuron_hands",
+                                              "repo": f"'{python}' -I -m neuron_hands --repo '{pool}'"})
+        self.assertIn(f"Bash('{python}' -I -m neuron_hands --repo '{pool}' propose:*)", plan["permissions"])
+        self.assertIn(f"Bash('{python}' -I -m neuron_hands owner-run:*)", plan["permissions"])
         for guarded in ("revert", "import", "approve", "install", "adapter-apply", "hooks-mode"):
             self.assertFalse([rule for rule in plan["permissions"] if f" {guarded}:*)" in rule], guarded)
         self.assertEqual(data["hooks"]["Stop"][0], {"matcher": "", "hooks": [{"type": "command", "command": "echo  keep-me"}]})
         for event in EVENTS:
-            groups = [g for g in data["hooks"][event] if "-m claudex.hook" in json.dumps(g)]
+            groups = [g for g in data["hooks"][event] if "-m neuron_hands.hook" in json.dumps(g)]
             self.assertEqual(len(groups), 1, event)
             self.assertEqual(set(groups[0]), {"hooks"})
             (hook,) = groups[0]["hooks"]
@@ -212,13 +212,13 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
 
     def test_shared_or_unrecorded_claudex_groups_are_local_changes(self):
         shared = json.loads(SETTINGS)
-        shared["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "python -m claudex.hook --event Stop"})
+        shared["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "python -m neuron_hands.hook --event Stop"})
         self.settings.write_text(json.dumps(shared), encoding="utf-8")
         plan = self.cli("adapter-plan", self.inputs, code=1)
         self.assertFalse(plan["ok"])
         self.assertEqual(self.rows(plan)["hooks"]["status"], "local-changes")
         own = json.loads(SETTINGS)
-        own["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "py -m claudex.hook --event Stop"}]})
+        own["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "py -m neuron_hands.hook --event Stop"}]})
         self.settings.write_text(json.dumps(own), encoding="utf-8")
         self.assertEqual(self.rows(self.cli("adapter-plan", self.inputs, code=1))["hooks"]["status"], "local-changes")
         self.assertEqual(self.rows(self.cli("adapter-plan", dict(self.inputs, remove=True), code=1))["hooks"]["status"],
@@ -257,9 +257,9 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         plan = self.cli("adapter-plan", inputs, env=env)
         self.assertEqual((plan["root"], plan["hooks_config"]), (str(home), str(home / "claude-code" / "hooks.json")))
         self.assertNotIn("warnings", plan)
-        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "claudex"
+        packaged = local / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Local" / "neuron_hands"
         self.assertIn("Packages", self.cli("adapter-plan", dict(inputs, root=str(packaged)), code=1, env=env))
-        plan = self.cli("adapter-plan", dict(inputs, root=str(local / "claudex")), env=env)
+        plan = self.cli("adapter-plan", dict(inputs, root=str(local / "neuron_hands")), env=env)
         if os.name == "nt":
             self.assertEqual(len(plan["warnings"]), 1)
             self.assertIn("may be virtualized for MSIX apps such as Claude Desktop", plan["warnings"][0])
@@ -270,7 +270,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         # The restore state and hook-status's hooks.json default to the same root.
         with mock.patch.dict(os.environ, {"CLAUDEX_HOME": str(home)}):
             self.assertEqual(restore._state_for({}), home / "restore")
-        status = subprocess.run([self.python, "-m", "claudex", "--read-only", "hook-status"], text=True,
+        status = subprocess.run([self.python, "-m", "neuron_hands", "--read-only", "hook-status"], text=True,
                                 encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(status.returncode, 1)
         # FU-43: the message names the cause and next step without echoing the path.
@@ -279,15 +279,15 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         # With a file at CLAUDEX_HOME/claude-code/hooks.json, hook-status reads that file instead.
         (home / "claude-code").mkdir(parents=True)
         (home / "claude-code" / "hooks.json").write_text("{}", encoding="utf-8")
-        status = subprocess.run([self.python, "-m", "claudex", "--read-only", "hook-status"], text=True,
+        status = subprocess.run([self.python, "-m", "neuron_hands", "--read-only", "hook-status"], text=True,
                                 encoding="utf-8", cwd=PRODUCT, env=env, stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(status.returncode, 1)
-        self.assertTrue(status.stderr.startswith("claudex: "), status.stderr)
+        self.assertTrue(status.stderr.startswith("neuron_hands: "), status.stderr)
         self.assertNotIn("not installed", status.stderr)
 
     def test_agent_rules_are_replaced_on_update_and_removed_with_the_hooks(self):
         # An older set of ClaudeX rules (another interpreter) is replaced; the owner's rules stay where they are.
-        old = "Bash('C:/old/python.exe' -I -m claudex --repo 'D:/old' search:*)"
+        old = "Bash('C:/old/python.exe' -I -m neuron_hands --repo 'D:/old' search:*)"
         settings = json.loads(SETTINGS)
         settings["permissions"]["allow"] = ["Bash(ls:*)", old, "Bash(git status:*)"]
         self.settings.write_text(json.dumps(settings, indent=2), encoding="utf-8")
@@ -462,7 +462,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertFalse(check["checks"]["login"])
         self.assertEqual(check["error"], "not-logged-in")
         # Both actions are refused inside Claude Code.
-        proc = subprocess.run([self.python, "-m", "claudex", "distiller-check", "--json", json.dumps(args)],
+        proc = subprocess.run([self.python, "-m", "neuron_hands", "distiller-check", "--json", json.dumps(args)],
                               cwd=PRODUCT, env=dict(ENV, CLAUDECODE="1"), stdin=subprocess.DEVNULL, capture_output=True)
         self.assertEqual(proc.returncode, 2)
 

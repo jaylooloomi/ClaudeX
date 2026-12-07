@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import cli, hook, worker
+from neuron_hands import cli, hook, worker
 import test_distill
 
 

@@ -9,13 +9,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, pool, scaffold, schema
-from claudex import repository as r
-from claudex.pool import format_topic, parse_topic
+from neuron_hands import layout, pool, scaffold, schema
+from neuron_hands import repository as r
+from neuron_hands.pool import format_topic, parse_topic
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-HOLDER = ("import sys, time\nfrom pathlib import Path\nfrom claudex.repository import lock\n"
+HOLDER = ("import sys, time\nfrom pathlib import Path\nfrom neuron_hands.repository import lock\n"
           "with lock(Path(sys.argv[1])):\n    print('locked', flush=True)\n    time.sleep(float(sys.argv[2]))\n")
 
 
@@ -303,7 +303,7 @@ class MemoryGitTests(GitFixture):
         with r.lock(self.one), patch.object(r, "LOCK_WAIT", 0.1):
             with self.assertRaisesRegex(ValueError, "lock"):
                 self.call("status")
-        probe = "from claudex.repository import lock; from pathlib import Path; import os,sys; " \
+        probe = "from neuron_hands.repository import lock; from pathlib import Path; import os,sys; " \
                 "handle=lock(Path(sys.argv[1])); handle.__enter__(); os._exit(3)"
         proc = subprocess.run([os.sys.executable, "-c", probe, str(self.one)], cwd=r.PRODUCT, env=ENV)
         self.assertEqual(proc.returncode, 3)
@@ -328,7 +328,7 @@ class MemoryGitTests(GitFixture):
 
     def test_cli_new_sync_connect_health(self):
         def cli(repo, action, **args):
-            invocation = [os.sys.executable, "-B", "-m", "claudex", "--repo", str(repo),
+            invocation = [os.sys.executable, "-B", "-m", "neuron_hands", "--repo", str(repo),
                           action, "--json", json.dumps(args)]
             result = subprocess.run(invocation, cwd=r.PRODUCT, env=ENV, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -531,7 +531,7 @@ class MemoryGitTests(GitFixture):
                          "approved")
         receipt = origin / "receipt.json"
         receipt.write_text("{}", encoding="utf-8")
-        with patch("claudex.runtime.product_roots", return_value=[r.PRODUCT, origin]):
+        with patch("neuron_hands.runtime.product_roots", return_value=[r.PRODUCT, origin]):
             with self.assertRaisesRegex(ValueError, "outside the product"):
                 r._separate(origin / "pool")
             with self.assertRaisesRegex(ValueError, "product cannot be the memory remote"):
@@ -627,7 +627,7 @@ class PushDueTests(GitFixture):
         item = {"id": "cli-push", "topic": "delivery", "type": "lesson", "scope": "global", "title": "CLI push",
                 "body": "Synthetic body.", "why": "fixture", "source_ref": "synthetic", "applies": "fixture",
                 "excludes": "", "evidence": "fixture", "background": "a synthetic run", "basis": "observed", "purpose": "test the push"}
-        proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.one), "propose", "--json",
+        proc = subprocess.run([os.sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.one), "propose", "--json",
                                json.dumps({"event_id": "cli-push", "entry": item})],
                               cwd=r.PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -636,7 +636,7 @@ class PushDueTests(GitFixture):
         self.assertEqual(self.remote_head(), r.head(self.one))
         self.assertIsNone(r.push_marker(self.one))
         # Inside Claude Code, sync-due runs too: it only pushes to the approved remote.
-        proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.one), "sync-due"],
+        proc = subprocess.run([os.sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.one), "sync-due"],
                               cwd=r.PRODUCT, env=dict(ENV, CLAUDECODE="1"), capture_output=True, text=True,
                               encoding="utf-8", timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr)

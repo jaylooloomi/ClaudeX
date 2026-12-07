@@ -8,15 +8,15 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, pool, repository, search
-from claudex import schema as shapes
+from neuron_hands import layout, pool, repository, search
+from neuron_hands import schema as shapes
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
 WORKER = """
 import sys
 from pathlib import Path
-from claudex import pool
+from neuron_hands import pool
 for n in range(5):
     item = dict(id=f"w{sys.argv[2]}-{n}", topic="export", type="lesson", scope="global", title=f"t{sys.argv[2]}-{n}", body="b",
                 source_ref="s", why="w", applies="a", excludes="", evidence="e", background="g", basis="observed", purpose="p")

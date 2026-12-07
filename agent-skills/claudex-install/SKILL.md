@@ -61,7 +61,7 @@ description: 安裝、更新或重裝 ClaudeX（一次同意裝完執行環境�
 6. **最後確認**：請擁有者在 Code 分頁開一個**新**對話，資料夾選剛才的專案，隨便說一句話，等回答完回來說「好了」。然後：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m neuron_hands hook-status
    ```
 
    之後的 ClaudeX 指令改用輸出裡 `config.agent_call` 的開頭（見 claudex-memory skill 的「執行方式」），就不會再跳出權限詢問。`config.mode` 是 `capture`、`events` 有剛才的 `SessionStart`、`UserPromptSubmit`、`Stop` 且 `status` 為 `ok`，就在第 4 步的表格後加一列「掛鉤觸發：正常」回報完成；沒有事件時請他確認是新對話、資料夾是清單裡的專案，再試一次。

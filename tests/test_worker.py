@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import repository, worker
+from neuron_hands import repository, worker
 import test_distill
 
 
@@ -59,7 +59,7 @@ class SpawnTest(Base):
             self.assertTrue(worker.spawn(self.config_path))
         (args,), options = popen.call_args
         self.assertEqual(args, [str(self.root / "runtime" / "Scripts" / "pythonw.exe"), "-I", "-X", "utf8",
-                                "-m", "claudex.hook", "--worker", "--config", str(self.config_path)])
+                                "-m", "neuron_hands.hook", "--worker", "--config", str(self.config_path)])
         self.assertEqual(options["creationflags"], 0x00000008 | 0x00000200)
         self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL,) * 3)
         self.assertEqual(Path(options["cwd"]), self.state)
@@ -77,7 +77,7 @@ class SpawnTest(Base):
         with patch.object(worker.subprocess, "Popen") as popen:
             self.assertTrue(worker.spawn_push(self.root / "pool", self.root / "runtime"))
         (args,), options = popen.call_args
-        self.assertEqual(args[1:], ["-I", "-X", "utf8", "-m", "claudex", "--repo", str(self.root / "pool"),
+        self.assertEqual(args[1:], ["-I", "-X", "utf8", "-m", "neuron_hands", "--repo", str(self.root / "pool"),
                                     "sync-due"])
         self.assertEqual((options["stdin"], options["stdout"], options["stderr"]), (subprocess.DEVNULL,) * 3)
         self.assertNotIn("CLAUDECODE", options["env"])
@@ -702,7 +702,7 @@ class HookStatusTest(SessionBase):
     def test_hook_status_reports_every_design_4_6_item_without_text(self):
         import test_inbox
         self.write_config(log_dir=str(self.root / "hooks-log"), verified_version="2.1.309",
-                          agent_call={"plain": "py -m claudex"},
+                          agent_call={"plain": "py -m neuron_hands"},
                           distiller={"exe": str(self.root / "missing" / "claude.exe"), "sha256": "0" * 64,
                                      "version": "2.1.322", "config_dir": str(self.root / "distiller")})
         self.log({"t": "2026-11-30T01:00:00Z", "event": "Stop", "run": "a1", "phase": "start", "mode": "capture"},
@@ -730,7 +730,7 @@ class HookStatusTest(SessionBase):
         repository.git(self.repo, "commit", "-qm", "Hand-made change")
         report = worker.hook_status(self.config_path, now=1000.0)
         self.assertEqual(report["config"], {"path": str(self.config_path), "mode": "capture",
-                                            "verified_version": "2.1.309", "agent_call": {"plain": "py -m claudex"},
+                                            "verified_version": "2.1.309", "agent_call": {"plain": "py -m neuron_hands"},
                                             "recall": None,
                                             "headless_human": False, "candidate_scope": "global"})
         self.assertEqual(report["allowlist"], self.config["allowlist"])
@@ -763,12 +763,12 @@ class HookStatusTest(SessionBase):
         # The CLI runs it read-only, also inside Claude Code; an unavailable pool still reports the rest.
         top = Path(worker.__file__).resolve().parents[1]
         for env in (ENV, dict(ENV, CLAUDECODE="1")):
-            proc = subprocess.run([sys.executable, "-m", "claudex", "--config", str(self.config_path), "--read-only",
+            proc = subprocess.run([sys.executable, "-m", "neuron_hands", "--config", str(self.config_path), "--read-only",
                                    "hook-status"], cwd=top, env=env, capture_output=True, text=True, encoding="utf-8",
                                   timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(json.loads(proc.stdout)["work"]["blocked"], "not-logged-in")
-        proc = subprocess.run([sys.executable, "-m", "claudex", "--config", str(self.config_path), "--repo",
+        proc = subprocess.run([sys.executable, "-m", "neuron_hands", "--config", str(self.config_path), "--repo",
                                str(self.root / "other"), "hook-status"], cwd=top, env=ENV, capture_output=True,
                               text=True, encoding="utf-8", timeout=60)
         self.assertEqual(proc.returncode, 1)
@@ -963,7 +963,7 @@ class RunTest(SessionBase):
     def test_module_entry_point_runs(self):
         self.write_config(mode="probe")
         top = Path(worker.__file__).resolve().parents[1]
-        for module in (["claudex.worker"], ["claudex.hook", "--worker"]):  # spawn uses the second (design 3.6)
+        for module in (["neuron_hands.worker"], ["neuron_hands.hook", "--worker"]):  # spawn uses the second (design 3.6)
             proc = subprocess.run([sys.executable, "-m", *module, "--config", str(self.config_path)],
                                   cwd=top, env=ENV, capture_output=True, text=True, timeout=60)
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))

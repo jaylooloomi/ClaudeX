@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from claudex import inbox, layout, pool, repository, search
+from neuron_hands import inbox, layout, pool, repository, search
 
 
 OWNER = {"actor": "owner", "scopes": ["global", "project:demo"]}

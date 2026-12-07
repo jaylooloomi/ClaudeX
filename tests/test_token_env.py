@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from claudex import repository as r, worker
+from neuron_hands import repository as r, worker
 
 
 REMOTE = "https://example.test/owner/pool.git"
@@ -278,7 +278,7 @@ class TokenEnvTests(unittest.TestCase):
             self.assertNotIn(other.upper(), upper)
         # The worker hands the distiller environment() without extra: the token never reaches `claude -p`.
         self.assertNotIn(self.name.upper(), {k.upper() for k in base})
-        from claudex import distill
+        from neuron_hands import distill
         config = {"config_dir": str(self.base / "distiller"), "tmp": str(self.base / "tmp")}
         self.assertNotIn(self.name.upper(), {k.upper() for k in distill.environment(base, config, "r" * 32)})
         # Names match case-insensitively; a pool without token_env, or with a damaged policy, adds nothing.
@@ -293,7 +293,7 @@ class TokenEnvTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
         for extra, code in (((), "token-env"), (worker.token_names(self.repo), None)):
             child = {**worker.environment(env, extra=extra), "PYTHONPATH": str(r.PRODUCT)}
-            subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "sync-due"],
+            subprocess.run([os.sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.repo), "sync-due"],
                            cwd=r.PRODUCT, env=child, capture_output=True, timeout=120)
             marker = r.push_marker(self.repo)
             if code:
@@ -308,13 +308,13 @@ class TokenEnvTests(unittest.TestCase):
     def test_cli_status_and_help(self):
         self.configure()
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-        proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", "--repo", str(self.repo), "status"],
+        proc = subprocess.run([os.sys.executable, "-B", "-m", "neuron_hands", "--repo", str(self.repo), "status"],
                               cwd=r.PRODUCT, env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["remote"]["token_env_set"], True)
         self.assertNotIn(FAKE, proc.stdout + proc.stderr)
         for action in ("connect", "remote-preview", "remote-set"):
-            proc = subprocess.run([os.sys.executable, "-B", "-m", "claudex", action, "--help"],
+            proc = subprocess.run([os.sys.executable, "-B", "-m", "neuron_hands", action, "--help"],
                                   cwd=r.PRODUCT, env=env, capture_output=True, text=True)
             self.assertIn("token_env", proc.stdout)
 

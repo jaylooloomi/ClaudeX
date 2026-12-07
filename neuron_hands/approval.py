@@ -43,7 +43,7 @@ RETENTION = 86400
 # distiller-check (a paid claude -p call best started by the owner).
 APPROVABLE = ("init", "connect", "remote-set", "runtime-apply", "adapter-apply", "restore-apply", "authorize",
               "feedback-revert", "layout-migrate", "reindex", "hooks-mode",
-              # 2026-12-08 one-approval install (claudex/setup.py, install.py): the whole install or update the
+              # 2026-12-08 one-approval install (neuron_hands/setup.py, install.py): the whole install or update the
               # install plan JSON lists, approved once.
               "install")
 # Actions that apply a plan: owner-plan runs the matching preview so the summary names what will be written and a
@@ -144,7 +144,7 @@ def _where(env, **sources):
 
 
 def _terminal_hint(request):
-    parts = ["claudex"]
+    parts = ["neuron_hands"]
     if request.get("repo"):
         parts += ["--repo", f'"{request["repo"]}"']
     for scope in request.get("scopes") or []:

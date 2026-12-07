@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import migrate, pool, repository
+from neuron_hands import migrate, pool, repository
 
 
 # no_auto keeps candidates pending so these tests can review them; AUTO applies as decision E does.

@@ -27,9 +27,9 @@ PRODUCT = Path(__file__).resolve().parents[2]
 RUNS = Path(__file__).resolve().parent / "runs"
 REMEMBER = PRODUCT / "agent-skills" / "claudex-memory" / "remember.md"
 sys.path.insert(0, str(PRODUCT))
-from claudex import distill, pool, repository, search  # noqa: E402
-from claudex.runtime import default_root  # noqa: E402
-from claudex.session import within  # noqa: E402
+from neuron_hands import distill, pool, repository, search  # noqa: E402
+from neuron_hands.runtime import default_root  # noqa: E402
+from neuron_hands.session import within  # noqa: E402
 
 PROJECT = "goal-demo"
 SCOPES = ["global", "project:" + PROJECT]
@@ -352,7 +352,7 @@ def agent_cli(repo, env, action, args):
     try:
         request = folder / "args.json"
         request.write_text(json.dumps(args, ensure_ascii=False), encoding="utf-8")
-        command = [sys.executable, "-P", "-B", "-m", "claudex", "--repo", str(repo), action]
+        command = [sys.executable, "-P", "-B", "-m", "neuron_hands", "--repo", str(repo), action]
         for scope in SCOPES:
             command += ["--scope", scope]
         result = subprocess.run(command + ["--file", str(request)], capture_output=True, text=True, encoding="utf-8",

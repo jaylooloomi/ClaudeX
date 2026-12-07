@@ -10,7 +10,7 @@ PRODUCT = Path(__file__).resolve().parents[2]
 
 
 def cli(repo, scope, action, args):
-    cmd = [sys.executable,"-B","-m","claudex","--repo",str(repo),"--scope",scope]
+    cmd = [sys.executable,"-B","-m","neuron_hands","--repo",str(repo),"--scope",scope]
     if action in {"search","get"}:
         cmd.append("--read-only")
     # The CLI writes UTF-8; decode it as such whatever the console code page is (cp950 here).

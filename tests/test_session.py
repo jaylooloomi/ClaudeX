@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from claudex import session
+from neuron_hands import session
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -70,7 +70,7 @@ class AllowlistTests(unittest.TestCase):
         self.assertEqual(session.scopes(allowlist[0]), ["global", "project:m1-demo"])
 
     def test_hooks_worker_and_distiller_share_this_rule(self):
-        from claudex import distill, hook, worker
+        from neuron_hands import distill, hook, worker
         self.assertIs(hook._within, session.within)
         self.assertIs(distill.inside, session.within)
         inner = self.demo / "src"
@@ -84,7 +84,7 @@ class AllowlistTests(unittest.TestCase):
             self.assertIsNone(worker._allowed(config, path))
 
     def test_hooks_and_workers_share_the_spares_rule(self):
-        from claudex import hook
+        from neuron_hands import hook
         home = self.base / "home"
         spares = str(home / ".claude" / "spares")
         self.assertEqual(session.spares_dir(home), spares)
@@ -221,7 +221,7 @@ class ProjectTests(unittest.TestCase):
                 self.skipTest("no live non-Python ancestor to stand in for Claude Code")
             pid, row = row[0], parent
         self.record(pid, self.demo, "s-real", row[2])
-        probe = ("import json,sys; sys.path.insert(0, sys.argv[1]); from claudex import session; "
+        probe = ("import json,sys; sys.path.insert(0, sys.argv[1]); from neuron_hands import session; "
                  "print(json.dumps(session.project_dir({}, sessions=sys.argv[2], home=sys.argv[3])))")
         run = subprocess.run([sys.executable, "-I", "-c", probe, str(PRODUCT), str(self.sessions), str(self.home)],
                              cwd=self.base, env=ENV, capture_output=True, text=True, timeout=60)

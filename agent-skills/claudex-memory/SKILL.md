@@ -49,7 +49,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 
 你在 Claude Code 一律用 Bash（Git Bash）工具執行，不用 PowerShell 工具。指令的開頭有兩種，都從 `hook-status` 的 `config.agent_call` 原樣複製（安裝時產生，路徑是加單引號的正斜線）：
 
-- `config.agent_call.repo`：要記憶庫的動作，例如 `'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo 'D:/claudex-memory'`。
+- `config.agent_call.repo`：要記憶庫的動作，例如 `'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo 'D:/claudex-memory'`。
 - `config.agent_call.plain`：不用記憶庫的動作（`hook-status`、`decide`、`owner-plan`、`owner-run`），也就是上面去掉 `--repo …`。
 
 **一字不差照抄開頭，接著馬上是動作名稱，其他旗標（`--scope`、`--read-only`、`--file`）都放在動作後面。** 安裝時在 Claude Code 的使用者設定加了同樣開頭的預先允許規則（`Bash(<開頭> <動作>:*)`），照這個格式就不會每次跳出權限詢問；改了引號、斜線或順序就會被問。
@@ -57,14 +57,14 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 第一次還不知道 `agent_call` 時，先跑一次（可能會問一次權限）：
 
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex hook-status
+"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m neuron_hands hook-status
 ```
 
 之後都用 `agent_call`，例如：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex hook-status
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' status --read-only
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands hook-status
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' status --read-only
 ```
 
 掛鉤注入的 ClaudeX 記憶提醒裡也附了 `agent_call.repo`，可以直接用。`hook-status` 回的 `config.agent_call` 是 `null`（舊版安裝）時，照上面 `"$USERPROFILE/…"` 的寫法執行，並告訴擁有者更新 ClaudeX 後就不會一直被問。
@@ -72,7 +72,7 @@ description: ClaudeX 記憶的日常操作。使用者說「同步記憶」「�
 **執行環境還沒裝好時**（新電腦，第一次 `runtime-apply` 之前，上面的檔案還不存在）：在 clone 下來的資料夾用系統的 Python 執行，**不加 `-I`**（`-I` 會讓 Python 找不到資料夾裡的 `claudex`）。`runtime-plan`、`owner-plan`、`owner-run` 都可以這樣跑，所以第一次 `runtime-apply` 也是擁有者在對話裡同意：
 
 ```bash
-cd "D:/ClaudeX" && python -m claudex runtime-plan --commit "$(git -C D:/ClaudeX rev-parse HEAD)"
+cd "D:/ClaudeX" && python -m neuron_hands runtime-plan --commit "$(git -C D:/ClaudeX rev-parse HEAD)"
 ```
 
 ## 自動取值
@@ -80,8 +80,8 @@ cd "D:/ClaudeX" && python -m claudex runtime-plan --commit "$(git -C D:/ClaudeX 
 自己執行前，先取得需要的值（開頭、記憶庫和範圍來自第一個，遠端只有同步時才需要第二個）。指令裡**不能留任何 `<…>` 佔位**，你填進去的記憶庫和檔案路徑一律用正斜線：
 
 ```bash
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex hook-status
-'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' status --read-only
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands hook-status
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' status --read-only
 ```
 
 - `hook-status`：`config.agent_call` 是指令開頭（見「執行方式」），`pool.path` 是記憶庫（`<pool>`），`allowlist[].scope` 是每個專案範圍（已是 `project:<名稱>`），`pending.gated` 是等擁有者決定的待審數（`pending.total` 另含缺欄位的草稿），`push` 是背景推送的狀態，`config.mode` 是模式。
@@ -96,13 +96,13 @@ cd "D:/ClaudeX" && python -m claudex runtime-plan --commit "$(git -C D:/ClaudeX 
 1. 把參數寫好（JSON 用 Write 工具存成 UTF-8 檔，例如 `D:/claudex-install/remote.json`），再寫請求檔 `D:/claudex-install/owner-plan.json`，內容 `{"action":"remote-set","file":"D:/claudex-install/remote.json"}`，然後：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' owner-plan --file 'D:/claudex-install/owner-plan.json'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands --repo '<pool>' owner-plan --file 'D:/claudex-install/owner-plan.json'
    ```
 
-   沒有參數檔時在請求檔裡用 `"args": {...}`，例如 `{"action":"hooks-mode","args":{"mode":"capture"}}`；`commit`、`plan_id`、`root`、`digest` 也放在 `args` 裡，不用旗標。執行環境還沒裝好（第一次 `runtime-apply`）時，照「執行方式」在 clone 下來的資料夾用 `python -m claudex`（不加 `-I`）跑 `owner-plan` 和 `owner-run`（請求檔內容 `{"action":"runtime-apply","args":{"commit":"<完整 SHA>","plan_id":"<runtime-plan 的 plan_id>"}}`）：
+   沒有參數檔時在請求檔裡用 `"args": {...}`，例如 `{"action":"hooks-mode","args":{"mode":"capture"}}`；`commit`、`plan_id`、`root`、`digest` 也放在 `args` 裡，不用旗標。執行環境還沒裝好（第一次 `runtime-apply`）時，照「執行方式」在 clone 下來的資料夾用 `python -m neuron_hands`（不加 `-I`）跑 `owner-plan` 和 `owner-run`（請求檔內容 `{"action":"runtime-apply","args":{"commit":"<完整 SHA>","plan_id":"<runtime-plan 的 plan_id>"}}`）：
 
    ```bash
-   cd "D:/ClaudeX" && python -m claudex owner-plan --file 'D:/claudex-install/owner-plan.json'
+   cd "D:/ClaudeX" && python -m neuron_hands owner-plan --file 'D:/claudex-install/owner-plan.json'
    ```
 
    `owner-plan` 和 `owner-run` 要帶同樣的 `--config`（都不帶也可以），否則找不到待執行的請求。
@@ -110,7 +110,7 @@ cd "D:/ClaudeX" && python -m claudex runtime-plan --commit "$(git -C D:/ClaudeX 
 3. 擁有者打「同意 代碼」（或 `approve 代碼`）後，才把 `{"code":"<代碼>"}` 寫成 `D:/claudex-install/owner-run.json` 並執行：
 
    ```bash
-   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex owner-run --file 'D:/claudex-install/owner-run.json'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m neuron_hands owner-run --file 'D:/claudex-install/owner-run.json'
    ```
 
    擁有者說別的（「等一下」「不要」）就不執行；過了 10 分鐘、檔案改過、或代碼用過都會被拒，要重新 `owner-plan` 再問一次。

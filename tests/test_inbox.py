@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import inbox, pool, repository
+from neuron_hands import inbox, pool, repository
 
 
 def entry(**changes):
