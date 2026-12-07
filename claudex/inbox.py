@@ -1,6 +1,6 @@
-"""Inbox intake (design 2.5): agents without MCP leave Markdown candidates in <pool>/inbox/.
+"""Inbox intake (design 2.5): agents that cannot run the CLI leave Markdown candidates in <pool>/inbox/.
 
-Each file passes the checks an MCP proposal passes and enters review through the inbox channel.
+Each file passes the checks an agent's CLI proposal passes and enters review through the inbox channel.
 Reports name files, fields and reasons, never file content.
 """
 import codecs
@@ -24,7 +24,7 @@ QUARANTINE = timedelta(days=7)  # quarantined files are purged after this
 LOCK_WAIT = 10
 FRONT_MATTER = {"intent", "entry", "event_id"}  # a file's own event_id is read and ignored
 # Validation messages start with "invalid", "missing" or "control character in" and the field, or
-# hold one of these clues. pool and MCP messages name fields; they never quote content.
+# hold one of these clues. pool and schema messages name fields; they never quote content.
 CLUES = (("code", "code_ref"), ("topic", "topic"), ("domain", "domains"), ("memory type", "type"),
          ("status", "status"), ("source kind", "source_kind"), ("body", "body"), ("URL", "source_url"),
          ("method", "method"), ("scope", "scope"))
@@ -137,18 +137,18 @@ def _field(message, entry):
 
 
 def _checked(repo, args, scopes):
-    """The MCP propose checks, pool.validate and the inbox scopes, then a proposal through the inbox channel."""
-    from . import mcp  # mcp imports cli; importing it here lets cli import this module
+    """The agent propose checks (claudex/schema.py), pool.validate and the inbox scopes, then an inbox proposal."""
+    from . import schema
     entry = args["entry"]
-    unknown = sorted(set(entry) - set(mcp.ENTRY_SCHEMA["properties"]))
-    missing = sorted(set(mcp.ENTRY_SCHEMA["required"]) - set(entry))
+    unknown = sorted(set(entry) - set(schema.ENTRY_SCHEMA["properties"]))
+    missing = sorted(set(schema.ENTRY_SCHEMA["required"]) - set(entry))
     if unknown or missing:
         raise Refused(_named(unknown[0], "entry") if unknown else missing[0],
                       "unknown entry field" if unknown else "missing entry field")
     context = {"actor": "host", "channel": "inbox", "scopes": scopes, "read_only": False,
                "revisions": {}, "lock_wait": LOCK_WAIT}
     try:
-        mcp.validate_args(args, mcp.TOOLS["propose"]["inputSchema"])
+        schema.validate_args(args, schema.PROPOSE)
         _require(pool.validate(entry)["scope"] in scopes, "scope", "scope is not in the inbox scopes")
         return pool.dispatch("propose", repo, context, args)
     except ValueError as exc:

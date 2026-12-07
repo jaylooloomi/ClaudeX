@@ -142,10 +142,18 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
                          ["hooks-json", "inbox-scopes", "guide:project:m1-demo", "hooks"])
         text = self.settings.read_bytes().decode()
         # Bytes outside the inserted groups are unchanged, including the odd spacing.
-        self.assertTrue(text.startswith(SETTINGS[:SETTINGS.index("]\n  },")].rstrip()))
+        self.assertTrue(restore._splice_allow(text, []).startswith(SETTINGS[:SETTINGS.index("]\n  },")].rstrip()))
         self.assertIn('"theme":   "dark"', text)
         data = json.loads(text)
-        self.assertEqual(data["permissions"], {"allow": ["Bash(ls:*)"]})
+        # Decision F: the agent's ClaudeX commands are pre-allowed after the owner's own rules.
+        self.assertEqual(data["permissions"], {"allow": ["Bash(ls:*)", *plan["permissions"]]})
+        python, pool = self.python.replace("\\", "/"), self.repo.as_posix()
+        self.assertEqual(plan["agent_call"], {"plain": f"'{python}' -I -m claudex",
+                                              "repo": f"'{python}' -I -m claudex --repo '{pool}'"})
+        self.assertIn(f"Bash('{python}' -I -m claudex --repo '{pool}' propose:*)", plan["permissions"])
+        self.assertIn(f"Bash('{python}' -I -m claudex owner-run:*)", plan["permissions"])
+        for guarded in ("revert", "import", "approve", "install", "adapter-apply", "hooks-mode"):
+            self.assertFalse([rule for rule in plan["permissions"] if f" {guarded}:*)" in rule], guarded)
         self.assertEqual(data["hooks"]["Stop"][0], {"matcher": "", "hooks": [{"type": "command", "command": "echo  keep-me"}]})
         for event in EVENTS:
             groups = [g for g in data["hooks"][event] if "-m claudex.hook" in json.dumps(g)]
@@ -163,7 +171,9 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual(config["mode"], "probe")
         self.assertEqual(config["repo"], str(self.repo))
         self.assertEqual(config["allowlist"], self.inputs["allowlist"])
-        self.assertEqual(config["mcp_scope"], "user")  # owner decision D: registered for every folder
+        self.assertNotIn("mcp_scope", config)  # decision F: no MCP registration
+        self.assertEqual(config["agent_call"], plan["agent_call"])
+        self.assertEqual(config["recall"], {"limit": 3, "max_chars": 1200})  # decision F: hook auto-recall
         self.assertEqual(config["state_dir"], str(self.root / "hooks"))
         self.assertEqual(Path(config["runtime"]), self.venv)
         guide = (self.project / "CLAUDE.md").read_text(encoding="utf-8")
@@ -275,61 +285,106 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertTrue(status.stderr.startswith("claudex: "), status.stderr)
         self.assertNotIn("not installed", status.stderr)
 
+    def test_agent_rules_are_replaced_on_update_and_removed_with_the_hooks(self):
+        # An older set of ClaudeX rules (another interpreter) is replaced; the owner's rules stay where they are.
+        old = "Bash('C:/old/python.exe' -I -m claudex --repo 'D:/old' search:*)"
+        settings = json.loads(SETTINGS)
+        settings["permissions"]["allow"] = ["Bash(ls:*)", old, "Bash(git status:*)"]
+        self.settings.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        plan, applied = self.plan_apply(self.inputs)
+        self.assertTrue(applied["ok"], applied)
+        allow = json.loads(self.settings.read_bytes())["permissions"]["allow"]
+        self.assertEqual(allow, ["Bash(ls:*)", "Bash(git status:*)", *plan["permissions"]])
+        self.assertEqual(self.rows(self.cli("adapter-plan", self.inputs))["hooks"]["status"], "satisfied")
+        _, removed = self.plan_apply(dict(self.inputs, remove=True))
+        self.assertTrue(removed["ok"], removed)
+        self.assertEqual(json.loads(self.settings.read_bytes())["permissions"]["allow"],
+                         ["Bash(ls:*)", "Bash(git status:*)"])
+        # Settings that only ever held ClaudeX rules lose the permissions key again.
+        self.settings.write_bytes(b'{\n  "theme": "light"\n}\n')
+        self.plan_apply(self.inputs)
+        self.assertIn('"permissions"', self.settings.read_text(encoding="utf-8"))
+        self.plan_apply(dict(self.inputs, remove=True))
+        self.assertEqual(self.settings.read_bytes(), b'{\n  "theme": "light"\n}\n')
+        # mcp_scope is gone with the MCP server.
+        self.assertIn("mcp_scope", self.cli("adapter-plan", dict(self.inputs, mcp_scope="user"), code=1))
+        # The owner's own auto-recall setting survives an update.
+        self.plan_apply(self.inputs)
+        config = json.loads(self.hooks.read_bytes())
+        self.hooks.write_text(json.dumps(dict(config, recall={"off": True}), indent=2, sort_keys=True) + "\n",
+                              encoding="utf-8")
+        _, again = self.plan_apply(self.inputs)
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(json.loads(self.hooks.read_bytes())["recall"], {"off": True})
+
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
-    def test_mcp_registration_runs_add_json_in_the_root_and_records_the_previous_entry(self):
+    def test_an_older_claudex_mcp_registration_is_removed(self):
+        # Decision F (2026-12-08): installing over a ClaudeX that registered its MCP server for the user removes it.
         store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
         exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
-        store.write_text(json.dumps({"projects": {"C:/elsewhere": {"mcpServers": {"x": {}}}}}), encoding="utf-8")
-        args = dict(self.inputs, claude=str(exe), claude_json=str(store), mcp_scope="local")
+        launch = {"type": "stdio", "command": self.python,
+                  "args": ["-I", "-m", "claudex", "--repo", str(self.repo), "--scope", "global", "mcp"], "env": {}}
+        store.write_text(json.dumps({"mcpServers": {"claudex": launch, "other": {"command": "x"}},
+                                     "projects": {"C:/elsewhere": {"mcpServers": {"x": {}}}}}), encoding="utf-8")
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
         plan, applied = self.plan_apply(args)
         self.assertTrue(applied["ok"], applied)
-        row = self.rows(plan)["mcp:project:m1-demo"]
+        row = self.rows(plan)["mcp"]
+        self.assertEqual((row["scope"], row["status"], row["action"], row["sha256"]), ("user", "ready", "remove", None))
         self.assertEqual(row["exe_sha256"], hashlib.sha256(exe.read_bytes()).hexdigest())
-        self.assertEqual(row["version"], "2.1.309")
-        self.assertEqual(row["scope"], "local")
-        self.assertIsNone(row["before"])
-        calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        adds = [c for c in calls if c["argv"][:2] == ["mcp", "add-json"]]
-        self.assertEqual(len(adds), 1)
-        self.assertEqual(adds[0]["argv"][2:5], ["--scope", "local", "claudex"])
-        self.assertEqual(Path(adds[0]["cwd"]), self.project)
-        entry = json.loads(store.read_bytes())["projects"][self.project.as_posix()]["mcpServers"]["claudex"]
-        self.assertEqual(entry["command"], self.python)
-        self.assertEqual(entry["args"], ["-I", "-m", "claudex", "--repo", str(self.repo), "--scope", "global",
-                                         "--config", str(self.hooks), "mcp"])
-        config = json.loads(self.hooks.read_bytes())
-        self.assertEqual(config["distiller"]["exe"], str(exe))
-        self.assertEqual(config["distiller"]["sha256"], row["exe_sha256"])
-        self.assertEqual(config["distiller"]["config_dir"], str(self.root / "distiller" / "config"))
-        # The state never holds a copy of the claude configuration.
-        claude_bytes = store.read_bytes()
+        self.assertEqual(plan["mcp_removal"], ["mcp"])
+        calls = [json.loads(line)["argv"] for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertIn(["mcp", "remove", "--scope", "user", "claudex"], calls)
+        self.assertFalse([c for c in calls if c[:2] == ["mcp", "add-json"]])
+        data = json.loads(store.read_bytes())
+        self.assertNotIn("claudex", data["mcpServers"])
+        self.assertEqual(data["mcpServers"]["other"], {"command": "x"})
+        self.assertEqual(data["projects"]["C:/elsewhere"], {"mcpServers": {"x": {}}})
+        # The receipt keeps the removed entry; the state never holds a copy of the claude configuration.
+        receipts = [json.loads(p.read_bytes()) for p in (self.state / "receipts").glob("*.json")]
+        (receipt,) = [r for r in receipts if r["id"] == "mcp"]
+        self.assertEqual(receipt["previous"], launch)
         for path in self.state.rglob("*"):
             if path.is_file():
-                self.assertNotEqual(path.read_bytes(), claude_bytes)
-        self.assertEqual(self.rows(self.cli("adapter-plan", args))["mcp:project:m1-demo"]["status"], "satisfied")
-        # Switching to read-only replaces the entry: remove, then add-json; the receipt keeps the old entry.
-        plan, applied = self.plan_apply(dict(args, read_only=True))
+                self.assertNotEqual(path.read_bytes(), store.read_bytes())
+        self.assertNotIn("mcp", self.rows(self.cli("adapter-plan", args)))
+
+    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
+    def test_an_mcp_entry_named_claudex_that_is_not_claudex_is_left_alone(self):
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        store.write_text(json.dumps({"mcpServers": {"claudex": {"command": "C:/other/python.exe", "args": []}}}),
+                         encoding="utf-8")
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        plan, applied = self.plan_apply(args)
         self.assertTrue(applied["ok"], applied)
-        self.assertEqual(self.rows(plan)["mcp:project:m1-demo"]["status"], "upgrade")
-        calls = [json.loads(line)["argv"][:2] for line in log.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(calls[-2:], [["mcp", "remove"], ["mcp", "add-json"]])
-        receipts = [json.loads(p.read_bytes()) for p in (self.state / "receipts").glob("*.json")]
-        (receipt,) = [r for r in receipts if r["id"] == "mcp:project:m1-demo"]
-        self.assertEqual(receipt["previous"], entry)
-        # A registration that does not read back as planned is rolled back to the previous entry.
-        before = json.loads(store.read_bytes())
-        Path(str(store) + ".corrupt").write_text("", encoding="utf-8")
-        plan = self.cli("adapter-plan", args)
-        failed = self.cli("adapter-apply", dict(args, plan_id=plan["plan_id"]), code=1)
-        self.assertEqual(self.rows(failed)["mcp:project:m1-demo"]["status"], "failed")
-        self.assertEqual(json.loads(store.read_bytes()), before)
-        # Removal deletes only the claudex entry.
-        Path(str(store) + ".corrupt").unlink()
-        _, removed = self.plan_apply(dict(args, remove=True, read_only=True))
-        self.assertTrue(removed["ok"], removed)
-        after = json.loads(store.read_bytes())
-        self.assertNotIn("claudex", after["projects"][self.project.as_posix()]["mcpServers"])
-        self.assertEqual(after["projects"]["C:/elsewhere"], {"mcpServers": {"x": {}}})
+        self.assertNotIn("mcp", self.rows(plan))
+        self.assertIn("claudex", json.loads(store.read_bytes())["mcpServers"])
+
+    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
+    def test_recorded_local_registrations_are_removed_too(self):
+        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
+        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
+        launch = {"command": self.python, "args": ["-I", "-m", "claudex", "--repo", str(self.repo), "mcp"]}
+        store.write_text(json.dumps({"projects": {self.project.as_posix(): {"mcpServers": {"claudex": launch}}}}),
+                         encoding="utf-8")
+        # A per-project registration an older ClaudeX installed left this receipt.
+        where = f"{store}#local:{self.project.as_posix()}"
+        receipt = restore._receipt_keys(self.state, where)[0]
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(json.dumps({"id": "mcp:project:m1-demo", "installed": "0" * 64, "scope": "local",
+                                       "cwd": str(self.project)}), encoding="utf-8")
+        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
+        plan, applied = self.plan_apply(args)
+        self.assertTrue(applied["ok"], applied)
+        old = self.rows(plan)["mcp:project:m1-demo"]
+        self.assertEqual((old["scope"], old["status"]), ("local", "ready"))
+        self.assertNotIn("claudex", json.loads(store.read_bytes())["projects"][self.project.as_posix()]["mcpServers"])
+        again = self.rows(self.cli("adapter-plan", args))
+        self.assertNotIn("mcp:project:m1-demo", again)
+        # Receipts for another claude_json are not this one.
+        other = self.tmp / "other-claude.json"
+        self.assertNotIn("mcp:project:m1-demo", self.rows(self.cli("adapter-plan", dict(args, claude_json=str(other)))))
 
     def test_a_scheduled_distiller_pins_no_claude_and_needs_no_login(self):
         # Owner decision 2026-11-30: a Claude app scheduled task distills, so nothing is pinned or logged in.
@@ -339,7 +394,7 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         args = dict(self.inputs, claude=str(exe), claude_json=str(store), distill_mode="scheduled")
         plan, applied = self.plan_apply(args)
         self.assertTrue(applied["ok"], applied)
-        self.assertEqual(self.rows(plan)["mcp"]["status"], "ready")  # MCP still uses that claude
+        self.assertNotIn("mcp", self.rows(plan))  # nothing to remove: decision F registers no MCP server
         config = json.loads(self.hooks.read_bytes())
         self.assertEqual(config["distiller"], {"mode": "scheduled"})
         # Without distill_mode the stored mode stays.
@@ -378,52 +433,6 @@ class ClaudeCodeAdapterTest(unittest.TestCase):
         self.assertEqual((config["distiller"]["version"], config["verified_version"]), ("2.1.500", "2.1.300"))
         self.assertTrue(self.plan_apply(dict(args, code_version="2.1.400"))[1]["ok"])
         self.assertFalse(worker.hook_status(self.hooks)["version"]["mismatch"])
-
-    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
-    def test_user_scope_and_an_unrecorded_entry(self):
-        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
-        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
-        store.write_text(json.dumps({"mcpServers": {"claudex": {"command": "C:/other/python.exe", "args": []}}}),
-                         encoding="utf-8")
-        args = dict(self.inputs, claude=str(exe), claude_json=str(store), mcp_scope="user")
-        plan = self.cli("adapter-plan", args, code=1)
-        self.assertEqual(self.rows(plan)["mcp"]["status"], "local-changes")
-        self.assertFalse(plan["ok"])
-        store.write_text("{}", encoding="utf-8")
-        _, applied = self.plan_apply(args)
-        self.assertTrue(applied["ok"], applied)
-        self.assertIn("claudex", json.loads(store.read_bytes())["mcpServers"])
-        self.assertEqual(json.loads(self.hooks.read_bytes())["mcp_scope"], "user")
-
-    @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
-    def test_default_user_registration_replaces_recorded_local_entries(self):
-        # Owner decision D: without mcp_scope the registration is for the user. A local entry takes precedence, so
-        # the per-project entries this tool installed before are removed once the user entry is in place.
-        store, log = self.tmp / "claude.json", self.tmp / "claude-calls.jsonl"
-        exe = self.fake(test_distill.textwrap.dedent(MCP), STORE=store, LOG=log)
-        args = dict(self.inputs, claude=str(exe), claude_json=str(store))
-        self.assertTrue(self.plan_apply(dict(args, mcp_scope="local"))[1]["ok"])
-        self.assertIn("claudex", json.loads(store.read_bytes())["projects"][self.project.as_posix()]["mcpServers"])
-        plan, applied = self.plan_apply(args)
-        self.assertTrue(applied["ok"], applied)
-        rows = self.rows(plan)
-        self.assertEqual((rows["mcp"]["scope"], rows["mcp"]["status"]), ("user", "ready"))
-        old = rows["mcp:project:m1-demo"]
-        self.assertEqual((old["scope"], old["status"], old["sha256"]), ("local", "ready", None))
-        self.assertEqual(old["requires"], ["hooks-json", "mcp"])
-        self.assertEqual([r["id"] for r in plan["items"]].index("mcp") + 1,
-                         [r["id"] for r in plan["items"]].index("mcp:project:m1-demo"))
-        data = json.loads(store.read_bytes())
-        self.assertIn("claudex", data["mcpServers"])
-        self.assertNotIn("claudex", data["projects"][self.project.as_posix()]["mcpServers"])
-        self.assertEqual(json.loads(self.hooks.read_bytes())["mcp_scope"], "user")
-        # The removal is recorded, so a rerun plans nothing more for the old entry.
-        again = self.rows(self.cli("adapter-plan", args))
-        self.assertNotIn("mcp:project:m1-demo", again)
-        self.assertEqual(again["mcp"]["status"], "satisfied")
-        # Receipts for another claude_json are not this one.
-        other = self.tmp / "other-claude.json"
-        self.assertNotIn("mcp:project:m1-demo", self.rows(self.cli("adapter-plan", dict(args, claude_json=str(other)))))
 
     @unittest.skipUnless(has_launcher(), "needs Windows and pip's script launcher")
     def test_distiller_login_and_check_with_a_fake_claude(self):

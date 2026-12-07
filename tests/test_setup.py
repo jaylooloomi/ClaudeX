@@ -157,6 +157,29 @@ class PieceTest(Sandbox):
         again = setup._skill(plan, setup.OWNER)[1]
         self.assertEqual(again.count("已是最新"), 2, again)
 
+    def test_skills_are_also_copied_for_other_agent_tools(self):
+        # Decision F: ~/.agents/skills/<name> gets the same files, backed up like the .claude copy.
+        product = self.base / "product"
+        source = product / setup.SKILLS / "claudex-memory"
+        source.mkdir(parents=True)
+        (source / "SKILL.md").write_bytes(b"# memory\n")
+        files = {"SKILL.md": blob_id(b"# memory\n")}
+        claude, agents = self.claude / "skills" / "claudex-memory", self.home / ".agents" / "skills" / "claudex-memory"
+        agents.mkdir(parents=True)
+        (agents / "SKILL.md").write_bytes(b"older\n")
+        items = [{"name": "claudex-memory", "tool": tool, "source": f"{setup.SKILLS}/claudex-memory",
+                  "target": str(target), "files": files} for tool, target in (("claude", claude), ("agents", agents))]
+        plan = {"runtime": {"product": str(product)},
+                "skill": {"items": items, "backup": str(self.root / "install" / "backups")}}
+        status, reason = setup._skill(plan, setup.OWNER)
+        self.assertEqual(status, setup.OK, reason)
+        for target in (claude, agents):
+            self.assertEqual((target / "SKILL.md").read_bytes(), b"# memory\n")
+        [backup] = (self.root / "install" / "backups").iterdir()
+        self.assertTrue(backup.name.startswith("agents-claudex-memory-"))
+        self.assertEqual((backup / "SKILL.md").read_bytes(), b"older\n")
+        self.assertEqual(setup._skill(plan, setup.OWNER)[1].count("已是最新"), 2)
+
     def test_skill_copy_checks_every_file_before_writing(self):
         product = self.base / "product"
         good = product / setup.SKILLS / "claudex-memory"
@@ -248,10 +271,10 @@ class FlowTest(Sandbox):
         self.assertTrue(Path(result["plan_file"]).is_relative_to(self.root / "install"))
         self.assertEqual((plan["mode"], plan["pool"]["mode"]), ("install", "init"))
         self.assertEqual(plan["adapter"]["code_version"], "2.1.309")
-        self.assertEqual(plan["adapter"]["mcp_scope"], "user")
+        self.assertNotIn("mcp_scope", plan["adapter"])  # decision F: no MCP registration
         self.assertEqual(plan["adapter"]["distill_mode"], "scheduled")
         self.assertEqual(plan["adapter"]["allowlist"], [{"root": str(self.project.resolve()), "scope": "project:my-app"}])
-        items = {item["name"]: item for item in plan["skill"]["items"]}
+        items = {item["name"]: item for item in plan["skill"]["items"] if item["tool"] == "claude"}
         self.assertLessEqual({"claudex-memory", "claudex-install"}, set(items))
         self.assertFalse([name for name in items if name.startswith("_")])
         for name, item in items.items():
@@ -259,9 +282,16 @@ class FlowTest(Sandbox):
             self.assertEqual(item["source"], f"agent-skills/{name}")
             self.assertIn("SKILL.md", item["files"])
             self.assertEqual(item["status"], "ready")
+        # Decision F: every skill is also copied for other agent tools to %USERPROFILE%/.agents/skills.
+        agents = {item["name"]: item for item in plan["skill"]["items"] if item["tool"] == "agents"}
+        self.assertEqual(set(agents), set(items))
+        for name, item in agents.items():
+            self.assertEqual(Path(item["target"]), self.home / ".agents" / "skills" / name)
+            self.assertEqual(item["files"], items[name]["files"])
         described = setup.describe(plan)
         self.assertIn("skill claudex-memory", described)
         self.assertIn("skill claudex-install", described)
+        self.assertIn(str(self.home / ".agents" / "skills" / "claudex-memory"), described)
         self.assertEqual(Path(plan["scheduled"]["folder"]), self.root / "scheduled")
         self.assertEqual(result["owner_types"], f"同意 {result['code']}")
         self.assertIn(str(self.base / "pool"), result["tell_owner"])

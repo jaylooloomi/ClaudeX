@@ -90,7 +90,7 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 在對話裡審查就夠了，不需要終端機。真的想在終端機逐筆審查（按 `a` 核准、`r` 退回、`j` 拒絕、`s` 略過、`q` 結束）時，跟 Claude 說「我想自己在終端機審查」，它會給你一行在「命令提示字元」（不是 PowerShell，也不是 Git Bash）執行的指令，見 claudex-memory skill 的 review.md 第 4 節。
 
 
-**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會用 ClaudeX 的 MCP 工具 `search`／`get` 查詢。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
+**6. 讀回**：在同一個專案開新會話，問「ClaudeX 記憶裡有這個專案的哪些經驗？」。Claude 會照 claudex-memory skill 用 ClaudeX 的 `search`／`get` 指令查詢（安裝時已預先允許，不會跳出權限詢問）。你平常打字時，掛鉤也會自動把最相關的幾筆記憶帶給 Claude 參考（[自動帶入記憶](docs/install.md#auto-recall)）。會話進行中才生效或核准的條目，會在你下一次輸入時提醒 Claude。
 
 **7. 查問題**：沒有出現候選時，再跑一次第 1 步：
 
@@ -107,7 +107,7 @@ Goal 驗收真實宿主部分（G-01～G-08，在獨立的 Goal 驗收庫做、�
 
 ## 可執行版本 0.1.0
 
-ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作，宿主可透過本機 stdio MCP 查少量相關經驗及送候選。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
+ClaudeX 把使用者擁有的經驗存在獨立的 Markdown/Git 庫。CLI 供人操作；Agent 照 claudex-memory skill 用同一個 CLI 查少量相關經驗及送候選，掛鉤在每則訊息自動帶入相關記憶。2026-12-08 起不再有 MCP 伺服器（[擁有者決定 F](docs/owner-decisions-2026-12-08.md)；完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`）。安裝需要 Python 3.11 以上與 Git；在產品 checkout 中可直接執行：
 
 ```sh
 python -m claudex --version
@@ -117,9 +117,9 @@ python scripts/run_tests.py
 
 測試分兩組，都會同時開多個程序跑：平常改程式跑快速組（`python scripts/run_tests.py`，約 2 分鐘，略過安裝與整條流程的端對端測試）；合併回 main 前跑完整組（`python scripts/run_tests.py --full`，約 4 分鐘）。在多程序負載下偶爾失敗的測試會自動單獨重跑一次，重跑通過的會標成 `FLAKY` 列出，不算失敗。逐一執行的舊方式 `python -m unittest discover -s tests -v` 仍可用，約 30 分鐘。
 
-Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`claudex` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝、CLI 與 MCP](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m claudex` 執行。
+Windows 通常只有 `python`（或 `py -3`）；macOS 與部分 Linux 只有 `python3`，請把上面的 `python` 換成 `python3`。`claudex` 指令只有在虛擬環境安裝這份 checkout 後才存在（見[安裝與 CLI](docs/usage.md)）；未安裝時請在 checkout 根目錄以 `python -m claudex` 執行。
 
-示範會在臨時目錄建立合成記憶庫，提交並審查三條經驗，依估算或原型任務取回不同結果，再進行健康檢查。換成自己的記憶庫前，請先選擇獨立、僅限本人或授權團隊存取的目錄。[安裝、CLI 與 MCP](docs/usage.md) · [Git 與同步](docs/git.md) · [還原與宿主設定](docs/restore.md) · [審查與證據](docs/pool.md)
+示範會在臨時目錄建立合成記憶庫，提交並審查三條經驗，依估算或原型任務取回不同結果，再進行健康檢查。換成自己的記憶庫前，請先選擇獨立、僅限本人或授權團隊存取的目錄。[安裝與 CLI](docs/usage.md) · [Git 與同步](docs/git.md) · [還原與宿主設定](docs/restore.md) · [審查與證據](docs/pool.md)
 
 首版實機驗收仍有缺項。請以[驗收報告](docs/acceptance.md)、[需求矩陣](docs/requirements.csv)及[開發進度](PROGRESS.md)核對目前可用範圍。下方保留原始產品規格與當時的規劃狀態。
 

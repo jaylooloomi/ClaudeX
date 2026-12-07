@@ -38,7 +38,7 @@ from . import distill, hook, pool, session
 WINDOW = 600
 RETENTION = 86400
 # Owner-only actions the owner may approve in chat. Left out on purpose: approve, return, reject, review and confirm
-# (decide applies the owner's typed card choices), propose (the agent already proposes through MCP, import or the
+# (decide applies the owner's typed card choices), propose (the agent runs propose --file itself, or uses the
 # inbox), rebase (part of card review), distiller-login (an interactive claude session the owner signs in to) and
 # distiller-check (a paid claude -p call best started by the owner).
 APPROVABLE = ("init", "connect", "remote-set", "runtime-apply", "adapter-apply", "restore-apply", "authorize",
@@ -257,7 +257,7 @@ def _refusal(action):
         return (f"{action} is not approved this way: show the gated cards, let the owner type the choice "
                 "(第 1 筆核准) and run decide (docs/pool.md#owner-choices)")
     if action == "propose":
-        return "propose is not approved this way: use the ClaudeX MCP propose tool, import, or the inbox"
+        return "propose is not approved this way: run propose --file yourself (agent-cli), or use the inbox"
     return (f"{action} cannot be approved in chat; approvable actions: {', '.join(APPROVABLE)} "
             "(docs/pool.md#owner-approvals)")
 

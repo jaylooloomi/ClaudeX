@@ -1736,7 +1736,8 @@ READS = frozenset({"pending", "review-plan", "preview", "feedback-list"})
 
 def dispatch(action, repo, context, args):
     require(isinstance(args, dict) and isinstance(context, dict), "object required")
-    # 2026-12-07: hosts (the MCP feedback tool) record outcomes too; feedback never approves or confirms anything.
+    # 2026-12-07: hosts record outcomes too (the mcp channel is kept for records made before decision F); feedback
+    # never approves or confirms anything.
     require(context.get("actor") == "owner" or (context.get("actor") == "host"
                                                  and action in {"propose", "settle", "feedback"}),
             "owner review required")

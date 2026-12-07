@@ -181,17 +181,9 @@ def readme_remote(run):
 
 
 def adapters(run, repo, hosts_dir, state, step):
-    """The four host configs in sandbox folders (no real host is touched; no claude.exe, so no MCP registration)."""
+    """The Claude Code adapter in a sandbox folder (no real host is touched; no claude.exe). Decision F (2026-12-08)
+    removed the MCP configurations for Codex, the Claude desktop chat and Antigravity."""
     plans = []
-    for host, name, owner in (
-            ("codex", "config.toml", '# owner comment\n[mcp_servers.other]\ncommand = "synthetic-other"\n'),
-            ("claude-desktop", "claude_desktop_config.json", '{"mcpServers": {"other": {"command": "x", "args": []}}}\n'),
-            ("antigravity", "mcp_config.json", '{"mcpServers": {"other": {"command": "x", "args": []}}}\n')):
-        config = hosts_dir / host / name
-        if not config.exists():
-            config.parent.mkdir(parents=True, exist_ok=True)
-            config.write_text(owner, encoding="utf-8", newline="")
-        plans.append(dict(host=host, config=str(config), scopes=["global"], state=str(state)))
     project = hosts_dir / "project"
     project.mkdir(parents=True, exist_ok=True)
     settings = hosts_dir / "claude-code" / "settings.json"

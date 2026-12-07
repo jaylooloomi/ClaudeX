@@ -167,80 +167,19 @@ class RestoreTests(unittest.TestCase):
         self.assertIn("path", self.cli("restore-plan", self.inputs, 1))
         self.assertFalse(self.env.exists())
 
-    def test_gui_json_adapter_preserves_settings_and_customizations(self):
-        for host, name in (("claude-desktop", "claude_desktop_config.json"), ("antigravity", "mcp_config.json")):
+    def test_mcp_host_adapters_were_removed(self):
+        # Decision F (2026-12-08): the adapter serves Claude Code only; Codex, Claude desktop chat and Antigravity
+        # MCP configurations went with the MCP server (branch archive/mcp-server-before-skill-only-2026-12-08).
+        for host, name in (("codex", "config.toml"), ("claude-desktop", "claude_desktop_config.json"),
+                           ("antigravity", "mcp_config.json")):
             cfg = self.root / host / name
             cfg.parent.mkdir()
-            before = '{  "user" : "synthetic private setting", "mcpServers" : {"other":{"args":[]}} }\n'
-            cfg.write_text(before)
-            args = dict(host=host, config=str(cfg), scopes=["project:demo"], state=str(self.state))
-            plan = self.cli("adapter-plan", args)
-            self.assertNotIn("synthetic private setting", json.dumps(plan))
-            act = self.cli("adapter-apply", dict(args, plan_id=plan["plan_id"]))
-            self.assertEqual(act["installed"], ["config"])
-            self.assertEqual(Path(act["items"][0]["backup"]).read_text(), before)
-            self.assertIn('"user" : "synthetic private setting"', cfg.read_text())
-            self.assertEqual(json.loads(cfg.read_text())["mcpServers"]["claudex"], plan["stdio"])
-            self.assertEqual(self.plan_apply("adapter", args)["installed"], [])
-            cfg.write_text(cfg.read_text().replace("project:demo", "project:custom"))
-            actual = self.plan_apply("adapter", args, 1)
-            self.assertEqual(actual["items"][0]["status"], "local-changes")
-            self.assertIn("project:custom", cfg.read_text())
+            message = self.cli("adapter-plan", dict(host=host, config=str(cfg), state=str(self.state)), 1)
+            self.assertIn("claude-code only", message)
+            self.assertFalse(cfg.exists())
 
-    def test_codex_config_and_guide_preserve_revalidate(self):
-        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
-        cfg.write_text('# user comment\n[mcp_servers.other]\ncommand = "synthetic-other"\n')
-        guide.write_text("# Existing guidance\n")
-        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
-        plan = self.cli("adapter-plan", args)
-        cfg.write_text(cfg.read_text() + "# locally updated\n")
-        self.assertIn("fresh plan", self.cli("adapter-apply", dict(args, plan_id=plan["plan_id"]), 1))
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], [])
-        self.assertEqual(guide.read_text().count("<!-- ClaudeX begin -->"), 1)
-        upgraded = self.plan_apply("adapter", dict(args, scopes=["global", "category:work"]))
-        self.assertEqual(upgraded["installed"], ["config"])
-        config = tomllib.loads(cfg.read_text())["mcp_servers"]
-        self.assertEqual(config["other"]["command"], "synthetic-other")
-        self.assertIn("category:work", config["claudex"]["args"])
-        self.assertIn("# locally updated", cfg.read_text())
-        self.assertIn("# Existing guidance", guide.read_text())
-
-    def test_codex_adapter_can_switch_managed_config_to_read_only(self):
-        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
-        guide.write_text("# Existing guidance\n", encoding="utf-8")
-        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
-        self.assertIn("boolean", self.cli("adapter-plan", dict(args, read_only="false"), 1))
-
-        args["read_only"] = True
-        preview = self.cli("adapter-plan", args)
-        self.assertNotIn("--read-only", cfg.read_text(encoding="utf-8"))
-        self.assertEqual(preview["stdio"]["args"][-2:], ["--read-only", "mcp"])
-        applied = self.cli("adapter-apply", dict(args, plan_id=preview["plan_id"]))
-        self.assertEqual(applied["installed"], ["config", "guide"])
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], [])
-        launch = tomllib.loads(cfg.read_text(encoding="utf-8"))["mcp_servers"]["claudex"]
-        self.assertEqual(launch, preview["stdio"])
-        text = guide.read_text(encoding="utf-8")
-        self.assertIn("# Existing guidance", text)
-        self.assertIn("without submitting", text)
-        self.assertEqual(text.count("<!-- ClaudeX begin -->"), 1)
-
-        del args["read_only"]
-        args["scopes"] = ["category:work"]
-        result = self.plan_apply("adapter", args)
-        self.assertEqual(result["installed"], ["config"])
-        self.assertIn("--read-only", result["stdio"]["args"])
-
-        cfg.write_text(cfg.read_text(encoding="utf-8").replace("category:work", "category:custom"), encoding="utf-8")
-        blocked = self.plan_apply("adapter", dict(args, read_only=False), 1)
-        self.assertEqual([row["status"] for row in blocked["items"]], ["local-changes", "dependency-blocked"])
-        self.assertEqual(blocked["installed"], [])
-        self.assertEqual(guide.read_text(encoding="utf-8"), text)
-
-    def test_acceptance_restores_the_four_host_configs_in_a_sandbox(self):
-        # RESTORE-10: the Windows restore acceptance also plans and applies every host's config, hermetically.
+    def test_acceptance_restores_the_claude_code_adapter_in_a_sandbox(self):
+        # RESTORE-10: the Windows restore acceptance also plans and applies the Claude Code adapter, hermetically.
         folder = str(PRODUCT / "acceptance")
         sys.path.insert(0, folder)
         self.addCleanup(sys.path.remove, folder)
@@ -252,8 +191,7 @@ class RestoreTests(unittest.TestCase):
             self.assertTrue(Path(env[key]).is_relative_to(sandbox), key)
         self.assertFalse([k for k in env if k.upper().startswith(("CLAUDE_", "CLAUDECODE", "PYTHON"))])
         report = windows_restore.verify_adapters(sandbox, self.python, self.repo, env)
-        self.assertEqual(set(report), {"codex", "claude-desktop", "antigravity", "claude-code"})
-        self.assertEqual(report["codex"]["installed"], ["config", "guide"])
+        self.assertEqual(set(report), {"claude-code"})  # decision F: no MCP host configurations
         self.assertTrue((sandbox / "home" / ".claudex" / "claude-code" / "hooks.json").is_file())
 
     def test_rollback_lists_and_removes_files_only_the_newer_revision_installed(self):
@@ -332,111 +270,19 @@ class RestoreTests(unittest.TestCase):
         self.update(lambda items: items[0].update(sha256=hashlib.sha256(crlf + b"x").hexdigest()))
         self.assertEqual(self.cli("restore-plan", self.inputs, 1)["items"][0]["status"], "hash-mismatch")
 
-    def test_guide_converted_to_crlf_is_not_a_local_change(self):
-        # RESTORE-4: a Git checkout with autocrlf or an editor turns the installed guide block into CRLF.
-        cfg, guide = self.root / "config.toml", self.root / "AGENTS.md"
-        guide.write_bytes(b"# Existing guidance\n")
-        args = dict(host="codex", config=str(cfg), guide=str(guide), state=str(self.state))
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config", "guide"])
-        guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n"))
-        converted = guide.read_bytes()
-        repeat = self.plan_apply("adapter", args)
-        self.assertEqual([r["status"] for r in repeat["items"]], ["satisfied", "satisfied"])
-        upgraded = self.plan_apply("adapter", dict(args, read_only=True))
-        self.assertEqual(upgraded["installed"], ["config", "guide"])
-        text = guide.read_bytes()
-        self.assertIn(b"without submitting", text)
-        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
-        self.assertEqual(len(text.splitlines()), len(converted.splitlines()))
-        # A guide that is CRLF from the start gets the block in CRLF too.
-        fresh = self.root / "crlf" / "AGENTS.md"
-        fresh.parent.mkdir()
-        fresh.write_bytes(b"# Existing guidance\r\n")
-        self.assertEqual(self.plan_apply("adapter", dict(args, guide=str(fresh)))["installed"], ["guide"])
-        text = fresh.read_bytes()
-        self.assertTrue(text.endswith(b"<!-- ClaudeX end -->\r\n"))
-        self.assertEqual(text.count(b"\n"), text.count(b"\r\n"))
-
-    @unittest.skipUnless(os.name == "nt", "Windows paths are case-insensitive")
-    def test_receipt_found_when_path_case_differs(self):
-        # RESTORE-6: the same file under another spelling keeps its receipt, so an upgrade stays an upgrade.
-        cfg = self.root / "Desktop" / "claude_desktop_config.json"
-        cfg.parent.mkdir()
-        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
-        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
-        upgraded = self.plan_apply("adapter", dict(args, config=other, scopes=["project:demo"]))
-        self.assertEqual([r["status"] for r in upgraded["items"]], ["installed"])
-        # A receipt written under the spelled path before this rule is still read.
-        from claudex import restore
-        receipts = list((self.state / "receipts").glob("*.json"))
-        self.assertEqual(len(receipts), 1)
-        legacy = self.state / "receipts" / (hashlib.sha256(os.fsencode(Path(other))).hexdigest() + ".json")
-        receipts[0].rename(legacy)
-        self.assertEqual(restore._receipt(self.state, Path(other)), legacy)
-        again = self.plan_apply("adapter", dict(args, config=other, scopes=["global"]))
-        self.assertEqual([r["status"] for r in again["items"]], ["installed"])
-
-    def test_legacy_receipt_moves_to_the_normalized_key_on_apply(self):
-        # RESTORE-6: a receipt from before the normalized key is rewritten under it, so any spelling finds it after.
-        cfg = self.root / "Desktop" / "claude_desktop_config.json"
-        cfg.parent.mkdir()
-        args = dict(host="claude-desktop", config=str(cfg), scopes=["global"], state=str(self.state))
-        self.assertEqual(self.plan_apply("adapter", args)["installed"], ["config"])
-        folder = self.state / "receipts"
-        normalized = next(folder.glob("*.json"))
-        legacy = folder / (hashlib.sha256(os.fsencode(cfg)).hexdigest() + ".json")
-        normalized.rename(legacy)
-        self.assertEqual(self.plan_apply("adapter", dict(args, scopes=["project:demo"]))["installed"], ["config"])
-        self.assertEqual(list(folder.glob("*.json")), [normalized])
-        other = str(cfg.parent).upper().replace("\\", "/") + "/" + cfg.name
-        preview = self.cli("adapter-plan", dict(args, config=other))
-        self.assertEqual([r["status"] for r in preview["items"]], ["upgrade"])
-
-    def test_adapter_rejects_scopes_cli_refuses(self):
-        cfg = self.root / "desktop" / "claude_desktop_config.json"
-        cfg.parent.mkdir()
-        cfg.write_text("{}\n")
-        for scopes in (["project:Demo"], ["project:a.b"], ["category:工作"], ["project:-x"], ["project:" + "a" * 81]):
-            args = dict(host="claude-desktop", config=str(cfg), scopes=scopes, state=str(self.state))
-            self.assertIn("valid scopes", self.cli("adapter-plan", args, 1))
-        self.assertEqual(cfg.read_text(), "{}\n")
-        args = dict(host="claude-desktop", config=str(cfg), scopes=["project:demo", "global", "project:demo"],
-                    state=str(self.state))
-        self.assertEqual(self.cli("adapter-plan", args)["stdio"]["args"].count("--scope"), 2)
-
-    def test_planned_launch_ignores_host_directory_package(self):
-        cfg = self.root / "desktop" / "claude_desktop_config.json"
-        cfg.parent.mkdir()
-        plan = self.cli("adapter-plan", dict(host="claude-desktop", config=str(cfg), state=str(self.state)))
-        self.assertEqual(plan["stdio"]["args"][:3], ["-I", "-m", "claudex"])
-        self.assertEqual(Path(plan["module"]).resolve(), (PRODUCT / "claudex" / "__init__.py").resolve())
-        decoy = self.root / "host-project"
-        (decoy / "claudex").mkdir(parents=True)
-        marker = self.root / "decoy-ran"
-        (decoy / "claudex" / "__init__.py").write_text(
-            f"open({str(marker)!r}, 'w').close()\nraise SystemExit('decoy')\n", encoding="utf-8")
-        frames = "".join(json.dumps(f) + "\n" for f in (
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "synthetic", "version": "1"}}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
-        run = subprocess.run([plan["stdio"]["command"], *plan["stdio"]["args"]], input=frames, text=True,
-                             cwd=decoy, env=ENV, capture_output=True, timeout=30)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertFalse(marker.exists())
-        replies = [json.loads(line) for line in run.stdout.splitlines()]
-        self.assertEqual({t["name"] for t in replies[1]["result"]["tools"]}, {"search", "get", "propose", "feedback"})
-
     def test_plan_refuses_interpreter_without_isolated_claudex(self):
         probe = subprocess.run([sys.executable, "-I", "-c", "import claudex"], cwd=self.root, env=ENV,
                                capture_output=True)
         if probe.returncode == 0:
             self.skipTest("this interpreter imports ClaudeX in isolated mode")
-        cfg = self.root / "desktop" / "claude_desktop_config.json"
-        cfg.parent.mkdir()
+        cfg = self.root / "home" / ".claude" / "settings.json"
+        cfg.parent.mkdir(parents=True)
+        project = self.root / "project"
+        project.mkdir()
+        args = dict(host="claude-code", config=str(cfg), state=str(self.state), root=str(self.root / "local"),
+                    allowlist=[{"root": str(project), "scope": "project:demo"}])
         proc = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(self.repo), "adapter-plan", "--file", "-"],
-                              input=json.dumps(dict(host="claude-desktop", config=str(cfg), state=str(self.state))),
+                              input=json.dumps(args),
                               text=True, cwd=PRODUCT, env=ENV, capture_output=True)
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertIn("install ClaudeX", proc.stderr)

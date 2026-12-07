@@ -138,10 +138,11 @@ class M4OwnerKit(unittest.TestCase):
             folder = self.task(row["task"])
             brief = (folder / "brief.md").read_text(encoding="utf-8")
             self.assertIn(KIT["pairs"][row["pair"]]["tasks"][row["task"]]["prompt"], brief)
-            # Both arms connect the same server; only the pool behind it differs.
-            server = json.loads((folder / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["claudex-m4"]
+            # Both arms use the same CLI call (decision F: no MCP server); only the pool behind it differs.
+            server = json.loads((folder / "claudex-cli.json").read_text(encoding="utf-8"))["claudex-m4"]
             self.assertEqual(server["args"][server["args"].index("--repo") + 1], pools[row["arm"]])
-            self.assertEqual(server["args"][-1], "mcp")
+            self.assertNotIn("mcp", server["args"])
+            self.assertFalse((folder / ".mcp.json").exists())
         data = json.loads((self.task("P1") / "data.json").read_text(encoding="utf-8"))
         self.assertEqual(len(data["items"]), len(KIT["pairs"]["P"]["tasks"]["P1"]["data"]))
         # The change request is the owner's to send mid-task, so it is not in the agent's folder.
@@ -527,7 +528,7 @@ class CrossHostTasks(unittest.TestCase):
         self.pool = Path(self.prepared["pool"])
 
     def write_back(self, name, used, evidence):
-        # What a host sends through MCP propose after its task; it applies unless a review gate holds it.
+        # What a host sends through the CLI propose after its task; it applies unless a review gate holds it.
         entry = {"id": f"s24-{name}-lesson", "topic": "lessons", "type": "lesson", "scope": "global",
                  "title": f"{name} 任務的教訓", "body": "交付前先跑檢查。", "why": "這次檢查抓到漏掉的欄位。",
                  "source_ref": f"s24-{name}-session", "applies": name, "excludes": "其他任務",
@@ -554,7 +555,7 @@ class CrossHostTasks(unittest.TestCase):
         tasks = self.original["tasks"]
         self.assertEqual(sorted(tasks), ["estimate", "prototype"])
         for folder in tasks.values():
-            server = json.loads((Path(folder) / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["claudex-m4"]
+            server = json.loads((Path(folder) / "claudex-cli.json").read_text(encoding="utf-8"))["claudex-m4"]
             self.assertEqual(server["args"][server["args"].index("--repo") + 1], self.original["pool"])
             self.assertIn("propose", (Path(folder) / "brief.md").read_text(encoding="utf-8"))
         # Nothing ready-made: the prototype folder holds the data, never a deliverable.

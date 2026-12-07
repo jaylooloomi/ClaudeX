@@ -1,6 +1,6 @@
 # 經驗池與審查
 
-CLI 與 MCP 都使用同一個本機 Git 記憶庫。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`、`confirm`）在 Claude Code 裡由擁有者在對話打字、Agent 以 `decide` 套用；`authorize`、`feedback-revert` 等擁有者指令由擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行；擁有者自己在一般終端機執行也可以。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `import`、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），以及擁有者在對話裡打「同意 代碼」後才執行擁有者指令的 `owner-plan`、`owner-run`（見[在對話中同意擁有者指令](#owner-approvals)），見[安裝與操作](usage.md#誤操作防護)。擁有者在啟動時指定庫與 scope，MCP 呼叫只能在這個範圍內提名。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
+擁有者和 Agent 都透過同一個 CLI 使用同一個本機 Git 記憶庫（2026-12-08 起不再有 MCP 伺服器，見[擁有者決定 F](owner-decisions-2026-12-08.md)）。送出的候選預設直接生效，只有命中[審查關卡](#review-gates)的才等擁有者決定。決定待審候選的指令（核准、退回、拒絕、`review`、`confirm`）在 Claude Code 裡由擁有者在對話打字、Agent 以 `decide` 套用；`authorize`、`feedback-revert` 等擁有者指令由擁有者在對話裡打「同意 代碼」後以 `owner-run` 執行；擁有者自己在一般終端機執行也可以。在 Claude Code 啟動的程序裡（環境有 `CLAUDECODE`）只能執行唯讀動作，以及 Agent 替擁有者做的 `propose`（決定 F）、`sync`、`sync-due`、`settle`、`revert`、`disable`、`undo`、回報使用結果的 `feedback`（2026-12-07），和套用擁有者親手輸入之決定的 `decide`（見[在對話中決定](#owner-choices)），以及擁有者在對話裡打「同意 代碼」後才執行擁有者指令的 `owner-plan`、`owner-run`（見[在對話中同意擁有者指令](#owner-approvals)），見[安裝與操作](usage.md#誤操作防護)。Agent 只能用 `global` 和允許清單內專案的範圍（見下方[Agent 的範圍](#agent-scopes)）。CLI 的 JSON 可用 `--file -` 從 stdin 讀入，或以 `--file 路徑` 讀取已選定的 UTF-8 檔。請用獨立於產品的本機資料夾。一個人只用一個記憶庫，工作與生活用範圍區分（[擁有者決定 C](owner-decisions-2026-12-06.md#c-單一記憶庫)）。合成範例可直接送給 `propose`。
 
 ```json
 {
@@ -66,7 +66,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 - 修正既有條目時省略 `basis` 就沿用原值。改動已有的 `basis`（例如把 `inference` 改成 `observed`）會命中 `conflict` 關卡，由擁有者決定。沒存 `basis` 的舊條目以讀出的值比較（見下方舊條目），所以替它補上不同的 `basis` 也算改動（2026-12-07 審查修正）。
 - `basis` 本身不會提高信任層級：層級只看誰核准、有沒有實際使用的證據（見下方[信任層級](#trust)）。宣稱 `owner-decision` 的候選若不是擁有者自己核准或確認，仍是暫定。Claude Code 背景擷取的長期修正也一樣：hook 能證明那句話是擁有者打的，但候選的文字是提煉模型改寫的，直接算已確認等於讓模型的措辭變成擁有者的規則而擁有者沒看過；所以它以暫定生效，擁有者看過後用「確認 N」轉正（見[在對話中決定](#owner-choices)）。
-- 沒有 `basis` 的舊條目照常讀取：不是暫定的（2026-12-06 以前核准、或經擁有者核准的）讀作 `owner-decision`，暫定的讀作 `inference`。`search`、`get`、`export` 與 MCP 都回傳讀出的值。
+- 沒有 `basis` 的舊條目照常讀取：不是暫定的（2026-12-06 以前核准、或經擁有者核准的）讀作 `owner-decision`，暫定的讀作 `inference`。`search`、`get`、`export` 都回傳讀出的值。
 
 <a id="boundary"></a>
 
@@ -76,7 +76,7 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 - **只收實際經驗與本人決策**：實際成功、失敗的經驗與擁有者明確的決定可以當次沉澱；AI 推論只能是候選（`basis: inference`，暫定）。
 - **純知識不進 ClaudeX**：文章、論文、文件或網頁的摘要、連結收藏、讀過但沒實踐的資訊都不收，屬於擁有者的 Second Brain（另一個知識庫，兩者不整合）。Claude Code 背景提煉的提示把這些判為 `none` 並在理由寫明屬 Second Brain；Agent 手動沉澱時照 [remember.md](../agent-skills/claudex-memory/remember.md) 的同一條規則，並這樣告訴使用者。
-- **已知限制（程式不擋）**：Agent 直接用 MCP 或 CLI 送來的摘要，程式認不出是純知識，`basis` 也是送件者自己填的（可能填成 `observed`）。這類條目只會以暫定生效：正式規則查詢（`min_trust`）不回傳，Agent 自己的回饋也無法讓它升級（見[信任層級](#trust)），擁有者在 `review-plan` 的暫定清單看得到、可停用。所以 G-04「摘要被拒收」在程式層只算部分達成，見 [Goal 驗收](goal-acceptance.md)。
+- **已知限制（程式不擋）**：Agent 直接用 CLI 送來的摘要，程式認不出是純知識，`basis` 也是送件者自己填的（可能填成 `observed`）。這類條目只會以暫定生效：正式規則查詢（`min_trust`）不回傳，Agent 自己的回饋也無法讓它升級（見[信任層級](#trust)），擁有者在 `review-plan` 的暫定清單看得到、可停用。所以 G-04「摘要被拒收」在程式層只算部分達成，見 [Goal 驗收](goal-acceptance.md)。
 - **外部方法**：沒實際做過的外部方法只能當待實踐候選，`basis` 寫 `external-method`，以暫定生效；擁有者核准最多到 `confirmed`，只有實際使用才升 `verified`（見[信任層級](#trust)）。實際做過之後，記的是做出來的結果（`observed`）。
 - **`resource`**：維持原本已確認的用途，記環境資源（機器、工具、帳號以外的設定、服務位址等）。需要時可用 `links` 指向相關的工作方法，但不強制。
 - **失敗也是結果**：見 [m1-design.md 的 G1](m1-design.md) 與下方說明。Claude Code 的 Stop 視窗在沒有已驗證成果、但有明確失敗訊號時，產生失敗工作（門檻代碼 `g1f`），只接受 `basis: observed` 的 `lesson`，證據寫明 `outcome: failed (…)`。
@@ -106,15 +106,15 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 | `verified`（已實證） | 實際使用證明有效 | 通過的驗證者收據（`authorize`），或下方的提升規則 |
 
 - **提升**：在上次核准或確認之後，擁有者自己送的（`owner-cli`）可歸因（`attributable: true`）、附證據的 `pass` 回饋來自至少兩個不同的 `context`（大小寫與空白不計），而且其間沒有可歸因的 `error`，條目就升為 `verified`，不論原本是暫定或已確認。重複同一個情境、沒有證據或不可歸因的回饋都不算。
-- **Agent 的回饋不會改層級**（2026-12-07 審查修正）：Agent 透過 `agent-cli` 或 MCP 送的回饋，紀錄上帶 `channel`，照樣保存、計入排除與有爭議，但不會讓條目升為 `verified`，也不會讓它降級。否則宿主用兩次自報的 `pass` 就能把自己的推論升成已實證，違反「宿主不能自行升 confirmed 或 verified」（C-02）。要讓實際使用的結果升級，由擁有者在自己的終端機送回饋，或用驗證者收據。
+- **Agent 的回饋不會改層級**（2026-12-07 審查修正）：Agent 透過 `agent-cli`（或決定 F 以前的 MCP）送的回饋，紀錄上帶 `channel`，照樣保存、計入排除與有爭議，但不會讓條目升為 `verified`，也不會讓它降級。否則宿主用兩次自報的 `pass` 就能把自己的推論升成已實證，違反「宿主不能自行升 confirmed 或 verified」（C-02）。要讓實際使用的結果升級，由擁有者在自己的終端機送回饋，或用驗證者收據。
 - **降級**：`verified` 條目在提升之後有兩個不同情境、擁有者送的可歸因、附證據的 `error`，就退回提升前的層級。任何通道（含 Agent）兩個不同情境的可歸因 `error` 都會標上 `disputed: true`（有爭議）；已確認或暫定的條目一直失敗時層級不變，只標為有爭議，讓 Agent 先問擁有者。只有一次失敗不會降級。`unknown` 與 `inapplicable` 兩邊都不算。
 - 外部方法（`external-method`）只有實際使用才能升為 `verified`；驗證者收據對它不算數，擁有者核准最多到 `confirmed`。
 - 每次寫入都從回饋紀錄重算層級。`feedback-revert` 拿掉一筆回饋後重算，可能因此回到 `verified` 或解除有爭議。不改規則的自動修正（只改 `why`、`evidence` 等）、停用與回饋保留原狀態；規則修正經擁有者核准後重新從 `confirmed` 起算，之前的回饋不再計入。
-- **擁有者確認**：`confirm {event_id, id, digest, why}` 把暫定或有爭議的條目改為 `confirmed`，自成一個 commit（標題 `Confirm <id>`，紀錄種類 `confirm`）。只有擁有者通道能做：Agent 的 CLI（`agent-cli`）、MCP 與宿主都被拒。`digest` 取自 `review-plan` 的 `provisional` 清單，條目在那之後改過就回 `the entry changed since it was shown`。已是 `confirmed`（且沒有爭議）或 `verified` 時回 `the entry is already confirmed or verified`。確認後只計算確認之後的回饋。
+- **擁有者確認**：`confirm {event_id, id, digest, why}` 把暫定或有爭議的條目改為 `confirmed`，自成一個 commit（標題 `Confirm <id>`，紀錄種類 `confirm`）。只有擁有者通道能做：Agent 的 CLI（`agent-cli`）與宿主都被拒。`digest` 取自 `review-plan` 的 `provisional` 清單，條目在那之後改過就回 `the entry changed since it was shown`。已是 `confirmed`（且沒有爭議）或 `verified` 時回 `the entry is already confirmed or verified`。確認後只計算確認之後的回饋。
 - **撤銷**：`confirm` 只改信任欄位。`undo` 這種 commit 時放回之前的信任狀態（例如回到暫定），回饋保留並重算。`undo` 一筆內容修正時，若之後有擁有者確認、收據驗證等改了信任狀態的 commit，回 `the entry changed after that commit; undo the later change first`，不會默默丟掉擁有者的確認。放回舊內容時，針對被撤銷內容所記的回饋不計入舊內容：條目保留快照當時的層級，只計算撤銷之後的新回饋（2026-12-07 審查修正）。
 - 系統欄位：`trust`、`disputed`（只在為真時存在），以及重算用的 `trust_base`（上次核准給的層級）、`trust_prior`（`verified` 退回的層級）、`trust_after`（上次核准時最後一筆回饋的 `event_id`，之後的回饋才計入）。
 - **舊條目**：沒有 `trust` 的條目，2026-12-06（UTC）以前核准的讀作 `confirmed`（當時都經擁有者審查），之後的讀作 `provisional`（可能在決定 E 下自動生效）。2026-12-07 第一版兩層欄位存的 `verified` 沒有 `trust_base`，那是擁有者核准，讀作 `confirmed`。
-- **讀取時**：`search`、`get`、`export`、`index` 與 MCP 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export`（CLI 與 MCP）可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選。有爭議的規則照樣回傳並標 `disputed: true`，讓 Agent 先問擁有者；失敗回報（包括 Agent 的）不會讓擁有者的規則從正式查詢消失（2026-12-07 審查修正）。值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，MCP 的說明也一樣：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
+- **讀取時**：`search`、`get`、`export`、`index` 都附 `basis`、`trust`、`disputed`；`MEMORY.md` 與 `index` 以（暫定）、（有爭議）標示。排序在命中詞數與任務吻合度相同時，`verified` 先於 `confirmed` 先於 `provisional`；不會因此藏起任何條目。要查正式規則時，`search` 與 `export` 可加 `min_trust`：`confirmed` 只回擁有者的規則與已實證條目，`verified` 只回已實證條目，兩者都不回暫定候選。有爭議的規則照樣回傳並標 `disputed: true`，讓 Agent 先問擁有者；失敗回報（包括 Agent 的）不會讓擁有者的規則從正式查詢消失（2026-12-07 審查修正）。值不對回 `min_trust must be provisional, confirmed or verified`。Claude Code 的更新通知在每條條目的標題列寫出怎麼用它，掛鉤[自動帶入記憶](install.md#auto-recall)時每筆也附 `trust`、`basis`、`disputed`，規則只寫在 claudex-memory skill（[recall.md](../agent-skills/claudex-memory/recall.md)）：暫定的推論、假設或外部方法不是事實，不可直接執行，先對照任務；暫定的實際經驗是真的發生過的結果，情境相同時謹慎套用；已確認的是擁有者的規則；有爭議的先問擁有者。
 - `hook-status` 的 `trust` 依層級計數，另列 `disputed`。commit 紀錄的種類多了 `confirm`、`verify`（回饋讓條目升為已實證）與 `demote`（回饋讓條目降級）。
 
 <a id="context"></a>
@@ -170,7 +170,6 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 - 任何寫入動作只要產生新 commit（自動生效、核准、`settle`、`import`、收件匣、回饋、`revert`），ClaudeX 就在 `.git/claudex/push-due.json` 留一個標記（`head`、`at`、`attempts`），回覆多一個 `push: "queued"`。
 - 推送本身不在送件裡做：它要取同一把寫入鎖，也可能等網路好幾分鐘。真正推送的是之後的 `sync-due`：
   - CLI 的寫入動作（例如 `propose`、`review`、`import`）放開鎖之後直接推一次，回覆的 `push` 改成推送結果（`synchronized`、`queued`、`held` 等）。
-  - MCP 的 `propose` 回覆後，另開一個背景子程序跑 `claudex --repo <pool> sync-due`。
   - Claude Code 背景程序每輪都檢查標記；`distill-submit` 和 `decide` 不帶 `--repo`，送完由自己推一次（推到 `hooks.json` 的記憶庫），回覆的 `push` 是 `synchronized`、`queued`、`offline`、`held` 或 `local-only`。
   - Agent 也可以自己跑 `sync-due`；它不帶參數，只推到已核准的遠端，所以在 Claude Code 裡也能執行。
 - 推送成功就刪掉標記。失敗時標記和本機 commit 都留著，只記代碼（`error`），不記 Git 的原文：
@@ -253,13 +252,19 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 **找對話紀錄**：會話 ID 取 `CLAUDE_CODE_SESSION_ID`（Claude Code 給 Bash 工具的子程序都有；沒有時用 `decide` 相同的行程祖先查找），對話紀錄是 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/projects/*/<會話 ID>.jsonl`，必須剛好一個一般檔案。不靠 hook，所以新電腦在 `runtime-apply`、`connect`、`init`、`adapter-apply` 裝 hook 之前也能用；第一次 `runtime-apply` 時執行環境還不存在，Agent 在 clone 的資料夾用系統 Python 執行 `python -m claudex owner-plan`／`owner-run`（不加 `-I`，見[安裝指南](install.md)第 2 步）。找不到時拒絕，並給出等效的終端機指令。這時 Agent 先請擁有者在同一台電腦的 Code 分頁開新對話再試；仍找不到、而且擁有者說要自己做時，才給一行在「命令提示字元」執行的指令（不用 PowerShell）。
 
 
-**可以這樣同意的指令**：`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、`layout-migrate`（只限帶 `digest` 的套用）、`reindex`，以及新的 `hooks-mode {"mode": "probe"|"capture"}`（切換 `hooks.json` 的模式，其他欄位不動；不必再手改 `hooks.json`）。另有組合指令 `install`：由 `python install.py plan` 寫出的安裝計畫檔（`file`）一次涵蓋執行環境、記憶庫、同步、接上 Claude Code、擷取模式、skill 與排程資料夾，擁有者只同意一次，`python install.py run --code 代碼` 就是它的 `owner-run`（見[一句話安裝](install.md#one-step-install)）。其中 `adapter-plan`／`adapter-apply` 要在執行環境的直譯器裡跑，所以由子程序執行；子程序只在 `owner-approvals/used/` 有一小時內用過、內容相同的 `install` 請求時（或不在 Claude Code 裡時）才動手。不包括：`approve`、`return`、`reject`、`review`、`confirm`、`rebase`（待審卡片用 `decide`，它會核對擁有者看到的卡片）；CLI 的 `propose`（Agent 本來就用 MCP `propose`、`import` 或 `inbox/` 提名，以擁有者身分提名會讓候選冒充擁有者）；`distiller-login`（要擁有者在互動的 claude 視窗登入，Bash 工具裡做不到）；`distiller-check`（會花費 `claude -p` 呼叫，仍由擁有者決定何時跑）。
+**可以這樣同意的指令**：`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、`layout-migrate`（只限帶 `digest` 的套用）、`reindex`，以及新的 `hooks-mode {"mode": "probe"|"capture"}`（切換 `hooks.json` 的模式，其他欄位不動；不必再手改 `hooks.json`）。另有組合指令 `install`：由 `python install.py plan` 寫出的安裝計畫檔（`file`）一次涵蓋執行環境、記憶庫、同步、接上 Claude Code、擷取模式、skill 與排程資料夾，擁有者只同意一次，`python install.py run --code 代碼` 就是它的 `owner-run`（見[一句話安裝](install.md#one-step-install)）。其中 `adapter-plan`／`adapter-apply` 要在執行環境的直譯器裡跑，所以由子程序執行；子程序只在 `owner-approvals/used/` 有一小時內用過、內容相同的 `install` 請求時（或不在 Claude Code 裡時）才動手。不包括：`approve`、`return`、`reject`、`review`、`confirm`、`rebase`（待審卡片用 `decide`，它會核對擁有者看到的卡片）；CLI 的 `propose`（Agent 自己以 `agent-cli` 執行 `propose --file`，或寫 `inbox/`；以擁有者身分提名會讓候選冒充擁有者）；`distiller-login`（要擁有者在互動的 claude 視窗登入，Bash 工具裡做不到）；`distiller-check`（會花費 `claude -p` 呼叫，仍由擁有者決定何時跑）。
 
 這和[在對話中決定](#owner-choices)一樣是軟性邊界：冒充會留下痕跡，但不是不可能。Agent 能讀寫狀態資料夾和對話紀錄檔，也能自己清掉 `CLAUDECODE`；它擋住的是 Agent 順手、或被注入內容引導，在擁有者沒說的情況下執行擁有者指令。見 [M1 設計](m1-design.md) 4.5 與 7 節。
 
+<a id="agent-scopes"></a>
+
+## Agent 的範圍（決定 F）
+
+在 Claude Code 裡執行的 CLI（環境有 `CLAUDECODE`，通道 `agent-cli`）只能讀寫 `global` 和允許清單內專案的範圍，也就是記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`（`adapter-apply` 寫入）；這和以前 MCP 伺服器的啟動範圍是同一個限制。帶別的 `--scope` 會回 `scope … is not open to the agent`。`owner-plan`、`owner-run` 不受此限（它們只執行擁有者在對話裡同意的請求）。擁有者在自己的終端機不受限。Agent 的 `propose` 與 `feedback` 另照 `claudex/schema.py` 檢查參數：和以前 MCP 工具的格式相同，不認得的欄位（例如擁有者才有的 `reviews`）整筆拒收。
+
 ## 收件匣
 
-沒有 MCP 的 Agent 把候選寫成記憶庫 `inbox/` 下的 `*.md`（先寫 `*.tmp` 再改名）。`inbox/` 列在 `.gitignore`，永不進 Git。格式為兩條 `---` 之間一行 JSON（選填 `intent`，以及 `body` 以外的條目欄位 `entry`），之後是 `body`：
+不能執行 CLI 的 Agent 把候選寫成記憶庫 `inbox/` 下的 `*.md`（先寫 `*.tmp` 再改名）。`inbox/` 列在 `.gitignore`，永不進 Git。格式為兩條 `---` 之間一行 JSON（選填 `intent`，以及 `body` 以外的條目欄位 `entry`），之後是 `body`：
 
 ```text
 ---
@@ -275,11 +280,11 @@ Git 存放 UTF-8 主題檔，目錄由類型決定：`preferences/<topic>.md` �
 
 ## 寫入通道與保留規則
 
-每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定，或擁有者打「同意 代碼」後由 [`owner-run`](#owner-approvals) 執行的擁有者指令。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道；MCP 伺服器一律以 `mcp` 記錄，不論啟動參數怎麼寫。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
+每個候選在私有紀錄中註明送件通道：`owner-cli`（擁有者 CLI）、`agent-cli`（Agent 在 Claude Code 裡執行的 CLI，即環境有 `CLAUDECODE`）、`mcp`（決定 F 以前的 MCP 伺服器，只留在舊紀錄）、`inbox` 或 `claude-code-hook`（Claude Code 背景程序）；`owner-prompt` 是擁有者在對話中親手輸入、由 [`decide`](#owner-choices) 套用的決定，或擁有者打「同意 代碼」後由 [`owner-run`](#owner-approvals) 執行的擁有者指令。commit 紀錄也記下通道。通道不進條目內容與指紋，只在審查時顯示。宿主（actor 為 host）送件必須帶通道。事件 ID 前綴 `cc-` 只屬 `claude-code-hook`、`ib-` 只屬 `inbox`；`undo-` 不屬任何通道，只有 `feedback-revert` 自己產生。`mcp`、`inbox` 與 `agent-cli` 不得使用 `claude-code:` 來源或 `claude-code`、`auto-capture` 標籤。候選欄位與回饋文字（`why`、`context`、`evidence`）都拒絕不可見字元，因為回饋情境會成為檢索排除條件。
 
 ### 不可見字元的範圍
 
-所有通道（CLI、MCP、收件匣、Claude Code 背景程序）的候選欄位、評審紀錄與回饋文字都以同一條規則檢查。以下範圍會被拒絕，錯誤為「invisible or control character in candidate fields」（回饋為「… in feedback fields」），訊息不會回顯原文：
+所有通道（CLI、收件匣、Claude Code 背景程序）的候選欄位、評審紀錄與回饋文字都以同一條規則檢查。以下範圍會被拒絕，錯誤為「invisible or control character in candidate fields」（回饋為「… in feedback fields」），訊息不會回顯原文：
 
 | 範圍 | 內容 |
 |---|---|
@@ -318,7 +323,7 @@ ClaudeX 把自己建立的每個 commit（初始化、連接取得的歷史、�
 
 ## 版本化回饋
 
-`feedback` 由擁有者、已獲其授權的本機驗證流程，或使用過條目的 Agent（CLI 的 `agent-cli` 通道，或 MCP 的 `feedback` 工具，範圍與 `propose` 相同；2026-12-07）送入。回饋不核准也不確認任何東西，只依[信任層級](#trust)的規則讓條目升為已實證或標為有爭議；回覆附回饋後的 `trust` 與 `disputed`。Agent 送的紀錄多一個 `channel` 欄位（`agent-cli` 或 `mcp`），只能標有爭議，不會改層級；Agent 自報的結果無法由程式查證真假，這是已知的殘餘風險。欄位：`event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。撤銷後該筆不再出現在 `feedback-list` 的 `feedback`（目前生效的回饋），改列在 `revoked`，附 `revoked: true`、撤銷理由 `revert_reason` 與撤銷 commit `reverted_in`。`revoked` 取自本機私有的撤銷紀錄，所以只在執行撤銷的裝置上看得到；在新 clone 上請以 Git 歷史查看。在同一裝置重送已撤銷的 `event_id` 會回 `status: "revoked"`，不會再套用一次；若之後以 `revert` 回到撤銷前的版本、紀錄重新生效，則照常回 `approved`。回饋的 commit 主旨為「Feedback <event_id> on <id>」，撤銷為「Revert feedback <event_id> on <id>」，核准則是「Review memory <id>」，在 `git log` 可以分辨。
+`feedback` 由擁有者、已獲其授權的本機驗證流程，或使用過條目的 Agent（CLI 的 `agent-cli` 通道，範圍與 `propose` 相同；2026-12-07）送入。回饋不核准也不確認任何東西，只依[信任層級](#trust)的規則讓條目升為已實證或標為有爭議；回覆附回饋後的 `trust` 與 `disputed`。Agent 送的紀錄多一個 `channel` 欄位（`agent-cli`，舊紀錄可能是 `mcp`），只能標有爭議，不會改層級；Agent 自報的結果無法由程式查證真假，這是已知的殘餘風險。欄位：`event_id`、`id`、所用 commit `version`、任務 `context`、`outcome`、`why`、`evidence` 與 `attributable`。上下文與證據將進入記憶 Git，只使用已精煉的非敏感摘要。對 `pass`／`error`，具證據且可歸因時分別記為加／減。無證據、未知、不可歸因或情境不符均記為不變。`inapplicable` 的對應情境用於檢索排除。正式內容已變時，舊版回饋需先審查能否適用。可用 `feedback-list` 查核，`feedback-revert` 指定事件與理由，於一筆新 commit 中移除該次影響。Git 保留歷史。撤銷後該筆不再出現在 `feedback-list` 的 `feedback`（目前生效的回饋），改列在 `revoked`，附 `revoked: true`、撤銷理由 `revert_reason` 與撤銷 commit `reverted_in`。`revoked` 取自本機私有的撤銷紀錄，所以只在執行撤銷的裝置上看得到；在新 clone 上請以 Git 歷史查看。在同一裝置重送已撤銷的 `event_id` 會回 `status: "revoked"`，不會再套用一次；若之後以 `revert` 回到撤銷前的版本、紀錄重新生效，則照常回 `approved`。回饋的 commit 主旨為「Feedback <event_id> on <id>」，撤銷為「Revert feedback <event_id> on <id>」，核准則是「Review memory <id>」，在 `git log` 可以分辨。
 
 系統會拒絕額外欄位、特定憑證樣式和電子郵件字串。回饋被拒時，訊息指出規則與欄位，不回顯原文：
 

@@ -1,7 +1,5 @@
-"""Synthetic end-to-end checks through the same CLI and stdio entry points hosts use."""
+"""Synthetic end-to-end checks through the same CLI entry point agents and the owner use."""
 import ast
-import asyncio
-import importlib.util
 import io
 import json
 import os
@@ -12,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from claudex import cli, mcp, pool, repository
+from claudex import cli, pool, repository, schema
 
 
 PRODUCT = Path(__file__).resolve().parents[1]
@@ -31,18 +29,6 @@ def inbox_file(item, body="Confirm the output exists."):
     return ("---\n" + json.dumps({"intent": "candidate", "entry": item}) + "\n---\n" + body + "\n").encode("utf-8")
 
 
-def request(request_id, method, params):
-    return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-
-
-def initialize():
-    return request(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                      "clientInfo": {"name": "synthetic-client", "version": "1"}})
-
-
-READY = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-
-
 class InterfaceTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -59,81 +45,45 @@ class InterfaceTests(unittest.TestCase):
             return result.stderr
         return result.stdout if name == "export" else json.loads(result.stdout)
 
-    def wire(self, requests, *flags):
-        data = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in requests)
-        result = subprocess.run([*self.cmd, *flags, "mcp"], cwd=PRODUCT, env=ENV, input=data,
-                                text=True, encoding="utf-8", capture_output=True, timeout=20)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return [json.loads(line) for line in result.stdout.splitlines()]
+    def agent(self, action, args, *flags, repo=None, code=0):
+        """One CLI call as an agent inside Claude Code makes it (decision F: agent-cli, JSON through --file)."""
+        request = Path(tempfile.mkdtemp(dir=self.repo.parent)) / "args.json"
+        request.write_text(json.dumps(args), encoding="utf-8")
+        done = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(repo or self.repo), action, *flags,
+                               "--file", str(request)], cwd=PRODUCT, env=dict(ENV, CLAUDECODE="1"),
+                              capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(done.returncode, code, (action, done.stderr))
+        return json.loads(done.stdout) if code == 0 else done.stderr
 
-    def test_real_stdio_errors_permissions_and_restart(self):
-        proposal = {"event_id": "synthetic-check", "entry": ENTRY}
-        def call(i, name, args):
-            return request(i, "tools/call", {"name": name, "arguments": args})
-        frames = self.wire([
-            "{", request(0, "tools/list", {}), initialize(), READY, request(2, "tools/list", {}),
-            call(3, "propose", proposal), call(4, "search", {"query": "artifact"}),
-            call(5, "approve", {}), call(6, "search", {"query": "artifact", "scopes": ["project:other"]}),
-            call(7, "propose", {**proposal, "entry": {**ENTRY, "scope": "project:other"}}),
-        ])
-        self.assertEqual(frames[0]["error"]["code"], -32700)
-        self.assertEqual(frames[1]["error"]["code"], -32002)
-        self.assertEqual(frames[2]["result"]["protocolVersion"], "2025-11-25")
-        self.assertEqual({t["name"] for t in frames[3]["result"]["tools"]}, {"search", "get", "propose", "feedback"})
-        self.assertFalse(frames[4]["result"]["isError"])
-        # Decision E: the proposal hits no review gate, so it applied at once and the next search finds it.
-        approved = json.loads(frames[4]["result"]["content"][0]["text"])["data"]
-        self.assertEqual(approved["status"], "approved")
-        found = json.loads(frames[5]["result"]["content"][0]["text"])["data"]["results"]
-        self.assertEqual([row["id"] for row in found], [ENTRY["id"]])
-        self.assertEqual(frames[6]["error"]["code"], -32602)
-        self.assertTrue(frames[7]["result"]["isError"])
-        self.assertTrue(frames[8]["result"]["isError"])
-        restarted = self.wire([initialize(), READY, request(2, "tools/list", {}),
-                               call(3, "get", {"id": ENTRY["id"]}),
-                               call(4, "propose", proposal)], "--read-only")
-        self.assertEqual({t["name"] for t in restarted[1]["result"]["tools"]}, {"search", "get"})
-        detail = json.loads(restarted[2]["result"]["content"][0]["text"])["data"]
-        self.assertEqual(detail["entry"]["body"], ENTRY["body"])
-        self.assertEqual(detail["version"], approved["version"])
-        self.assertEqual(restarted[3]["error"]["code"], -32602)
+    def test_agent_propose_search_get_and_export_round_trip(self):
+        # Decision F (2026-12-08): what the MCP stdio test covered, through the CLI an agent runs.
+        approved = self.agent("propose", {"event_id": "synthetic-check", "entry": ENTRY})
+        self.assertEqual(approved["status"], "approved")  # decision E: no review gate holds a new entry
+        self.assertEqual([row["id"] for row in self.agent("search", {"query": "artifact"})["results"]], [ENTRY["id"]])
+        detail = self.agent("get", {"id": ENTRY["id"]})
+        self.assertEqual((detail["entry"]["body"], detail["version"]), (ENTRY["body"], approved["version"]))
         markdown = self.cli("export", {"query": "artifact"})
         self.assertIn(ENTRY["body"], markdown)
         self.assertIn(approved["version"], markdown)
         self.assertIn("JSON object", self.cli("search", [], expect=1))
         self.assertIn("write access", self.cli("approve", {}, "--read-only", expect=2))
+        # The agent's propose takes the MCP tool's shape: no owner-only fields, no unknown arguments.
+        self.assertIn("unknown tool argument", self.agent("propose", {"event_id": "r", "entry": ENTRY, "reviews": []},
+                                                          code=1))
+        self.assertIn("missing required tool arguments", self.agent("propose", {"entry": ENTRY}, code=1))
 
-    @unittest.skipUnless(importlib.util.find_spec("mcp"), "optional reference MCP Python SDK unavailable")
-    def test_reference_sdk_same_session_refresh(self):
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
-
-        async def run():
-            params = StdioServerParameters(command=self.cmd[0], args=[*self.cmd[1:], "mcp"], cwd=PRODUCT)
-            async with stdio_client(params) as (reader, writer):
-                async with ClientSession(reader, writer) as client:
-                    initialized = await client.initialize()
-                    self.assertEqual(initialized.serverInfo.name, "claudex")
-                    self.assertIn("get", [t.name for t in (await client.list_tools()).tools])
-                    versions = []
-                    for number, body in enumerate([ENTRY["body"], "Verify the output and its type."]):
-                        event_id = f"sdk-correction-{number}"
-                        proposed = await client.call_tool("propose", {"event_id": event_id,
-                                                          "entry": {**ENTRY, "body": body}})
-                        self.assertFalse(proposed.isError, proposed.content)
-                        # Decision E: the new entry applies at once; the body change waits behind the conflict
-                        # gate until the owner approves it.
-                        if json.loads(proposed.content[0].text)["data"]["status"] == "pending":
-                            review = self.cli("preview", {"event_id": event_id})
-                            self.cli("approve", {"event_id": event_id, "digest": review["digest"]})
-                        latest = await client.call_tool("get", {"id": ENTRY["id"]})
-                        self.assertFalse(latest.isError)
-                        data = json.loads(latest.content[0].text)["data"]
-                        self.assertEqual(data["entry"]["body"], body)
-                        versions.append(data["version"])
-                    self.assertNotEqual(*versions)
-
-        asyncio.run(asyncio.wait_for(run(), timeout=45))
+    def test_agent_scopes_are_global_and_the_allowlisted_projects(self):
+        # Decision F: the same limit the MCP server's launch scopes set; the adapter writes them as inbox_scopes.
+        project = {**ENTRY, "id": "project-note", "scope": "project:demo"}
+        refused = self.agent("propose", {"event_id": "p1", "entry": project}, "--scope", "project:demo", code=1)
+        self.assertIn("not open to the agent", refused)
+        self.assertIn("not open to the agent", self.agent("search", {"query": "x"}, "--scope", "project:other", code=1))
+        repository.write_config(self.repo, dict(repository.read_config(self.repo), inbox_scopes=["project:demo"]))
+        done = self.agent("propose", {"event_id": "p2", "entry": project}, "--scope", "global", "--scope", "project:demo")
+        self.assertEqual(done["status"], "approved")
+        self.assertIn("not open to the agent", self.agent("search", {"query": "x"}, "--scope", "project:other", code=1))
+        # The owner's own terminal is not limited.
+        self.cli("search", {"query": "x"}, "--scope", "project:other")
 
     def test_hidden_ids_reply_only_the_conflict_gate(self):
         # CORE-9 as amended by decision E: a host learns only that the ID is taken, never what holds it.
@@ -143,34 +93,10 @@ class InterfaceTests(unittest.TestCase):
         empty = self.repo.parent / "empty-pool"
         subprocess.run([sys.executable, "-m", "claudex", "--repo", str(empty), "init", "--json", "{}"],
                        cwd=PRODUCT, env=ENV, check=True, capture_output=True)
-        frames = "".join(json.dumps(f) + "\n" for f in (initialize(), READY, request(2, "tools/call", {
-            "name": "propose", "arguments": {"event_id": "probe", "entry": ENTRY}})))
-        replies = []
-        for repo in (self.repo, empty):
-            run = subprocess.run([sys.executable, "-m", "claudex", "--repo", str(repo), "mcp"], input=frames,
-                                 cwd=PRODUCT, env=ENV, capture_output=True, text=True, encoding="utf-8", timeout=20)
-            replies.append(run.stdout.splitlines()[1])
-        hidden, absent = (json.loads(json.loads(reply)["result"]["content"][0]["text"])["data"] for reply in replies)
+        replies = [self.agent("propose", {"event_id": "probe", "entry": ENTRY}, repo=repo) for repo in (self.repo, empty)]
+        hidden, absent = replies
         self.assertEqual(hidden, {"event_id": "probe", "id": ENTRY["id"], "status": "pending", "gates": ["conflict"]})
         self.assertEqual((absent["status"], set(absent)), ("approved", {"event_id", "id", "status", "version"}))
-
-    def test_server_survives_out_of_range_timestamp(self):
-        frames = self.wire([initialize(), READY, request(2, "tools/call", {"name": "search", "arguments": {
-            "query": "x", "since": "0001-01-01T00:00:00+14:00"}}), request(3, "ping", {})])
-        self.assertTrue(frames[1]["result"]["isError"])
-        self.assertEqual(frames[2], {"jsonrpc": "2.0", "id": 3, "result": {}})
-
-    def test_unexpected_failures_keep_the_session(self):
-        session = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}}, False)
-        session.receive(initialize())
-        session.receive(READY)
-        with patch.object(mcp, "dispatch", side_effect=ZeroDivisionError("synthetic defect")):
-            reply = session.receive(request(2, "tools/call", {"name": "search", "arguments": {"query": "x"}}))
-        self.assertTrue(reply["result"]["isError"])
-        self.assertNotIn("synthetic", json.dumps(reply))
-        with patch.object(session, "request", side_effect=ZeroDivisionError("synthetic defect")):
-            self.assertEqual(session.receive(request(3, "tools/list", {}))["error"]["code"], -32603)
-        self.assertEqual(session.receive(request(4, "ping", {}))["result"], {})
 
     def test_subprocess_launches_pin_directory_and_environment(self):
         # TEST-1: results must not depend on the caller's working directory or an inherited CLAUDECODE.
@@ -192,28 +118,24 @@ class InterfaceTests(unittest.TestCase):
             return json.loads((private / f"event-{event}.json").read_text(encoding="utf-8"))["channel"]
 
         self.assertEqual(channel("owner-note"), "owner-cli")
-        session = mcp.Session(self.repo, {"actor": "host", "scopes": ["global"], "read_only": False, "revisions": {}}, False)
-        session.receive(initialize())
-        session.receive(READY)
-
-        def failed(number, arguments):
-            reply = session.receive(request(number, "tools/call", {"name": "propose", "arguments": arguments}))
-            return reply["result"]["isError"]
+        def failed(arguments):
+            return self.agent("propose", arguments, code=1) != ""
 
         other = {**ENTRY, "id": "verify-type", "body": "Confirm the output type."}
         forged = [{"event_id": "cc-forged", "entry": other}, {"event_id": "undo-forged", "entry": other},
                   {"event_id": "tagged", "entry": {**other, "tags": ["auto-capture"]}},
                   {"event_id": "sourced", "entry": {**other, "source_ref": "claude-code:0123456789ab:done:01234567"}},
                   {"event_id": "steered", "entry": other, "channel": "claude-code-hook"}]
-        self.assertEqual([failed(n, args) for n, args in enumerate(forged, 2)], [True] * len(forged))
-        self.assertFalse(failed(9, {"event_id": "mcp-note", "entry": other}))
-        self.assertEqual(channel("mcp-note"), "mcp")
-        self.assertEqual(sorted(p.name for p in private.glob("event-*.json")), ["event-mcp-note.json", "event-owner-note.json"])
+        self.assertEqual([failed(args) for args in forged], [True] * len(forged))
+        self.agent("propose", {"event_id": "agent-note", "entry": other})
+        self.assertEqual(channel("agent-note"), "agent-cli")
+        self.assertEqual(sorted(p.name for p in private.glob("event-*.json")),
+                         ["event-agent-note.json", "event-owner-note.json"])
 
     def test_search_tool_cli_search_and_export_share_the_domains_filter(self):
-        # The filter has the entry field's shape and one meaning in all three places.
-        shape = mcp.TOOLS["search"]["inputSchema"]["properties"]["domains"]
-        self.assertEqual(shape, mcp.ENTRY_SCHEMA["properties"]["domains"])
+        # The filter has the entry field's shape and one meaning for the agent's search, the owner's and export.
+        shape = schema.SEARCH["properties"]["domains"]
+        self.assertEqual(shape, schema.ENTRY_SCHEMA["properties"]["domains"])
         stamp = "2026-11-29T12:00:00Z"
         topics = {"workflows/flow.md": dict(ENTRY, id="flow", topic="flow", type="template", domains=["product", "research"]),
                   "experiences/engineering/paths.md": dict(ENTRY, id="paths", topic="paths", type="lesson",
@@ -226,20 +148,14 @@ class InterfaceTests(unittest.TestCase):
         repository.git(self.repo, "add", "--", *topics)
         repository.git(self.repo, "commit", "-qm", "Synthetic topics with domains")
 
-        def call(number, **args):
-            return request(number, "tools/call", {"name": "search", "arguments": {"query": "artifact", **args}})
-
         def ids(results):
             return sorted(r["id"] for r in results)
 
-        frames = self.wire([initialize(), READY, request(2, "tools/list", {}), call(3), call(4, domains=["research"]),
-                            call(5, domains=["engineering", "product"]), call(6, domains="research"),
-                            call(7, domains=["Research"])])
-        listed = {tool["name"]: tool for tool in frames[1]["result"]["tools"]}
-        self.assertEqual(listed["search"]["inputSchema"]["properties"]["domains"], shape)
-        self.assertEqual([ids(json.loads(f["result"]["content"][0]["text"])["data"]["results"]) for f in frames[2:5]],
+        self.assertEqual([ids(self.agent("search", {"query": "artifact", **args})["results"])
+                          for args in ({}, {"domains": ["research"]}, {"domains": ["engineering", "product"]})],
                          [["flow", "paths", "tone"], ["flow"], ["flow", "paths"]])
-        self.assertEqual([f["result"]["isError"] for f in frames[5:]], [True, True])
+        for bad in ("research", ["Research"]):
+            self.agent("search", {"query": "artifact", "domains": bad}, code=1)
         self.assertEqual(ids(self.cli("search", {"query": "artifact", "domains": ["research"]})["results"]), ["flow"])
         markdown = self.cli("export", {"query": "artifact", "domains": ["engineering"]})
         self.assertEqual([line for line in markdown.splitlines() if line.startswith(("ID: ", "Domains: "))],
@@ -252,26 +168,27 @@ class InterfaceTests(unittest.TestCase):
     def test_claudecode_guard_refuses_changes_but_not_reads(self):
         guarded = dict(ENV, CLAUDECODE="1")
         repo = ["--repo", str(self.repo)]
-        # Design 5.3: every guarded command is refused, propose included (design 4.5: hosts propose through MCP).
+        # Design 5.3: every guarded command is refused; decision F made propose --file the agent's write command.
         guarded_actions = sorted(set(cli.ACTIONS) - cli.UNGUARDED)
-        self.assertIn("propose", guarded_actions)
+        self.assertIn("import", guarded_actions)
         for action in guarded_actions:
             refused = self.claudex(*repo, action, "--json", "{}", env=guarded)
             self.assertEqual(refused.returncode, 2, action)
             self.assertIn("CLAUDECODE", refused.stderr, action)
             self.assertIn("run it from your own terminal", refused.stderr, action)
-            # FU-33: only propose has an in-session route, so only its refusal names MCP propose and inbox/.
-            self.assertEqual("MCP" in refused.stderr, action == "propose", action)
-            self.assertEqual("inbox/" in refused.stderr, action == "propose", action)
-        # Design 4.5's read-only list, plus mcp, the host channel itself, and the scheduled distiller's two actions
-        # (they only create pending candidates on the claude-code-hook channel; owner decision 2026-11-30), and
-        # owner decision E's agent-run writes: the background push, import, sync, settle, revert, disable and undo,
-        # and decide, which applies only the choices the owner typed in this session's prompt.
+            # FU-33: import's in-session route is propose --file (decision F), so only its refusal names it and inbox/.
+            self.assertEqual("propose --file" in refused.stderr, action == "import", action)
+            self.assertEqual("inbox/" in refused.stderr, action == "import", action)
+            self.assertNotIn("MCP", refused.stderr, action)
+        # Design 4.5's read-only list, plus the scheduled distiller's two actions (they only create pending
+        # candidates on the claude-code-hook channel; owner decision 2026-11-30), owner decision E's agent-run
+        # writes: the background push, sync, settle, revert, disable and undo, and decide, which applies only the
+        # choices the owner typed in this session's prompt; decision F: propose (the MCP server is gone).
         self.assertEqual(cli.UNGUARDED, {"search", "get", "index", "export", "status", "hosts", "health", "preview",
                                          "pending", "feedback-list", "remote-preview", "revert-preview",
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
-                                         "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
-                                         "import", "sync", "settle", "revert", "disable", "undo", "decide",
+                                         "hook-status", "distill-next", "distill-submit", "propose", "sync-due",
+                                         "sync", "settle", "revert", "disable", "undo", "decide",
                                          "feedback", "owner-plan", "owner-run"})
         # Deciding a gated candidate and confirming an entry stay the owner's own; 2026-12-07: the agent records
         # feedback, which never approves or confirms.
@@ -281,9 +198,10 @@ class InterfaceTests(unittest.TestCase):
                              ("feedback-list", {}), ("health", {})):
             allowed = self.claudex(*repo, action, "--json", json.dumps(args), env=guarded)
             self.assertEqual(allowed.returncode, 0, (action, allowed.stderr))
-        self.assertEqual(sorted(cli.UNGUARDED - {*cli.ACTIONS, "mcp"}), [])  # every allowed action exists
+        self.assertEqual(sorted(cli.UNGUARDED - set(cli.ACTIONS)), [])  # every allowed action exists
+        self.assertNotIn("mcp", cli.ACTIONS)  # decision F: archived in archive/mcp-server-before-skill-only-2026-12-08
 
-    def test_agent_runs_import_disable_undo_and_revert_on_the_agent_cli_channel(self):
+    def test_agent_runs_propose_disable_undo_and_revert_on_the_agent_cli_channel(self):
         # Owner decision E: inside Claude Code the agent runs these for the owner; its writes are marked agent-cli.
         guarded = dict(ENV, CLAUDECODE="1")
         repo = ["--repo", str(self.repo)]
@@ -294,8 +212,9 @@ class InterfaceTests(unittest.TestCase):
             return json.loads(done.stdout) if code == 0 else done.stderr
 
         start = repository.head(self.repo)
-        imported = run("import", {"proposals": [{"event_id": "agent-note", "entry": ENTRY}]})
-        self.assertEqual(imported["results"][0]["status"], "approved")
+        self.assertIn("import is refused", run("import", {"proposals": []}, code=2))
+        imported = run("propose", {"event_id": "agent-note", "entry": ENTRY})
+        self.assertEqual(imported["status"], "approved")
         row = json.loads((self.repo / ".git/claudex/pool/event-agent-note.json").read_text(encoding="utf-8"))
         self.assertEqual(row["channel"], "agent-cli")
         self.assertEqual(run("settle", {})["results"], [])
@@ -331,7 +250,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_each_action_has_its_own_help(self):
         # FU-01: `<action> --help` names the action's purpose and JSON fields instead of only the global usage.
-        self.assertEqual(set(cli.HELP), {*cli.ACTIONS, "mcp"})
+        self.assertEqual(set(cli.HELP), set(cli.ACTIONS))
         for action, text in cli.HELP.items():
             self.assertIn("docs/", text, action)
         approve = self.claudex("approve", "--help")
@@ -345,10 +264,9 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(search.returncode, 0, search.stderr)
         self.assertIn("query", search.stdout)
         self.assertIn("domains", search.stdout)
-        # The usage line offers only what the action accepts: mcp reads stdin, runtime-* and others add flags.
+        # The usage line offers only what the action accepts: runtime-* and others add flags.
         usage = {action: self.claudex(action, "--help").stdout.splitlines()[0]
-                 for action in ("mcp", "runtime-apply", "layout-migrate", "hook-status")}
-        self.assertEqual(usage["mcp"], "usage: claudex [options] mcp [--config PATH]")
+                 for action in ("runtime-apply", "layout-migrate", "hook-status")}
         self.assertIn("[--json OBJECT | --file PATH] [--commit SHA] [--checkout PATH] [--root PATH] [--plan-id ID]",
                       usage["runtime-apply"])
         self.assertIn("[--digest DIGEST]", usage["layout-migrate"])

@@ -57,28 +57,15 @@ CLI 比對 VM 實際 OS、CPU 與擁有者輸入的目標宿主版本。可先�
 
 ## 設定宿主
 
-`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力，不需要 `--repo`。PATH 查找略過目前目錄與相對路徑。Claude Code 的偵測包含 PATH 上的 `claude`、Desktop 的 MSIX 套件、WindowsApps 的 `claude-desktop` 別名，以及 `Claude-Data/claude_*/claude-code/<版本>/<build>/claude.exe` 的每個內建版本（舊的在前，最後一筆最新）；只讀名稱，不執行任何程式。設定預覽需要 `host`、宿主實際使用的絕對 `config` 路徑與授權的 `scopes`。`scopes` 與 CLI 的 `--scope` 使用同一規則（`global`、`category:名稱`、`project:名稱`，名稱為小寫 slug），重複的範圍只保留一次。請以裝有 ClaudeX 的專用 Python 環境執行：例如以 `python -m venv` 建立虛擬環境，再 `pip install --no-deps <checkout>`，或在其 site-packages 放一個內容為 checkout 絕對路徑的 `.pth` 檔。產生的啟動指令以 `-I -m claudex` 開頭；隔離模式不載入宿主工作目錄中的同名套件，也忽略 `PYTHON*` 環境變數。`adapter-plan` 會從中立的暫存目錄以 `-I` 驗證這個直譯器能匯入 ClaudeX，失敗時拒絕產生計畫，計畫的 `module` 欄位記錄實際匯入的位置。如需手動引導，可指定既有專案的 `guide` 絕對路徑（AGENTS.md／CLAUDE.md）。只有確認宿主確實讀取該檔案時才選用。Claude Desktop、Codex、Antigravity 分別接受 `claude_desktop_config.json`、`config.toml`、`mcp_config.json`。可依宿主 UI／文件選檔。[MCP SDK 的 Desktop 接入說明](https://py.sdk.modelcontextprotocol.io/get-started/real-host/) · [Antigravity MCP 文件](https://antigravity.google/docs/mcp/)
+`hosts` 查可見的可執行檔與常見 GUI 安裝路徑，回傳 OS、架構、已知版本及待驗證能力，不需要 `--repo`。PATH 查找略過目前目錄與相對路徑。Claude Code 的偵測包含 PATH 上的 `claude`、Desktop 的 MSIX 套件、WindowsApps 的 `claude-desktop` 別名，以及 `Claude-Data/claude_*/claude-code/<版本>/<build>/claude.exe` 的每個內建版本（舊的在前，最後一筆最新）；只讀名稱，不執行任何程式。
 
-```json
-{
-  "host": "codex",
-  "config": "/absolute/path/to/config.toml",
-  "guide": "/absolute/path/to/project/AGENTS.md",
-  "scopes": ["global", "project:demo"],
-  "read_only": true,
-  "state": "/absolute/path/to/private-claudex-state"
-}
-```
-
-將上方資料存為 `host-review.json`，按自己的路徑調整。在 owner CLI 執行 `claudex --repo /absolute/memory adapter-plan --file host-review.json`。核對回傳的 launch command、scopes、目的地及檔案摘要，在同一份 JSON 加入回傳的 `plan_id`，再執行 `adapter-apply`。只管理 `claudex` 這一個 MCP server 與明示的引導區塊，備份既有檔案，偵測到既有自訂值時保留現況。重新開啟宿主後，依 [接入規格](../04-integrations.md) 在會話內實測查詢、提案、重啟及手動回退。
-
-`read_only: true` 讓安裝預覽和套用都使用 `--read-only` 啟動 MCP，且引導檔只建議草擬候選供審查。後續更新若省略此欄位，會維持現有的唯讀模式。新舊模式可對有收據的受管區塊重跑預覽和套用，手動修改的區塊會保留待審。設定套用成功後才會更新引導檔。
+2026-12-08 起（[擁有者決定 F](owner-decisions-2026-12-08.md)），`adapter-plan`／`adapter-apply` 只接 `claude-code`（見下方 [Claude Code](#claude-code-setup)）。Codex、Claude 桌面聊天與 Antigravity 的 MCP 設定隨 MCP 伺服器一起移除，給其他 `host` 會回 `unsupported host: the adapter serves claude-code only`；完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`。其他 Agent 工具改讀 `%USERPROFILE%\.agents\skills` 裡的 skill，照 skill 執行同一個 CLI。
 
 <a id="runtime"></a>
 
 ## 執行環境
 
-Claude Code 的 hooks 與 MCP 由專用執行環境啟動，不直接指向開發中的 checkout。先在 checkout 中以系統 Python 預覽並套用（在 Claude Code 裡：Agent 在 checkout 資料夾用系統 Python 跑 `python -m claudex runtime-plan`，再用同樣的 `python -m claudex owner-plan`／`owner-run` 讓擁有者在對話裡同意 `runtime-apply`；不加 `-I`，否則找不到 checkout 裡的 `claudex`）：
+Claude Code 的 hooks 與 Agent 執行的 ClaudeX 指令由專用執行環境啟動，不直接指向開發中的 checkout。先在 checkout 中以系統 Python 預覽並套用（在 Claude Code 裡：Agent 在 checkout 資料夾用系統 Python 跑 `python -m claudex runtime-plan`，再用同樣的 `python -m claudex owner-plan`／`owner-run` 讓擁有者在對話裡同意 `runtime-apply`；不加 `-I`，否則找不到 checkout 裡的 `claudex`）：
 
 
 ```sh
@@ -101,39 +88,60 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
   "allowlist": [{"root": "D:/projects/my-app", "scope": "project:my-app"}],
   "claude": "C:/absolute/path/to/claude.exe",
   "code_version": "2.1.335",
-  "distill_mode": "scheduled",
-  "mcp_scope": "user"
+  "distill_mode": "scheduled"
 }
 ```
 
 新安裝請照[安裝指南](install.md)的順序做，並保留 `"distill_mode": "scheduled"`：省略它時，第一次安裝會設成需要另外登入的 `claude -p` 提煉程序。
 
-選填 `mcp_scope`（`user` 為預設，任何資料夾都能用 ClaudeX；`local` 只登記在允許清單的專案）、`root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
+`mcp_scope` 已移除（決定 F），給了會被拒絕。選填 `root`（預設為 ClaudeX 根目錄，檢查同上）、`distill_mode`（`scheduled` 或 `claude-p`，見下方[提煉程序](#distiller)）、`code_version`、`claude_json`（預設 `~/.claude.json`，只讀取，用來找以前登記的 ClaudeX MCP）、`read_only`、`remove`。計畫拒絕位於記憶庫、產品或狀態資料夾內的目標，拒絕與這些資料夾重疊、位於 `~/.claude` 底下或 scope 不是 `project:*` 的允許清單根目錄。項目：
 
 | 項目 | 內容 |
 | --- | --- |
-| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`mcp_scope`、`state_dir`、`runtime`，`distill_mode` 為 `scheduled`（或已存的模式為 `scheduled` 且未給 `distill_mode`）時 `distiller` 寫成 `{"mode": "scheduled"}`，不釘選 claude；否則給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄；`distill_mode` 為 `claude-p` 時加上 `mode`）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
+| `hooks-json` | 寫入 `<root>/claude-code/hooks.json`：第一次套用時 `mode` 為 `probe`，之後保留既有的 `probe` 或 `capture` 與未知欄位；設定 `repo`、`allowlist`、`state_dir`、`runtime`、`agent_call`（Agent 指令的兩個開頭，見[預先允許的 Agent 指令](#agent-permissions)），沒有 `recall` 時寫入預設的 `{"limit": 3, "max_chars": 1200}`（擁有者改過的值保留），移除舊的 `mcp_scope`；`distill_mode` 為 `scheduled`（或已存的模式為 `scheduled` 且未給 `distill_mode`）時 `distiller` 寫成 `{"mode": "scheduled"}`，不釘選 claude；否則給了 `claude` 時另寫 `distiller` 區段（執行檔、sha256、版本、設定資料夾、工作與暫存目錄；`distill_mode` 為 `claude-p` 時加上 `mode`）；給了 `code_version`（Code 分頁回報的 claude 版本，例如 `2.1.309`；不是提煉程序的版本）時寫入 `verified_version`。Code 分頁回報的版本與它不同時，`hook-status` 顯示 `mismatch`，capture 模式的 hook 紀錄 `version-mismatch`。升級 claude 後以新執行檔重跑 `adapter-plan`／`adapter-apply` 只重新釘選提煉程序，`verified_version` 不變；Code 分頁升級並重跑探測清單後，再以新的 `code_version` 重跑一次。 |
 | `inbox-scopes` | 把每個允許清單的專案範圍加入記憶庫 `.git/claudex/config.json` 的 `inbox_scopes`。 |
 | `guide:<scope>` | 在專案的 `CLAUDE.md` 寫入 ClaudeX 區塊（記憶庫路徑、先讀 `<記憶庫>/RULES.md`、專案範圍），其他位元組不變。 |
-| `mcp:<scope>` 或 `mcp` | 以 `claude mcp add-json --scope <範圍> claudex <json>` 登記，啟動參數含 `--config <hooks.json>`；專案本機範圍在允許清單根目錄執行，每個專案一項。套用前重新核對執行檔 sha256 與現有項目摘要，套用後只讀回 claudex 項目；不符時移除新項目並恢復先前的項目。收據只存摘要與先前的項目，從不複製 `~/.claude.json`。`mcp_scope` 為 `user` 時，收據記錄過、由本工具裝在專案本機範圍的 `mcp:<scope>` 項目會列為移除，在使用者範圍項目裝好之後才執行；專案本機項目優先於使用者範圍，不移除會蓋掉新的登記。 |
-| `hooks` | 在 `settings.json` 的 SessionStart、UserPromptSubmit、Stop、PreCompact、SessionEnd 各加一組只含 ClaudeX 指令的群組：`'<python>' -I -X utf8 -m claudex.hook --config '<hooks.json>' --event <事件>`。以 JSON 位置插入，其他位元組（含 CRLF）不變；寫入前檢查「新檔去掉 ClaudeX 群組＝舊檔去掉 ClaudeX 群組」、ClaudeX 群組等於預期，並以 Git for Windows 的 `bash -n -c` 檢查每個指令。路徑含單引號或控制字元時拒絕。 |
+| `mcp` 或 `mcp:<scope>`（只會移除） | 決定 F：給了 `claude` 時，找出以前登記的 ClaudeX MCP（使用者範圍的 `claudex` 項目，或收據記錄過、裝在專案本機範圍的項目），列成 `action: remove`，套用時執行 `claude mcp remove --scope <範圍> claudex`，和其他項目同一次同意。名為 `claudex` 但啟動參數不是 ClaudeX 的項目、又沒有收據時不動。收據只存先前的項目，從不複製 `~/.claude.json`；移除失敗時以 `add-json` 放回。 |
+| `hooks` | 在 `settings.json` 的 SessionStart、UserPromptSubmit、Stop、PreCompact、SessionEnd 各加一組只含 ClaudeX 指令的群組：`'<python>' -I -X utf8 -m claudex.hook --config '<hooks.json>' --event <事件>`。以 JSON 位置插入，其他位元組（含 CRLF）不變；同一個項目也把[預先允許的 Agent 指令](#agent-permissions)加到 `permissions.allow` 最後（擁有者原有的規則不動、順序不變；舊的 ClaudeX 規則換成新的）。寫入前檢查「新檔去掉 ClaudeX 群組與規則＝舊檔去掉 ClaudeX 群組與規則」、ClaudeX 群組等於預期，並以 Git for Windows 的 `bash -n -c` 檢查每個指令。路徑含單引號或控制字元時拒絕。 |
 
-`read_only` 與 `remove` 只刪除 ClaudeX 的 hooks 群組；`remove` 另移除專案指引區塊與 claudex MCP 項目，`settings.json` 逐位元組恢復，`hooks.json` 與 `inbox_scopes` 保留。與其他 hook 共用群組的 ClaudeX hook、收據不認得的群組或區塊都列為 `local-changes`，不會覆蓋。
+<a id="agent-permissions"></a>
+
+#### 預先允許的 Agent 指令（決定 F）
+
+Agent 在 Claude Code 裡照 claudex-memory skill 執行 ClaudeX 指令。為了不每次跳出權限詢問，`hooks` 項目在使用者的 `settings.json` 加上 Claude Code 的 Bash 前綴規則，每個動作一條：
+
+```text
+Bash('<python>' -I -m claudex --repo '<記憶庫>' <動作>:*)
+Bash('<python>' -I -m claudex <動作>:*)
+```
+
+`<python>` 是執行環境的直譯器、`<記憶庫>` 是記憶庫，都是加單引號的正斜線路徑（和 hooks 指令同一種寫法）。`hooks.json` 的 `agent_call` 記下這兩個開頭（`repo`、`plain`），`hook-status` 的 `config.agent_call` 也回報它們；skill 要求 Agent 一字不差照抄開頭，動作名稱緊接在後，其他旗標（`--scope`、`--read-only`、`--file`）放在動作後面，所以呼叫和規則一定對得上。`:*` 是 Claude Code 的前綴比對，只能放在結尾；用 `&&`、`;`、`|` 串接的指令每一段都要符合規則才會自動放行。
+
+- **帶記憶庫的動作**：`search`、`get`、`index`、`export`、`status`、`health`、`preview`、`pending`、`review-plan`、`feedback-list`、`remote-preview`、`revert-preview`、`propose`、`feedback`、`settle`、`sync`、`sync-due`、`disable`、`undo`、`owner-plan`。
+- **不帶記憶庫的動作**：`hook-status`、`decide`、`owner-plan`、`owner-run`。
+
+**擁有者動作的取捨**：`owner-plan` 只產生說明和代碼；`owner-run` 本身就要擁有者在這個會話親手打「同意 代碼」，`decide` 只套用擁有者親手打的決定，所以預先允許它們不會少掉擁有者的同意，只是不再多問一次。**刻意不預先允許**：`revert`（整個記憶庫回到某一版，Claude Code 會再問一次）、`import`（擁有者終端機的動作，Agent 本來就被拒）、`hosts`、`restore-plan`、`adapter-plan`、`runtime-plan`（安裝時才用，問一次無妨）、`distill-next`、`distill-submit`（只在排程資料夾用，由它自己的 `settings.json` 允許），以及所有受防護的擁有者指令（它們在 Claude Code 裡本來就被拒）。
+
+這些規則跟 hooks 一樣有收據與備份：更新時舊的 ClaudeX 規則（任何直譯器或記憶庫路徑）換成新的，`remove` 與 `read_only` 一併移除；只剩 ClaudeX 規則的 `allow`、`permissions` 會整個拿掉，`settings.json` 逐位元組恢復。
+
+`read_only` 與 `remove` 只刪除 ClaudeX 的 hooks 群組與預先允許的規則；`remove` 另移除專案指引區塊（以前登記的 claudex MCP 項目也會列成移除），`settings.json` 逐位元組恢復，`hooks.json` 與 `inbox_scopes` 保留。與其他 hook 共用群組的 ClaudeX hook、收據不認得的群組或區塊都列為 `local-changes`，不會覆蓋。
 
 探測模式下 hooks 只記錄事件與欄位類別、不碰記憶庫，也不提煉；停在這個模式時看起來一切正常，卻什麼都不會保存。確認探測結果後（最簡單的確認方式見[安裝指南第 6 步](install.md#capture)），由擁有者把 `hooks.json` 的 `mode` 改為 `capture`，再重跑 `adapter-plan`／`adapter-apply`（計畫會保留已改的模式）。
 
 <a id="hooks-json-fields"></a>
 ### hooks.json 欄位
 
-`hooks.json` 是 hooks、背景程序、MCP 與 `hook-status` 共用的設定，一般由 `adapter-apply` 的 `hooks-json` 項目產生。欄位：
+`hooks.json` 是 hooks、背景程序與 `hook-status` 共用的設定，一般由 `adapter-apply` 的 `hooks-json` 項目產生。欄位：
 
 | 欄位 | 必要 | 內容 |
 | --- | --- | --- |
 | `repo` | 是 | 記憶庫的絕對路徑。 |
-| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的資料夾不自動擷取，MCP 只能查詢與送出 `global`（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）。單一項目可加 `candidate_scope`，只對該專案覆蓋下一欄。 |
+| `allowlist` | 是 | `[{"root": "<專案絕對路徑>", "scope": "project:<名稱>"}]`；清單外的資料夾不自動擷取，Agent 只能查詢與送出 `global`，自動帶入記憶也只帶 `global`（[擁有者決定 D](owner-decisions-2026-12-06.md#d-舊對話也能沉澱claudex-是全域產品)）。單一項目可加 `candidate_scope`，只對該專案覆蓋下一欄。 |
 | `candidate_scope` | 否 | 自動擷取的候選放哪個範圍。`global`（預設，[擁有者決定 A](owner-decisions-2026-12-06.md#a-經驗預設是全域可用)）或 `project`（舊做法：全部留在擷取的專案範圍）。值不對時整份設定視為無效。 |
 | `mode` | 是 | `probe`（只記事件類別，不碰記憶庫）或 `capture`。 |
-| `mcp_scope` | 否 | `user`（預設，任何資料夾都能用 ClaudeX）或 `local`（只在允許清單的專案）。 |
+| `agent_call` | 否 | `{"repo": "…", "plain": "…"}`：Agent 執行 ClaudeX 指令要用的開頭，和[預先允許的規則](#agent-permissions)一致；由 `adapter-apply` 寫入。 |
+| `recall` | 否 | 掛鉤[自動帶入記憶](install.md#auto-recall)（決定 F）：`{"limit": 3, "max_chars": 1200}` 為預設；`limit` 1–10 筆、`max_chars` 200–4000 字；`{"off": true}`、`{"enabled": false}` 或 `false` 關閉。 |
+| `mcp_scope` | — | 已移除（決定 F）；`adapter-apply` 會把舊值拿掉。 |
 | `state_dir` | 否 | 狀態與紀錄的上層資料夾，預設 `<ClaudeX 根目錄>/hooks`；實際狀態放在其下以記憶庫路徑雜湊命名的子資料夾。 |
 | `state` | 否 | 直接指定狀態資料夾，覆蓋上一欄的推導。 |
 | `runtime` | 否 | 執行環境（虛擬環境）資料夾；背景程序以其中的 `pythonw.exe` 啟動。 |
@@ -147,7 +155,7 @@ python -m claudex runtime-apply --commit FULL_REVIEWED_SHA --plan-id REVIEWED_PL
 
 ### 在沙箱試用（不改真實宿主）
 
-`claude-code` 的計畫可以全部指向沙箱：`config` 可以是任何名為 `settings.json` 的絕對路徑，`hooks.json` 寫在 `root`（或 `CLAUDEX_HOME`）底下，收據寫在 `state`。**省略 `claude`** 時不登記 MCP，因此不會執行 `claude mcp add-json`，也不會讀寫 `~/.claude.json`。計畫拒絕位於 `~/.claude` 底下的允許清單根目錄。以下步驟只在沙箱資料夾內寫檔（Git Bash；`$SB` 換成新的空資料夾的絕對路徑）。
+`claude-code` 的計畫可以全部指向沙箱：`config` 可以是任何名為 `settings.json` 的絕對路徑，`hooks.json` 寫在 `root`（或 `CLAUDEX_HOME`）底下，收據寫在 `state`。**省略 `claude`** 時不檢查以前的 MCP 登記，因此不會執行 `claude mcp`，也不會讀寫 `~/.claude.json`。計畫拒絕位於 `~/.claude` 底下的允許清單根目錄。以下步驟只在沙箱資料夾內寫檔（Git Bash；`$SB` 換成新的空資料夾的絕對路徑）。
 
 Git Bash 只會改寫命令列參數裡的 `/d/...`，不會改寫檔案內容；Windows 上的 Python 把 `/d/x` 視為非絕對路徑，計畫會以「an absolute path without parent traversal is required」拒絕。因此在 Windows 上，**寫進 JSON 或 `.pth` 檔的每個路徑都要用 `D:/...` 形式**，可用 `cygpath -m` 轉換；其他系統的路徑本來就是絕對路徑，去掉 `cygpath -m` 即可。
 
@@ -186,7 +194,7 @@ JSON
 
 ### 提煉程序
 
-依擁有者 2026-11-30 的決定，新安裝以 `"distill_mode": "scheduled"` 執行 `adapter-plan`／`adapter-apply`：擷取模式的背景程序不啟動 claude，把工作停放進只含指標的佇列，由 Claude app 的排程任務（已透過 app 登入的一般 Claude Code 會話）以 `distill-next`／`distill-submit` 提煉。不需要專用設定資料夾、`distiller-login` 或 `distiller-check`（兩者在此模式拒絕執行），`hook-status` 的登入狀態為 `not-needed`。給了 `claude` 時仍用它登記 MCP。指令與排程提示見[排程提煉](scheduled-distill.md)。
+依擁有者 2026-11-30 的決定，新安裝以 `"distill_mode": "scheduled"` 執行 `adapter-plan`／`adapter-apply`：擷取模式的背景程序不啟動 claude，把工作停放進只含指標的佇列，由 Claude app 的排程任務（已透過 app 登入的一般 Claude Code 會話）以 `distill-next`／`distill-submit` 提煉。不需要專用設定資料夾、`distiller-login` 或 `distiller-check`（兩者在此模式拒絕執行），`hook-status` 的登入狀態為 `not-needed`。給了 `claude` 時只用它移除以前登記的 ClaudeX MCP（決定 F）。指令與排程提示見[排程提煉](scheduled-distill.md)。
 
 既有設定（沒有 `mode` 或 `mode` 為 `claude-p`）沿用以下的 `claude -p` 模式：擷取模式的背景程序以隔離的 `claude -p` 提煉候選，使用自己的設定資料夾 `<root>/distiller/config`（`settings.json` 設 `disableAllHooks: true`，`.claude.json` 設 `autoUpdates: false`）、空的工作與暫存目錄。
 
@@ -208,3 +216,5 @@ Linux x86_64、Python 3.12.14。以 `python3 -B -m unittest discover -s tests -p
 | 可用環境 | VM 的 Codex CLI 回傳 `0.172.0-alpha.2`。本組測試沒有呼叫模型、連接真實宿主或測試 hook。未在該 VM 偵測到 Claude Desktop 或 Antigravity。Windows、macOS、真實 GUI 接入及原生套件安裝仍待實機驗收。 |
 
 2026-11-30，Windows 10 22H2 x64（19045）、Python 3.11.15、Git 2.52.0.windows.1。`acceptance/windows_restore.py --host-version 1.2` 通過。所有子程序的 HOME、USERPROFILE、LOCALAPPDATA、APPDATA 與 `CLAUDEX_HOME` 都指向臨時目錄，並去掉 Claude Code 會話與 Python 的環境變數。除了還原兩個檔案，腳本另對 codex（`config.toml` 與 `AGENTS.md`）、claude-desktop、antigravity 的合成設定執行 `adapter-plan`／`adapter-apply`：既有設定與其他 server 保留、備份可重讀、重跑全為 `satisfied`，並以寫入的啟動指令實際啟動 MCP 列出 `search`、`get`、`propose`。claude-code 在合成 `settings.json` 寫入五個事件的 hooks、`hooks.json`、收件範圍與專案 `CLAUDE.md`，再以 `remove` 移除，`settings.json` 逐位元組恢復。未給 Codex 執行檔，因此沒有原生讀回；乾淨 Windows VM 仍待擁有者提供。
+
+2026-12-08 註記（[擁有者決定 F](owner-decisions-2026-12-08.md)）：上一段是當時的紀錄。MCP 移除後，`acceptance/windows_restore.py` 只對 claude-code 執行 `adapter-plan`／`adapter-apply`，另核對 `permissions.allow` 等於計畫的預先允許規則；Codex、Claude 桌面聊天與 Antigravity 的設定檢查已移除。

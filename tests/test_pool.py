@@ -8,7 +8,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from claudex import layout, mcp, pool, repository, search
+from claudex import layout, pool, repository, search
+from claudex import schema as shapes
 
 
 ENV = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -1022,7 +1023,7 @@ class PoolTest(unittest.TestCase):
                       "evidence": "verification pattern matched; exit 0",
                       "source_ref": "claude-code:0123456789ab:done:01234567", "source_kind": "joint",
                       "tags": ["claude-code", "auto-capture"], "links": []}}
-        mcp.validate_args(candidate, mcp.TOOLS["propose"]["inputSchema"])
+        shapes.validate_args(candidate, shapes.PROPOSE)
         self.assertEqual(pool.validate(candidate["entry"])["domains"], ["engineering", "operations"])
         hook = dict(self.host, channel="claude-code-hook")
         self.assertEqual(pool.dispatch("propose", self.repo, hook, candidate)["status"], "pending")
@@ -1041,10 +1042,10 @@ class PoolTest(unittest.TestCase):
         self.assertEqual(pool.validate(dict(entry(domains=["x" * 40]), status="active",
                                             approved_at="2026-11-28T20:00:00Z",
                                             proposed_at="2026-11-28T19:59:00Z"), stored=True)["domains"], ["x" * 40])
-        schema = mcp.TOOLS["propose"]["inputSchema"]
+        schema = shapes.PROPOSE
         for domains in ("engineering", [1]):
             with self.assertRaisesRegex(ValueError, "domains"):
-                mcp.validate_args({"event_id": "e", "entry": entry(domains=domains)}, schema)
+                shapes.validate_args({"event_id": "e", "entry": entry(domains=domains)}, schema)
         self.assertEqual(pool.validate(entry(domains=["product", "market"]))["domains"], ["product", "market"])
         with self.assertRaisesRegex(ValueError, "cc-"):
             self.host_propose("topic-probe", entry(topic="cc-notes"))
@@ -1445,8 +1446,8 @@ class TrustTest(unittest.TestCase):
         # The MCP schema refuses the fields before the pool sees them.
         for field in ("trust", "disputed", "trust_base"):
             with self.assertRaisesRegex(ValueError, "unknown tool argument"):
-                mcp.validate_args({"event_id": "m", "entry": entry(**{field: "verified"})},
-                                  mcp.TOOLS["propose"]["inputSchema"])
+                shapes.validate_args({"event_id": "m", "entry": entry(**{field: "verified"})},
+                                  shapes.PROPOSE)
 
     def test_basis_is_required_kept_and_gated(self):
         with self.assertRaisesRegex(ValueError, "^missing basis; set it to one of observed, owner-decision"):
@@ -1454,7 +1455,7 @@ class TrustTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown basis"):
             self.act("propose", self.mcp, event_id="odd", entry=entry(basis="fact"))
         with self.assertRaisesRegex(ValueError, "invalid basis"):
-            mcp.validate_args({"event_id": "m", "entry": entry(basis="fact")}, mcp.TOOLS["propose"]["inputSchema"])
+            shapes.validate_args({"event_id": "m", "entry": entry(basis="fact")}, shapes.PROPOSE)
         self.act("propose", self.mcp, event_id="a", entry=entry(basis="inference"))
         # A revision that leaves basis out keeps the stored one and still applies at once.
         reply = self.act("propose", self.mcp, event_id="why",
@@ -1583,9 +1584,9 @@ class TrustTest(unittest.TestCase):
                 self.assertEqual(ids, expected, (action, level))
         with self.assertRaisesRegex(ValueError, "min_trust must be"):
             search.dispatch("search", self.repo, self.owner, {"query": "export", "min_trust": "owner"})
-        mcp.validate_args({"query": "x", "min_trust": "confirmed"}, mcp.TOOLS["search"]["inputSchema"])
+        shapes.validate_args({"query": "x", "min_trust": "confirmed"}, shapes.SEARCH)
         with self.assertRaisesRegex(ValueError, "invalid min_trust"):
-            mcp.validate_args({"query": "x", "min_trust": "owner"}, mcp.TOOLS["search"]["inputSchema"])
+            shapes.validate_args({"query": "x", "min_trust": "owner"}, shapes.SEARCH)
 
     def test_feedback_promotes_after_two_contexts_and_demotes_after_two_errors(self):
         self.act("propose", self.mcp, event_id="a", entry=entry(basis="inference"))

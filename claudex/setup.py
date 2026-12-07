@@ -14,7 +14,8 @@ at the first failure with a plain reason; a later plan and run skips what is alr
 installed machine is the update: the new commit's runtime with the same pool, allowlist and settings.
 
 The skills are every folder directly under agent-skills/ whose name does not start with "_" (claudex-memory and
-claudex-install today; agent-skills/_drafts/ is not installed), each copied to <claude dir>/skills/<name>.
+claudex-install today; agent-skills/_drafts/ is not installed), each copied to <claude dir>/skills/<name> and, for
+other agent tools (decision F, 2026-12-08), to %USERPROFILE%/.agents/skills/<name>; an existing copy is backed up.
 
 adapter-plan/apply must run in the runtime's own interpreter (restore._plan_claude_code), which does not exist when
 the plan is made, so that one step runs as a child of the runtime Python. The child runs only for an install request
@@ -218,6 +219,12 @@ def skill_names(checkout, commit):
     return sorted(names)
 
 
+def agents_dir(env):
+    """Decision F: the shared skills folder other agent tools read, %USERPROFILE%/.agents/skills (HOME elsewhere)."""
+    home = env.get("USERPROFILE") or env.get("HOME")
+    return (Path(home) if home else Path.home()) / ".agents" / "skills"
+
+
 def skill_status(target, files):
     target = Path(target)
     if not target.exists():
@@ -279,19 +286,27 @@ def make_plan(opts, env=None):
     claude_dir = approval.claude_dir(env)
     settings = claude_dir / "settings.json"
     adapter = {"host": "claude-code", "config": _posix(settings), "allowlist": allowlist, "claude": _posix(exe),
-               "distill_mode": "scheduled", "mcp_scope": "user"}
+               "distill_mode": "scheduled"}
     if version:
         adapter["code_version"] = version
     pool_config = Path(pool["path"]) / ".git" / "claudex" / "config.json"
     destinations = [str(settings), str(hooks_json), str(pool_config), str(Path.home() / ".claude.json"),
                     *(str(Path(row["root"]) / "CLAUDE.md") for row in allowlist)]
+    try:
+        # Decision F (2026-12-08): a claudex MCP entry registered for the whole account before is removed by the
+        # adapter step; the summary says so.
+        old_mcp = restore._mcp_entry(Path.home() / ".claude.json", "user", None)
+    except (ValueError, OSError):
+        old_mcp = None
     skills = []
     for name in skill_names(checkout, commit):
-        source, target = f"{SKILLS}/{name}", claude_dir / "skills" / name
+        source = f"{SKILLS}/{name}"
         files = _tree(checkout, commit, source)
         require("SKILL.md" in files, f"這個版本的 {source} 沒有 SKILL.md")
-        skills.append({"name": name, "source": source, "target": str(target), "files": files,
-                       "status": skill_status(target, files)})
+        # Claude Code's copy first; decision F: the same files for other agent tools under ~/.agents/skills.
+        for tool, target in (("claude", claude_dir / "skills" / name), ("agents", agents_dir(env) / name)):
+            skills.append({"name": name, "tool": tool, "source": source, "target": str(target), "files": files,
+                           "status": skill_status(target, files)})
     require(skills, f"這個版本的 {SKILLS} 裡沒有可安裝的 skill")
     folder = root / "scheduled"
     payload = scheduled_settings(preview["interpreter"], hooks_json)
@@ -303,6 +318,7 @@ def make_plan(opts, env=None):
                     "status": "satisfied" if all(r["status"] == "satisfied" for r in preview["items"]) else "ready"},
         "pool": pool,
         "adapter": adapter, "hooks_config": str(hooks_json), "destinations": destinations,
+        "mcp_removal": bool(old_mcp and restore._claudex_launch(old_mcp)),
         "capture": True,
         "skill": {"items": skills, "backup": str(root / "install" / "backups")},
         "scheduled": {"folder": str(folder), "settings": str(folder / ".claude" / "settings.json"),
@@ -352,17 +368,21 @@ def describe(plan):
     else:
         lines.append("- GitHub 同步：先不設定（之後說「同步記憶」再設）")
     guides = "、".join(str(Path(row["root"]) / "CLAUDE.md") for row in adapter["allowlist"])
-    lines.append(f"- Claude Code 接上：在 {Path(adapter['config'])} 加 ClaudeX 掛鉤、寫 {plan['hooks_config']}、"
-                 f"把 ClaudeX 登記給整個帳號，並在 {guides} 加一段 ClaudeX 說明")
+    lines.append(f"- Claude Code 接上：在 {Path(adapter['config'])} 加 ClaudeX 掛鉤和預先允許的 ClaudeX 指令"
+                 f"（查詢、送出、同步等不再跳出詢問；整庫還原仍會問）、寫 {plan['hooks_config']}，"
+                 f"並在 {guides} 加一段 ClaudeX 說明")
+    if plan.get("mcp_removal"):
+        lines.append("- 移除舊的 ClaudeX MCP 登記（決定 F：ClaudeX 改成只用 skill、掛鉤和 Python）")
     folders = "、".join(f"{row['root']}（{row['scope']}）" for row in adapter["allowlist"])
     lines.append(f"- 擷取模式：開始擷取這些專案資料夾的對話：{folders}")
     skill = plan["skill"]
     for item in skill["items"]:
+        where = "（給其他 Agent 工具）" if item.get("tool") == "agents" else ""
         if item["status"] == "satisfied":
-            lines.append(f"- skill {item['name']}：已是最新")
+            lines.append(f"- skill {item['name']}{where}：{item['target']} 已是最新")
         else:
             backup = f"（原有的先備份到 {skill['backup']}）" if item["status"] == "upgrade" else ""
-            lines.append(f"- skill {item['name']}：複製到 {item['target']}{backup}")
+            lines.append(f"- skill {item['name']}{where}：複製到 {item['target']}{backup}")
     lines.append(f"- 排程資料夾：建立 {plan['scheduled']['folder']} 和它的 .claude/settings.json（只允許兩個 ClaudeX 指令）")
     lines.append("原本的設定檔都會先備份。")
     return "\n".join(lines)
@@ -493,7 +513,9 @@ def adapter_step(plan, context):
         bad = [f"{row['id']}：{row.get('reason') or row['status']}" for row in result["items"]
                if row["status"] not in ("installed", "satisfied", "removed")]
         return FAILED, "接上 Claude Code 沒完成：" + "；".join(bad)
-    return OK, f"已接上：掛鉤、MCP（整個帳號）與 {len(plan['adapter']['allowlist'])} 個專案的說明"
+    removed = "、移除舊的 MCP 登記" if any(row["id"].startswith("mcp") and row["status"] == "installed"
+                                       for row in result["items"]) else ""
+    return OK, f"已接上：掛鉤、預先允許的指令{removed}與 {len(plan['adapter']['allowlist'])} 個專案的說明"
 
 
 def _claimed(plan, env=None):
@@ -550,16 +572,21 @@ def _skill(plan, context):
                     f"執行環境裡的 skill 檔案 {item['name']}/{rel} 和版本不符；請重新規劃")
             data[rel] = blob
         todo.append((item, target, data))
-    copied = {item["name"]: _copy_skill(item["name"], target, data, Path(skill["backup"]))
+    copied = {item["target"]: _copy_skill(_label(item), target, data, Path(skill["backup"]))
               for item, target, data in todo}
     reasons = []
     for item in skill["items"]:
-        if item["name"] not in copied:
-            reasons.append(f"{item['name']} 已是最新")
+        if item["target"] not in copied:
+            reasons.append(f"{item['name']} 已是最新" + ("（.agents）" if item.get("tool") == "agents" else ""))
             continue
-        backup = copied[item["name"]]
+        backup = copied[item["target"]]
         reasons.append(f"{item['name']} 已複製到 {item['target']}" + (f"（舊的備份在 {backup}）" if backup else ""))
     return OK, "；".join(reasons)
+
+
+def _label(item):
+    """The backup name of a skill copy: <name> for Claude Code's, agents-<name> for the ~/.agents/skills one."""
+    return ("agents-" if item.get("tool") == "agents" else "") + item["name"]
 
 
 def _copy_skill(name, target, data, backups):

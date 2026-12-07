@@ -60,12 +60,16 @@ def seed(repo):
     return len(entries)
 
 
+CALL_FILE = "claudex-cli.json"
+
+
 def server(pool):
-    """The project MCP server both arms use. -P keeps the task folder off the import path (SEC-1)."""
-    return {"mcpServers": {"claudex-m4": {
+    """The ClaudeX CLI call both arms use (decision F, 2026-12-08: no MCP server); the agent runs command, args, then
+    the action (search, get, propose --file). -P keeps the task folder off the import path (SEC-1)."""
+    return {"claudex-m4": {
         "command": sys.executable,
-        "args": ["-P", "-B", "-m", "claudex", "--repo", str(pool), "--scope", "global", "mcp"],
-        "env": {"PYTHONPATH": str(PRODUCT), "PYTHONUTF8": "1"}}}}
+        "args": ["-P", "-B", "-m", "claudex", "--repo", str(pool), "--scope", "global"],
+        "env": {"PYTHONPATH": str(PRODUCT), "PYTHONUTF8": "1"}}}
 
 
 def brief(pair, task):
@@ -133,8 +137,8 @@ def setup(root):
         folder = task_folder(root, row)
         folder.mkdir(parents=True)
         (folder / "brief.md").write_text(brief(pair, task), encoding="utf-8", newline="\n")
-        (folder / ".mcp.json").write_text(json.dumps(server(pools[row["arm"]]), indent=2) + "\n",
-                                          encoding="utf-8", newline="\n")
+        (folder / CALL_FILE).write_text(json.dumps(server(pools[row["arm"]]), indent=2) + "\n",
+                                        encoding="utf-8", newline="\n")
         if pair["kind"] == "prototype":
             data = {"items": [dict(zip(task["fields"], values)) for values in task["data"]]}
             (folder / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",

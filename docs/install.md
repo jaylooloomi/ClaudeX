@@ -10,17 +10,31 @@
 
 > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
 
-Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install skill](../agent-skills/claudex-install/SKILL.md)：先把 `agent-skills/` 裡可安裝的 skill（claudex-memory、claudex-install）複製到 `%USERPROFILE%\.claude\skills\`（原有的先備份），然後：
+Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install skill](../agent-skills/claudex-install/SKILL.md)：先把 `agent-skills/` 裡可安裝的 skill（claudex-memory、claudex-install）複製到 `%USERPROFILE%\.claude\skills\`，也複製一份到 `%USERPROFILE%\.agents\skills\` 給其他 Agent 工具（原有的先備份），然後：
 
 1. 先問你要自動擷取哪個專案資料夾，以及這是第一台電腦、還是記憶庫已經在 GitHub 上（第二台電腦要先照[第二台電腦](#second-computer)第 2 步設好 `GithubSelfToken` 環境變數）。
 2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/claudex-pool.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
-3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、再從執行環境的版本核對並複製一次 `agent-skills/` 底下每個可安裝的 skill（claudex-memory、claudex-install，`_drafts/` 不裝）到 `%USERPROFILE%\.claude\skills\<名稱>`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
+3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、再從執行環境的版本核對並複製一次 `agent-skills/` 底下每個可安裝的 skill（claudex-memory、claudex-install，`_drafts/` 不裝）到 `%USERPROFILE%\.claude\skills\<名稱>` 和 `%USERPROFILE%\.agents\skills\<名稱>`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、[預先允許的 ClaudeX 指令](#agent-permissions)、專案 `CLAUDE.md`；以前登記過的 ClaudeX MCP 會一併移除）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
 4. Claude 用排程任務工具建立「ClaudeX 排程提煉」並執行一次（提示與[排程任務](scheduled-distill.md#排程任務)相同，路徑已代入）。
 5. 請你在專案資料夾開一個新對話說一句話，Claude 跑 `hook-status` 確認掛鉤有觸發。
 
 **更新**：說「更新 ClaudeX」（claudex-install skill 會接手）。Claude 先 `git pull` 並重裝 skill，再跑一次 `install.py plan`（不帶 `--project` 就沿用已裝的專案清單與記憶庫），你同意一次即可；執行環境換成新版本，其他設定不變。
 
 一句話安裝做的事和下面的手動步驟相同（只是直接切到擷取模式，不先停在探測模式）；下面保留作為參考與排錯用。
+
+<a id="decision-f"></a>
+
+**2026-12-08 起（[擁有者決定 F](owner-decisions-2026-12-08.md)）**：ClaudeX 不再有 MCP 伺服器，只用 skill、掛鉤和 Python 指令。完整的 MCP 程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`。在已裝過的電腦上更新時，計畫會列出「移除舊的 ClaudeX MCP 登記」，跟其他項目同一次同意。
+
+<a id="agent-permissions"></a>
+
+**預先允許的 Agent 指令**：安裝時在 `%USERPROFILE%\.claude\settings.json` 的 `permissions.allow` 加上 ClaudeX 自己的幾條規則，格式是 `Bash('<執行環境的 python>' -I -m claudex --repo '<記憶庫>' <動作>:*)`，所以 Claude 查詢、送出、同步、停用、撤銷時不會每次跳出權限詢問。允許的動作和理由見[還原與宿主接入](restore.md#agent-permissions)；整庫還原 `revert` 刻意不在裡面，Claude Code 仍會先問你。你原有的允許規則不動；移除掛鉤時這些規則一併移除。
+
+<a id="auto-recall"></a>
+
+**自動帶入記憶**：擷取模式下，你每送出一則訊息，掛鉤會用那則訊息查記憶庫，把最相關的 3 筆（ID、標題、信任層級、一行內容）交給 Claude 當參考；同一個對話不重複帶同一筆。允許清單以外的資料夾只帶 `global` 的經驗。要調整或關掉，請 Claude 說明 `%USERPROFILE%\.claudex\claude-code\hooks.json` 的 `"recall"`：預設 `{"limit": 3, "max_chars": 1200}`，`{"off": true}` 關閉。查詢超過時間或出錯時這則訊息就不帶，不影響其他功能。
+
+**JSON 一律用檔案**（Windows 規則）：Claude 在 Windows 上把 JSON 參數用 Write 工具寫成 UTF-8 檔，再用 `--file <路徑>` 傳入；下面有些例子為了好讀寫成 `--json '…'`，Claude 執行時照 claudex-memory skill 改用檔案。
 
 ## 手動步驟（參考）
 
@@ -62,7 +76,7 @@ cd D:/ClaudeX && python -m claudex --version
 
 ## 2. 建立執行環境
 
-hooks 與 MCP 由一份固定版本的程式快照執行，不直接用你 clone 的資料夾，之後 `git pull` 不會影響已安裝的版本。
+hooks 與 ClaudeX 指令由一份固定版本的程式快照執行，不直接用你 clone 的資料夾，之後 `git pull` 不會影響已安裝的版本。
 
 你會看到：Claude 說明要把執行環境裝到 `%USERPROFILE%\.claudex`，給一個代碼；你打「同意 代碼」，它安裝並回報。
 
@@ -107,7 +121,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 
 ## 5. 接上 Claude Code
 
-你會看到：Claude 說明要在你的 Claude Code 設定加上 ClaudeX 的掛鉤、在專案說明加一段、登記 ClaudeX 的連線，給一個代碼；你打「同意 代碼」。
+你會看到：Claude 說明要在你的 Claude Code 設定加上 ClaudeX 的掛鉤和預先允許的 ClaudeX 指令、在專案說明加一段，給一個代碼；你打「同意 代碼」。
 
 先找 Claude app 內建的 Claude Code 路徑與版本：
 
@@ -124,15 +138,14 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
   "allowlist": [{"root": "D:/projects/my-app", "scope": "project:my-app"}],
   "claude": "C:/Users/<你的帳號>/AppData/Local/Claude-Data/claude_<…>/claude-code/<版本>/<build>/claude.exe",
   "code_version": "<版本>",
-  "distill_mode": "scheduled",
-  "mcp_scope": "user"
+  "distill_mode": "scheduled"
 }
 ```
 
-- `config` 是 Claude Code 的使用者設定檔，hooks 會加在這裡；檔案不存在時會建立。
-- `claude` 只用來執行 `claude mcp add-json` 登記 ClaudeX 的 MCP，`hooks.json` 不會釘住它，hooks 與 MCP 照常運作。但之後每次重跑 `adapter-plan`／`adapter-apply`（加專案、改模式、移除）都需要這個檔案還在；Claude app 更新後舊版資料夾可能被刪，屆時先用 `hosts` 查新路徑，把 `claude` 和 `code_version` 一起換掉。
+- `config` 是 Claude Code 的使用者設定檔，hooks 和[預先允許的 ClaudeX 指令](#agent-permissions)會加在這裡；檔案不存在時會建立。
+- `claude` 只在要移除以前登記的 ClaudeX MCP 時用來執行 `claude mcp remove`（決定 F），`hooks.json` 不會釘住它。但之後每次重跑 `adapter-plan`／`adapter-apply`（加專案、改模式、移除）都需要這個檔案還在；Claude app 更新後舊版資料夾可能被刪，屆時先用 `hosts` 查新路徑，把 `claude` 和 `code_version` 一起換掉。
 - `distill_mode` 一定要寫 `scheduled`：提煉交給 Claude app 的排程任務（第 7 步），不需要另外登入。
-- `mcp_scope` 用 `user`（預設）：MCP 登記給整個帳號，任何資料夾、任何對話都能查詢與送出 `global` 經驗；自動擷取仍只在允許清單的專案。以前用 `local` 裝過的，改成 `user` 重跑時，計畫會一併移除舊的專案本機登記。
+- 不要再寫 `mcp_scope`：決定 F 移除了 MCP，`adapter-plan` 看到它會拒絕。以前登記過的 ClaudeX MCP（整個帳號的或專案本機的），計畫會列成 `action: remove` 的項目一併移除。
 
 產生計畫：
 
@@ -140,7 +153,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 "$PY" -I -m claudex --repo D:/claudex-pool adapter-plan --file D:/claudex-install/claude-code.json
 ```
 
-核對輸出：`settings` 是 `settings.json`、`hooks_config` 在 `%USERPROFILE%\.claudex\claude-code\` 底下、`items` 裡有 `mcp:project:<名稱>` 項目且它的 `cwd` 是專案資料夾、`ok` 為 `true`。`items` 還會有 `hooks-json`、`hooks`、`guide:project:<名稱>`，以及寫入記憶庫 `.git\claudex\config.json` 的 `inbox-scopes`（讓記憶庫接受這個專案範圍的候選）。把輸出的 `plan_id` 加進同一份 JSON（`"plan_id": "…"`），再請擁有者同意套用（`owner-plan` 會先重跑一次 `adapter-plan`，計畫變了就先拒絕）：
+核對輸出：`settings` 是 `settings.json`、`hooks_config` 在 `%USERPROFILE%\.claudex\claude-code\` 底下、`permissions` 列出預先允許的規則、`ok` 為 `true`。`items` 會有 `hooks-json`、`hooks`（含 `permissions`）、`guide:project:<名稱>`，以及寫入記憶庫 `.git\claudex\config.json` 的 `inbox-scopes`（讓記憶庫接受這個專案範圍的候選）。把輸出的 `plan_id` 加進同一份 JSON（`"plan_id": "…"`），再請擁有者同意套用（`owner-plan` 會先重跑一次 `adapter-plan`，計畫變了就先拒絕）：
 
 ```bash
 "$PY" -I -m claudex --repo D:/claudex-pool owner-plan --json '{"action":"adapter-apply","file":"D:/claudex-install/claude-code.json"}'
@@ -149,11 +162,11 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 
 套用後會有這些變化：
 
-- `settings.json` 多了五組 ClaudeX hooks。
+- `settings.json` 多了五組 ClaudeX hooks，和 `permissions.allow` 裡預先允許的 ClaudeX 指令。
 - 專案的 `CLAUDE.md` 多了一段 ClaudeX 說明。
-- 專案登記了 `claudex` MCP。
+- 以前登記過的 `claudex` MCP 移除了（有的話）。
 - 記憶庫的 `.git\claudex\config.json` 加入這個專案範圍。
-- `%USERPROFILE%\.claudex\claude-code\hooks.json` 建立，`mode` 為 `probe`。
+- `%USERPROFILE%\.claudex\claude-code\hooks.json` 建立，`mode` 為 `probe`，`agent_call` 是 Claude 執行 ClaudeX 指令要用的開頭，`recall` 是[自動帶入記憶](#auto-recall)的設定。
 
 原本的設定都會先備份，其他內容逐位元組保留。
 
@@ -202,7 +215,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 | `events` | 最近的會話有 `SessionStart`、`UserPromptSubmit`、`Stop`，`status` 為 `ok` |
 | `version.mismatch` | `false`；之後 Claude app 更新會變成 `true`，只是提醒，仍會擷取 |
 
-全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），用一句話安裝時 claudex-memory 和 claudex-install 兩個 skill 已經一起裝好；手動安裝時再照 README 裝上 [skill](../README.md#skill)。ClaudeX 的 MCP 預設登記給整個帳號（`mcp_scope: "user"`），裝好後任何資料夾、任何對話都能查詢與沉澱 `global` 經驗；自動擷取仍只在允許清單的專案。
+全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），用一句話安裝時 claudex-memory 和 claudex-install 兩個 skill 已經一起裝好；手動安裝時再照 README 裝上 [skill](../README.md#skill)。裝好後任何資料夾、任何對話都能透過 claudex-memory skill 查詢與沉澱 `global` 經驗，掛鉤也會[自動帶入](#auto-recall)相關的記憶；專案範圍和自動擷取只在允許清單的專案。
 
 <a id="second-computer"></a>
 
@@ -241,7 +254,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 
    `health` 要是 `healthy`，`sync` 的 `status` 要是 `synchronized`；`status` 的 `remote` 要有 `"token_env": "GithubSelfToken"` 和 `"token_env_set": true`。出現「環境變數 GithubSelfToken 未設定或是空的」表示這個程序看不到變數：請擁有者確認是「使用者」變數，並完全關掉 Claude app 再打開。
 4. **接上 Claude Code、探測與擷取、排程提煉、最後檢查**：照第 4 到第 8 步，`--repo` 一律用 `D:/claudex-pool`。這台電腦的允許清單可以和第一台不同。
-5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。背景推送的程序（hooks 的 worker 和 MCP 啟動的 `sync-due`）只會多拿到 `token_env` 指定的那一個變數，交給蒸餾用 `claude -p` 的環境不會有它。`hook-status` 的 `push.error` 出現 `token-env` 時，表示 Claude app 是在設定變數之前開的：完全關掉 Claude app 再打開即可。
+5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。背景推送的程序（hooks 的 worker 和 Agent 執行的 `sync-due`）只會多拿到 `token_env` 指定的那一個變數，交給蒸餾用 `claude -p` 的環境不會有它。`hook-status` 的 `push.error` 出現 `token-env` 時，表示 Claude app 是在設定變數之前開的：完全關掉 Claude app 再打開即可。
 
 已經用 credential manager 登入的電腦也可以改用環境變數：你照上面第 2 步設好變數，跟 Claude 說「推送改用 token 登入」；它用 `remote-preview` 加 `"token_env": "GithubSelfToken"` 預覽，再用 `owner-plan` 說明 `remote-set` 並給代碼，你打「同意 代碼」後它執行（見 claudex-memory skill 的 sync.md 第 5 節）。
 
@@ -252,7 +265,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 - **加入或移除專案**：說「把 D:\projects\xxx 加進 ClaudeX 的擷取清單」。Claude 改 `claude-code.json` 的 `allowlist`，重跑第 5 步的 `adapter-plan`，再請你同意 `adapter-apply`。
 - **更新 ClaudeX**：說「更新 ClaudeX」。建議照[一句話安裝](#one-step-install)：Claude `git pull` 後重跑 `install.py plan`，你同意一次。手動時，Claude 在 `D:/ClaudeX` 執行 `git pull`，用新的 commit 重跑第 2 步（`runtime-plan` 後請你同意 `runtime-apply`；這時執行環境已存在，但仍照第 2 步用 clone 資料夾的系統 Python 規劃與套用）。已安裝的 hooks 會改用新的快照。
 - **Claude app 更新後**：`version.mismatch` 變成 `true` 時，Claude 用 `hosts` 查新版本，把 `claude` 路徑和 `code_version` 都換掉，重跑第 5 步並請你同意。
-- **移除**：說「移除 ClaudeX 的掛鉤」。Claude 在 `claude-code.json` 加 `"remove": true`，跑 `adapter-plan`，再請你同意 `adapter-apply`；hooks、專案說明與 MCP 會移除，`settings.json` 恢復原狀；記憶庫不受影響。`hooks.json` 與 `%USERPROFILE%\.claudex` 會保留，排程任務要另外在 Claude app 刪除。安裝前沒有 `settings.json` 時，移除後會留下只剩原內容的檔案。
+- **移除**：說「移除 ClaudeX 的掛鉤」。Claude 在 `claude-code.json` 加 `"remove": true`，跑 `adapter-plan`，再請你同意 `adapter-apply`；hooks、預先允許的 ClaudeX 指令與專案說明會移除，`settings.json` 恢復原狀；記憶庫不受影響。`hooks.json` 與 `%USERPROFILE%\.claudex` 會保留，排程任務要另外在 Claude app 刪除。安裝前沒有 `settings.json` 時，移除後會留下只剩原內容的檔案。
 
 Claude 回報「找不到這個對話的紀錄檔」（transcript cannot be found）時，在這台電腦 Claude app 的 Code 分頁開一個新對話，再說一次要做的事；仍然不行時 Claude 會照實說明，不會自己繞過防護。
 

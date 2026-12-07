@@ -133,8 +133,8 @@ def spawn(config_path):
 
 
 def spawn_push(repo, runtime_dir=None):
-    """Owner decision E: start a detached, windowless `claudex --repo <pool> sync-due`, so a request (an MCP
-    propose) never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
+    """Owner decision E: start a detached, windowless `claudex --repo <pool> sync-due`, so a request
+    never waits on the network or pushes inside its own lock. True when started, False when it cannot."""
     try:
         exe = (Path(runtime_dir) / "Scripts" / "pythonw.exe" if runtime_dir
                else Path(sys.executable).with_name("pythonw.exe"))
@@ -1249,7 +1249,8 @@ def hook_status(config_path, now=None):
         state = row.get("state") if isinstance(row, dict) and isinstance(row.get("state"), str) else "unknown"
         ledger_states[state.partition(":")[0]] = ledger_states.get(state.partition(":")[0], 0) + 1
     report = {
-        "config": {"path": str(config_path), **{k: config.get(k) for k in ("mode", "verified_version", "mcp_scope")},
+        "config": {"path": str(config_path),
+                   **{k: config.get(k) for k in ("mode", "verified_version", "agent_call", "recall")},
                    "headless_human": config.get("headless_human") is True, "candidate_scope": candidate_scope(config)},
         "allowlist": config.get("allowlist", []),
         "runtime": {"path": runtime, "receipt": bool(runtime) and (Path(runtime) / "claudex-runtime.json").is_file()},

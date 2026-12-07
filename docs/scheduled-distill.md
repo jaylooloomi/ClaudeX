@@ -15,7 +15,7 @@
 
 ## 設定
 
-以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`，在輸入 JSON 加上 `"distill_mode": "scheduled"`（見[環境還原](restore.md#distiller)）。`hooks.json` 的 `distiller` 會寫成 `{"mode": "scheduled"}`，不再釘選 claude 執行檔；給了 `claude` 時仍用它登記 MCP。之後省略 `distill_mode` 會保留已存的模式；改回 `"claude-p"` 會重新釘選給定的 claude。排程模式下 `distiller-login` 與 `distiller-check` 會拒絕執行，因為不需要。
+以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`，在輸入 JSON 加上 `"distill_mode": "scheduled"`（見[環境還原](restore.md#distiller)）。`hooks.json` 的 `distiller` 會寫成 `{"mode": "scheduled"}`，不再釘選 claude 執行檔；給了 `claude` 時只用它移除以前登記的 ClaudeX MCP（[擁有者決定 F](owner-decisions-2026-12-08.md)）。之後省略 `distill_mode` 會保留已存的模式；改回 `"claude-p"` 會重新釘選給定的 claude。排程模式下 `distiller-login` 與 `distiller-check` 會拒絕執行，因為不需要。
 
 <a id="commands"></a>
 
@@ -41,7 +41,7 @@
 
 ## 排程任務
 
-在 Claude app 建立排程任務（例如每小時一次），工作資料夾選在所有允許清單根目錄之外（例如 `<root>/scheduled`，先建立空資料夾）。這樣 ClaudeX 的 hooks 在這個會話中無聲結束，不會擷取排程會話自己的對話，ClaudeX MCP 也回覆「未啟用」。
+在 Claude app 建立排程任務（例如每小時一次），工作資料夾選在所有允許清單根目錄之外（例如 `<root>/scheduled`，先建立空資料夾）。這樣 ClaudeX 的 hooks 在這個會話中無聲結束，不會擷取排程會話自己的對話，也不會自動帶入記憶。
 
 這個排程任務在 Claude app 的 Code 分頁建立，不是 Dispatch 排程：Claude Dispatch 正分批停用（support.claude.com 文章 13947068），公告列出會停止的是在 Dispatch 建立、留在本機的排程，並說明 Claude Code Remote Control 不受影響。
 

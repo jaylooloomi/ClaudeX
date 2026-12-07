@@ -213,7 +213,7 @@ class ApprovalTest(unittest.TestCase):
 
     def test_only_allowlisted_actions_are_planned(self):
         for action, words in (("approve", "decide"), ("review", "decide"), ("confirm", "decide"),
-                              ("return", "decide"), ("reject", "decide"), ("propose", "MCP propose"),
+                              ("return", "decide"), ("reject", "decide"), ("propose", "propose --file"),
                               ("distiller-login", "cannot be approved"), ("sync", "cannot be approved"),
                               ("owner-run", "cannot be approved"), (None, "cannot be approved")):
             with self.subTest(action=action):

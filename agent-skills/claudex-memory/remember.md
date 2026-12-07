@@ -34,9 +34,9 @@
 
 ## 3. 送出
 
-先查一次有沒有已經記過：用 MCP `search`（或 [recall.md](recall.md) 的 CLI 備援）找同主題的條目。已經有一樣的就不送，告訴使用者「已經記過了」附條目 ID；有相近但要修正的，照下面「修正一條既有記憶」做。
+先查一次有沒有已經記過：照 [recall.md](recall.md) 第 1 節用 `search` 找同主題的條目。已經有一樣的就不送，告訴使用者「已經記過了」附條目 ID；有相近但要修正的，照下面「修正一條既有記憶」做。
 
-然後在聊天裡每筆列一行標題，呼叫 MCP 工具 `propose`：
+然後在聊天裡每筆列一行標題，每筆用 Write 工具寫成一個 UTF-8 檔 `D:/claudex-install/propose-<event_id>.json`（決定 F：寫入只有 `propose --file`，一次一筆），內容像這樣：
 
 ```json
 {
@@ -63,11 +63,20 @@
 }
 ```
 
+再自己執行（開頭照 SKILL.md「執行方式」的 `config.agent_call.repo`；範圍照 SKILL.md 的「必帶範圍」填齊）：
+
+```bash
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' propose --scope global --scope project:<名稱> --file 'D:/claudex-install/propose-remember-20261206-windows-paths.json'
+```
+
+不在允許清單的資料夾只帶 `--scope global`，`entry.scope` 也只能是 `global`。
+
 - 最外層只有 `event_id`、`intent`、`ambiguous`（選填）、`base`（選填）、`entry`。
 - `entry` 必填 11 欄：`id`、`topic`、`type`、`scope`、`title`、`body`、`source_ref`、`why`、`applies`、`excludes`（可以是空字串）、`evidence`。新條目另外要 `background`（一開始在什麼情況下學到）和 `purpose`（遵守它要達成什麼），用自己的話寫，換個專案也看得懂；缺了會回 `missing background`／`missing purpose`。新條目也要 `basis`（依據）：`observed`（這次真的成功或失敗，有證據）、`owner-decision`（擁有者明確說的偏好或規則）、`inference`（你的歸納或推測）、`hypothesis`（待驗證）、`external-method`（外部方法，尚未實踐）；不確定就用 `inference`，不要為了提高可信度寫成別的。缺了會回 `missing basis`。選填：`domains`、`tags`、`links`、`status`、`method`、`code_ref`、`source_kind`、`supersedes`、`derived_from`（合併出來的原則或流程，列出根據的條目 ID）、`refs`（專案權威文件；`project-context`、`progress` 必填，見第 2 節）。`context`（這條依賴的工作情境，只寫真的有依賴的欄位：`stack`、`language`、`os`、`project_kind`、`task_kind`，每欄是標籤清單，例如 `{"stack": ["pytest"]}`；別的情境查詢時會排除它）。`tags` 請同時寫中英關鍵詞（例如 `["lockfile", "鎖定檔"]`），換語言或換說法也查得到。
 - 你送出、直接生效的條目一律是暫定（`provisional`），不論 `basis` 寫什麼；只有擁有者核准或確認才是 `confirmed`，只有實際使用的回饋才會升 `verified`（[docs/pool.md#trust](../../docs/pool.md#trust)）。不要為了讓條目看起來可靠而改寫 `basis`。
 - 修正既有條目時保留原本的 `background`、`purpose`、`derived_from`，不要刪；舊條目沒有這兩欄時順手補上。
 - `event_id` 依內容固定（例如 `remember-<日期>-<id>`），重送時沿用同一個，不會重複進待審。
+- `entry` 加 `"source_kind": "agent"`。檔案裡多一個不認得的欄位（例如 `reviews`、`channel`）整筆會被拒（`unknown tool argument`）。
 - 修正一條既有記憶：先用 `get` 讀到它，沿用同一個 `id`，加上 `"base": "<get 回傳的完整 40 碼 commit>"`。
 - 會被拒絕：`event_id` 用 `cc-`、`ib-`、`undo-` 開頭（保留給其他通道）；`topic` 以 `cc-` 開頭；`source_ref` 以 `claude-code:` 開頭；`tags` 含 `claude-code` 或 `auto-capture`；內容有 email、密鑰、零寬字元或控制字元。
 - 回 `"status": "duplicate"`：記憶裡已經有一樣的內容，告訴使用者「已經記過了」並附 `duplicate_of`。
@@ -101,7 +110,7 @@
    回傳的 `next_offset` 不是 `null` 就還有下一頁，用它當下一次的 `--offset`。對話很長（上千則）時不必全讀：先讀開頭兩三頁了解目標，再用負數 `--offset -80` 讀最後 80 則看結論和最後狀態，中間只在需要時挑著讀。工具輸出不會出現，只有雙方的文字和「[用了工具 X]」；看起來像密鑰的字串已遮成「[已遮蔽]」。
 
 3. **提煉**：照第 2 節（含沉澱邊界），從整段對話挑出**之後還用得到**的知識，通常 2–5 筆：踩過的雷與失敗（lesson）、做法（method）、做過的決定和理由（decision）、使用者的偏好或規則（preference、collaboration-rule）。只是那個專案的進度不要記（專案自己的文件才是權威）；對話裡讀過的文章或資料摘要也不記。
-   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍；在允許清單以外的資料夾只能送 `global`。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：`scope` 寫 `project:<那個專案名>`，照第 6 節用 `import` 送出，指令裡多帶 `--scope project:<那個專案名>`。告訴使用者「這幾筆屬於 X 專案，只在 X 專案查得到」。
+   - `scope`：你現在這個會話只能送 `global` 和這個專案的範圍；在允許清單以外的資料夾只能送 `global`。舊對話若是**別的專案**，通用的經驗照第 2 節用 `global`；不確定是否每個專案都適用時仍用 `global`，把 `applies`／`excludes` 寫窄一點。只屬於那個專案的知識不要硬塞進這個專案：那個專案在允許清單內（`hook-status` 的 `allowlist[].scope`）時，`scope` 寫 `project:<那個專案名>`，照第 3 節送出，指令裡多帶 `--scope project:<那個專案名>`，並告訴使用者「這幾筆屬於 X 專案，只在 X 專案查得到」。不在允許清單內的專案範圍你送不了（回 `not open to the agent`）：改寫成通用的 `global` 經驗，或照實告訴使用者這幾筆要等那個專案加入允許清單。
    - `source_ref` 寫 `session-<檔名前 8 碼>-<那段對話的日期，即 list 的 modified>`，例如 `session-c7a2a9a1-2026-12-04`（`event_id` 裡的日期則用今天）；`evidence` 寫對話裡的實際證據（例如「測試 518 個通過」「改用 X 後錯誤消失」），推論要標明是推論。
    - `entry.source_kind` 用 `agent`。
 
@@ -109,17 +118,9 @@
 
 使用者給的是一個檔案路徑（匯出檔、筆記）而不是對話視窗時，直接用 Read 分段讀那個檔案，其餘相同。不要用 CLI 的 `distill`，那是擁有者動作。
 
-## 6. 沒有 `propose` 可用時
+## 6. 送不出去時
 
-MCP 回 `NOT_ENABLED`（無法讀取 ClaudeX 設定）、要送的範圍這個資料夾送不了（例如在允許清單以外送專案範圍）、MCP 是唯讀（工具清單裡沒有 `propose`，例如 Codex 唯讀接入），或根本沒有 ClaudeX MCP 時，不要叫使用者換地方重說，也不要交給擁有者：你自己用 CLI 的 `import` 送出。能用 MCP `propose` 時仍先用 MCP。
-
-1. 把 `{"proposals": [ … ]}` 用 Write 工具寫成 UTF-8 的 `D:/claudex-install/import-<日期>-<主題或對話檔名前 8 碼>.json`（不要覆蓋已存在的檔案，那可能是還沒匯入的另一批）。陣列的每個元素就是上面 `propose` 的整個參數物件（`event_id`、`intent`、`ambiguous`、`entry`），`entry` 裡加 `"source_kind": "agent"`。`scope` 用 `global`，或這筆所屬專案的 `project:<名稱>`。同一個 `event_id` 重送不會重複。
-2. 在聊天列出每筆標題，然後自己執行（範圍照 SKILL.md 的「必帶範圍」填齊，送別的專案範圍時也帶上它）：
-
-   ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --scope global --scope project:<名稱> import --file D:/claudex-install/import-<日期>-<主題>.json
-   ```
-
-   應該會看到：`"ok": true`，`results` 每筆是 `approved`、`pending`（附 `gates` 或 `incomplete`）或 `duplicate`。這些寫入記成 `agent-cli` 通道，審查關卡照常：像指令或密鑰的內容會停在待審。
-3. 回 `"ok": false` 時，逐筆看 `results[].error` 照實說明，修好後用新的 `event_id` 再送那幾筆。
-4. 依 `results` 照第 4 節回報；`hook-status` 的 `auto_applied.total` 會增加，待審的筆數在 `pending.gated`。
+- 回 `not open to the agent`：那個範圍不是 `global`，也不在允許清單內。改用 `global`（把 `applies`／`excludes` 寫窄一點）再送；不要叫使用者換地方重說，也不要交給擁有者。
+- 回 `is refused inside Claude Code`：你用了擁有者的動作（例如 `import`）。改用第 3 節的 `propose --file`，一次一筆。
+- 回「無法讀取 ClaudeX 設定」或記憶庫不在：照實說「這次沒有存進記憶」，不要說成已保存。
+- 回 `"ok": false` 或其他錯誤：照錯誤原文說明，修好後用新的 `event_id` 再送那一筆。

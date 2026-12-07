@@ -40,8 +40,8 @@ HOOK = {"actor": "host", "channel": "claude-code-hook", "scopes": ["project:" + 
 SESSION = "6f0a1b2c-1d2e-4f50-8a9b-0c1d2e3f4a5b"
 ROOT = "C:/goal-acceptance/demo"
 COUNT = itertools.count(1)
-NOTICE = ("synthetic: simulated transcripts, a deterministic fake distiller, a simulated owner and a second MCP "
-          "process on a disposable pool; not real-host, not a real-person test, not v1 completion")
+NOTICE = ("synthetic: simulated transcripts, a deterministic fake distiller, a simulated owner and a second CLI "
+          "agent process on a disposable pool; not real-host, not a real-person test, not v1 completion")
 
 
 def forbidden(folder):
@@ -334,7 +334,7 @@ def g04(repo):
         entry=entry("csv-article-summary", title="Summary of an article on CSV dialects",
                     body="The article explains RFC 4180 and common dialects.", basis="inference"))
     leaked = stored(repo, "csv-article-summary")
-    case.row["known_limit"] = ("A pure summary proposed directly through MCP/CLI is not refused by code; it is stored "
+    case.row["known_limit"] = ("A pure summary proposed directly through the CLI is not refused by code; it is stored "
                                "as provisional inference (left out of min_trust lookups). Refusal relies on the "
                                "distiller prompt and remember.md." if leaked else None)
     case.check("a directly proposed summary at least stays provisional",
@@ -344,29 +344,27 @@ def g04(repo):
                        partial=leaked is not None)
 
 
-def mcp_session(repo, env, calls):
-    """One MCP stdio server process, as a separate agent session would start it; returns the tool results."""
-    frames = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "goal-agent", "version": "1"}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"}]
-    frames += [{"jsonrpc": "2.0", "id": n + 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
-               for n, (name, args) in enumerate(calls)]
-    command = [sys.executable, "-P", "-B", "-m", "claudex", "--repo", str(repo)]
-    for scope in SCOPES:
-        command += ["--scope", scope]
-    result = subprocess.run(command + ["mcp"], input="".join(json.dumps(f) + "\n" for f in frames),
-                            capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(repo.parent),
-                            timeout=120)
-    replies = {r["id"]: r for r in map(json.loads, result.stdout.splitlines()) if "id" in r}
-    out = []
-    for n in range(len(calls)):
-        reply = replies.get(n + 2, {}).get("result", {})
-        text = reply.get("content", [{}])[0].get("text", "{}")
-        try:
-            out.append((reply.get("isError", False), json.loads(text)))
-        except ValueError:
-            out.append((True, text))
-    return out, replies.get(1, {}).get("result", {})
+def agent_cli(repo, env, action, args):
+    """One ClaudeX CLI process as a separate agent session inside Claude Code runs it (decision F, 2026-12-08: the
+    MCP server was removed): CLAUDECODE set, so the call takes the agent-cli channel and its scope check; the JSON goes
+    in through a UTF-8 file with --file. Returns (failed, parsed output or error text)."""
+    folder = Path(tempfile.mkdtemp(prefix="goal-agent-"))
+    try:
+        request = folder / "args.json"
+        request.write_text(json.dumps(args, ensure_ascii=False), encoding="utf-8")
+        command = [sys.executable, "-P", "-B", "-m", "claudex", "--repo", str(repo), action]
+        for scope in SCOPES:
+            command += ["--scope", scope]
+        result = subprocess.run(command + ["--file", str(request)], capture_output=True, text=True, encoding="utf-8",
+                                env=dict(env, CLAUDECODE="1"), cwd=str(repo.parent), timeout=120)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if result.returncode:
+        return True, result.stderr.strip()
+    try:
+        return False, json.loads(result.stdout)
+    except ValueError:
+        return True, result.stdout
 
 
 def g05(repo, env):
@@ -376,22 +374,25 @@ def g05(repo, env):
                    why="Without BOM Excel showed the Chinese headers as garbage in a real export.",
                    applies="CSV files opened in Excel", tags=["csv encoding", "編碼", "excel"],
                    evidence="the owner saw garbled headers; utf-8-sig fixed them", basis="observed")
-    [(error, first)], _ = mcp_session(repo, env, [("propose", {"event_id": "g05-a", "entry": lesson})])
-    case.check("agent A sediments through its own MCP session", not error and first["data"]["status"] == "approved",
-               first)
-    calls = [("search", {"query": "匯出給 Excel 的 CSV 中文變亂碼怎麼辦", "task": "export a report for Excel"}),
-             ("get", {"id": "utf8-bom-export", "task": "export a report for Excel"})]
-    (found, got), init = mcp_session(repo, env, calls)
-    ids = [r["id"] for r in found[1].get("data", {}).get("results", [])] if not found[0] else []
+    # The adapter opens the allowlisted project's scope to agents (the pool's inbox scopes); a CLI agent may use no other.
+    repository.write_config(repo, dict(repository.read_config(repo), inbox_scopes=SCOPES))
+    error, first = agent_cli(repo, env, "propose", {"event_id": "g05-a", "entry": lesson})
+    case.check("agent A sediments through its own CLI process (agent-cli)",
+               not error and first.get("status") == "approved", first)
+    found = agent_cli(repo, env, "search", {"query": "匯出給 Excel 的 CSV 中文變亂碼怎麼辦", "task": "export a report for Excel"})
+    got = agent_cli(repo, env, "get", {"id": "utf8-bom-export", "task": "export a report for Excel"})
+    ids = [r["id"] for r in found[1].get("results", [])] if not found[0] else []
     case.check("agent B, a new process, finds it with a reworded Chinese query", ids[:1] == ["utf8-bom-export"], ids)
-    body = got[1].get("data", {}).get("entry", {}) if not got[0] else {}
+    body = got[1].get("entry", {}) if not got[0] else {}
     case.check("agent B reads the rule with its why, basis and trust",
                body.get("why", "").startswith("Without BOM") and body.get("basis") == "observed"
                and body.get("trust") == "provisional", {k: body.get(k) for k in ("basis", "trust")})
-    instructions = init.get("instructions", "")
-    case.check("the server tells agent B how to treat trust levels", "provisional" in instructions)
+    # Decision F: the trust rules live in the claudex-memory skill (the MCP server's instructions are gone).
+    recall = (PRODUCT / "agent-skills" / "claudex-memory" / "recall.md").read_text(encoding="utf-8")
+    case.check("the claudex-memory skill tells agent B how to treat trust levels", "provisional" in recall)
     case.row["reteach_count"] = 0 if ids[:1] == ["utf8-bom-export"] else None
-    return case.finish("Synthetic second MCP client only; real hosts (Code tab, Codex) are real-host work.")
+    return case.finish("Synthetic second CLI agent only (the MCP sub-check was removed by decision F); real "
+                       "hosts (Code tab, Codex) are real-host work.")
 
 
 def g06(repo):

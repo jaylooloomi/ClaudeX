@@ -1,6 +1,6 @@
 # ClaudeX 的 Agent skills
 
-這個資料夾集中管理本專案給 Agent（Claude Code）用的 skill。`agent-skills/` 底下每個名稱**不以 `_` 開頭**的資料夾都是可安裝的 skill：一句話安裝（[claudex-install](claudex-install/SKILL.md) 第 0 步）和 `install.py run`（`claudex/setup.py`）都會把它們逐一複製到 `%USERPROFILE%\.claude\skills\<名稱>`，原有的先備份到 `%USERPROFILE%\.claudex\install\backups`。`_drafts/` 是草稿，不會安裝。
+這個資料夾集中管理本專案給 Agent（Claude Code）用的 skill。`agent-skills/` 底下每個名稱**不以 `_` 開頭**的資料夾都是可安裝的 skill：一句話安裝（[claudex-install](claudex-install/SKILL.md) 第 0 步）和 `install.py run`（`claudex/setup.py`）都會把它們逐一複製到 `%USERPROFILE%\.claude\skills\<名稱>`，也複製一份到 `%USERPROFILE%\.agents\skills\<名稱>` 給其他 Agent 工具（決定 F），原有的先備份到 `%USERPROFILE%\.claudex\install\backups`。`_drafts/` 是草稿，不會安裝。
 
 | skill | 用途 | 會安裝 | 入口 |
 | --- | --- | --- | --- |
@@ -12,15 +12,18 @@
 
 新增 skill：在這裡建一個資料夾，放有 frontmatter（`name` 與資料夾同名、`description`）的 `SKILL.md`；下次安裝或更新就會一起裝上，`tests/test_agent_skills.py` 會檢查它。
 
+## 規則只有一份（決定 F，2026-12-08）
+
+[claudex-memory](claudex-memory/SKILL.md) 是 ClaudeX 給 Agent 的**唯一規則來源**：怎麼查、怎麼看信任層級（[recall.md](claudex-memory/recall.md)）、怎麼寫入（`propose --file`）、哪些動作可以自己跑。ClaudeX 的 MCP 伺服器已移除，完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`。**將來若再提供 MCP，它必須呼叫同樣的 Python 動作（`claudex/cli.py` 的 `dispatch`，和 `claudex/schema.py` 的參數形狀），並照這個 skill 的規則運作**，不另寫一套指示；掛鉤的提示也只指回這裡。
+
 ## 刻意留在別處的 Agent 文字
 
 下面這些也是寫給 Agent 看的，但它們由程式在執行時送出或寫入，跟著程式走，所以不搬進這裡：
 
 | 文字 | 位置 | 何時用到 |
 | --- | --- | --- |
-| MCP 指示 | `claudex/mcp.py` 的 `INSTRUCTIONS`、`CAPTURE_INSTRUCTIONS`、`READ_ONLY_INSTRUCTIONS` | MCP 伺服器初始化時交給 Claude（依擷取、唯讀模式選用） |
-| 專案 CLAUDE.md 的 ClaudeX 區塊 | `claudex/restore.py` 的 `GUIDE`（唯讀時是由它衍生的 `READ_ONLY_GUIDE`；`<!-- ClaudeX begin -->`…`<!-- ClaudeX end -->`） | `adapter-apply` 寫進允許清單內每個專案的 `CLAUDE.md` |
-| 掛鉤提示 | `claudex/hook.py`：`NOTICE_LONG`、`NOTICE_ONCE`、`_corrections`、`_fresh`、`_alert`、`_start` 產生的 `additionalContext`／`systemMessage` | 擷取模式下 `UserPromptSubmit`、`SessionStart` 掛鉤 |
+| 專案 CLAUDE.md 的 ClaudeX 區塊 | `claudex/restore.py` 的 `_project_guide`（`<!-- ClaudeX begin -->`…`<!-- ClaudeX end -->`，只寫記憶庫位置與範圍） | `adapter-apply` 寫進允許清單內每個專案的 `CLAUDE.md` |
+| 掛鉤提示 | `claudex/hook.py`：`NOTICE_LONG`、`NOTICE_ONCE`、`RECALL_RULE`、`_recall`、`_corrections`、`_fresh`、`_alert`、`_start` 產生的 `additionalContext`／`systemMessage` | 擷取模式下 `UserPromptSubmit`、`SessionStart` 掛鉤；只放最少的事實，規則一律指回 claudex-memory skill |
 | 提煉者提示 | `claudex/distill.py` 的 `SYSTEM`、`SCHEMA` 與 `prompt()` | 背景或排程提煉時交給提煉者 |
 | 排程提煉任務的提示 | [docs/scheduled-distill.md](../docs/scheduled-distill.md)「排程任務」（`claudex/setup.py` 的 `PROMPT` 逐字相同） | 「ClaudeX 排程提煉」排程任務 |
 | Goal 驗收的 Agent 附錄 | [docs/tutorial-goal-acceptance.md](../docs/tutorial-goal-acceptance.md)「附錄：給 Claude 的技術細節」 | 擁有者照教學請 Claude 驗收 Goal 時 |

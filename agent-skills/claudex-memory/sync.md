@@ -12,7 +12,7 @@
 - `due` 是 `true`：還有 commit 等著推，`at` 是從何時開始。直接替使用者推一次：
 
   ```bash
-  "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> sync-due
+  'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' sync-due
   ```
 
   - 回 `synchronized`：說「已推上 GitHub @<version 前 7 碼>」。
@@ -31,7 +31,7 @@
 照 SKILL.md 的「自動取值」跑 `hook-status` 取 `<pool>`，再跑：
 
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> --read-only status
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' status --read-only
 ```
 
 - `remote` 是 `null`：還沒設遠端，走第 2 節。
@@ -42,23 +42,23 @@
 
 1. 請擁有者在 GitHub 網頁建一個**私有、空的** repo：README、.gitignore、License 都不要勾。把網址貼回對話（例如 `https://github.com/<帳號>/<repo>.git`）。
 2. 問一句：「這個 repo 是私有的、而且是空的嗎？」擁有者明確回答「是」之前，不要往下做。
-3. 預覽：
+3. 預覽：把 `{"remote":"<remote>","branch":"main"}` 寫成 `D:/claudex-install/remote-preview.json`，再執行：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> remote-preview --json '{"remote":"<remote>","branch":"main"}'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' remote-preview --file 'D:/claudex-install/remote-preview.json'
    ```
 
 4. 把回傳的**整個物件**原樣寫進 `D:/claudex-install/remote.json`（含 `remote`、`branch`、`expected_head`、`expected_old`；第一次 `expected_old` 是 `null`，這個鍵也要保留），再加上 `"private_confirmed": true`。用 Write 工具寫，UTF-8。
-5. 照 SKILL.md 的「擁有者同意」請擁有者同意設遠端：
+5. 照 SKILL.md 的「擁有者同意」請擁有者同意設遠端（`D:/claudex-install/owner-plan.json` 內容 `{"action":"remote-set","file":"D:/claudex-install/remote.json"}`）：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> owner-plan --json '{"action":"remote-set","file":"D:/claudex-install/remote.json"}'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' owner-plan --file 'D:/claudex-install/owner-plan.json'
    ```
 
-   把 `tell_owner` 原樣轉告；擁有者打「同意 代碼」後執行 `owner-run`，成功（`"changed": true`）再照第 3 節自己做第一次推送：
+   把 `tell_owner` 原樣轉告；擁有者打「同意 代碼」後把 `{"code":"<代碼>"}` 寫成 `D:/claudex-install/owner-run.json` 並執行 `owner-run`，成功（`"changed": true`）再照第 3 節自己做第一次推送：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex owner-run --json '{"code":"<代碼>"}'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex owner-run --file 'D:/claudex-install/owner-run.json'
    ```
 
    跟擁有者說的話例如：「接下來要把記憶庫的備份位置設成你剛建的私有 GitHub 庫，之後新的記憶都會自動推上去。」然後原樣轉告 `tell_owner`。
@@ -78,26 +78,28 @@
 
 你自己執行。`<remote>` 是 `status` 的 `remote.remote`：GitHub 這類網址必須**一字不差**；遠端是本機資料夾時（例如測試用的 bare repo）改寫成正斜線，ClaudeX 接受同一路徑的任何寫法，也免去 JSON 裡反斜線要寫成 `\\` 的麻煩：
 
+先用 Write 工具寫 UTF-8 的 `D:/claudex-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`）：
+
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> sync --json '{"push":true,"expected_remote":"<remote>"}'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' sync --file 'D:/claudex-install/push.json'
 ```
 
 應該會看到：`"status": "synchronized"`。
-
-遠端網址含非 ASCII 時，用 Write 工具寫 UTF-8 的 `D:/claudex-install/push.json`（內容 `{"push": true, "expected_remote": "<remote>"}`），指令改成 `sync --file D:/claudex-install/push.json`。
 
 推送前**不要**跑 `health` 的遠端比對：本機領先遠端時它會回 `local and remote commits differ`，那是正常狀態。
 
 只想拉回遠端的新內容（換電腦後、或另一台推過）時：
 
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> sync
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' sync
 ```
 
 ## 4. 推送之後確認
 
+把 `{"remote":true}` 寫成 `D:/claudex-install/health.json`：
+
 ```bash
-"$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> health --json '{"remote":true}'
+'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' health --file 'D:/claudex-install/health.json'
 ```
 
 - 回 `"remote_check": "matching commit"` 才說「已同步到 GitHub @<version 前 7 碼>」。
@@ -120,10 +122,10 @@
    [ -n "$GithubSelfToken" ] && echo set || echo missing
    ```
 
-3. 照第 2 節第 3 到 5 步重做一次遠端設定，只是預覽多帶 `"token_env":"GithubSelfToken"`（遠端網址不變）：
+3. 照第 2 節第 3 到 5 步重做一次遠端設定，只是 `remote-preview.json` 多帶 `"token_env":"GithubSelfToken"`（遠端網址不變），例如 `{"remote":"<remote>","branch":"main","token_env":"GithubSelfToken"}`：
 
    ```bash
-   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> remote-preview --json '{"remote":"<remote>","branch":"main","token_env":"GithubSelfToken"}'
+   'C:/Users/<帳號>/.claudex/runtime/Scripts/python.exe' -I -m claudex --repo '<pool>' remote-preview --file 'D:/claudex-install/remote-preview.json'
    ```
 
    `owner-plan` 的說明會寫「用環境變數 GithubSelfToken 裡的 token 登入（只記名稱，不記 token）」。擁有者打「同意 代碼」、`owner-run` 成功後，照第 3 節推送一次；`status` 的 `remote` 應有 `"token_env_set": true`。
