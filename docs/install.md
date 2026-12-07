@@ -14,7 +14,7 @@ Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md)：
 
 1. 先問你要自動擷取哪個專案資料夾，以及這是第一台電腦、還是記憶庫已經在 GitHub 上（第二台電腦要先照[第二台電腦](#second-computer)第 2 步設好 `GithubSelfToken` 環境變數）。
 2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/claudex-pool.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
-3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、把 claudex-memory skill 複製到 `%USERPROFILE%\.claude\skills\claudex-memory`（舊的先備份）、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、skill、排程資料夾，各是正常、失敗或略過。
+3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、把 claudex-memory skill 複製到 `%USERPROFILE%\.claude\skills\claudex-memory`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
 4. Claude 用排程任務工具建立「ClaudeX 排程提煉」並執行一次（提示與[排程任務](scheduled-distill.md#排程任務)相同，路徑已代入）。
 5. 請你在專案資料夾開一個新對話說一句話，Claude 跑 `hook-status` 確認掛鉤有觸發。
 

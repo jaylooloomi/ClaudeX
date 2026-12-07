@@ -12,7 +12,7 @@
 
   > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
 
-  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、記憶庫、接上 Claude Code、擷取模式、skill、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
+  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、skill、記憶庫、接上 Claude Code、擷取模式、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
 - **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [claudex-memory skill](#skill)。
 
 ### 三步上手

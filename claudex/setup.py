@@ -39,8 +39,10 @@ DEFAULT_REMOTE = "https://github.com/jaylooloomi/claudex-pool.git"
 DEFAULT_TOKEN_ENV = "GithubSelfToken"
 SKILL = "agent-skills/claudex-memory"
 TASK_NAME = "ClaudeX 排程提煉"
-STEPS = (("runtime", "執行環境"), ("pool", "記憶庫"), ("sync", "GitHub 同步"), ("adapter", "Claude Code 接上"),
-         ("capture", "擷取模式"), ("skill", "skill"), ("scheduled", "排程資料夾"))
+# The skill comes right after the runtime it is copied from, so a later failure (GitHub, adapter) still leaves the
+# owner with the skill that explains the rest (owner request 2026-12-08: install claudex-memory first).
+STEPS = (("runtime", "執行環境"), ("skill", "skill"), ("pool", "記憶庫"), ("sync", "GitHub 同步"),
+         ("adapter", "Claude Code 接上"), ("capture", "擷取模式"), ("scheduled", "排程資料夾"))
 OK, FAILED, SKIPPED = "正常", "失敗", "略過"
 CLAIM_AGE = 3600
 DENY = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "WebFetch", "WebSearch"]

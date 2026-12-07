@@ -1,6 +1,6 @@
 # 給 Agent：安裝 ClaudeX
 
-擁有者說「幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。」時照這份做。更新（「更新 ClaudeX」「重裝 ClaudeX」）也一樣：先 `git -C D:/ClaudeX pull`，從第 2 步開始。
+擁有者說「幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。」時照這份做。更新（「更新 ClaudeX」「重裝 ClaudeX」）也一樣：從第 0 步開始（pull 後重裝 skill）。
 
 ## 守則
 
@@ -12,6 +12,17 @@
 
 ## 步驟
 
+0. **先裝 claudex-memory skill**（擁有者要求一開始就裝；只是複製檔案，不改任何設定）：
+
+   ```bash
+   git clone https://github.com/jaylooloomi/ClaudeX D:/ClaudeX   # 已經有就略過；更新時改 git -C D:/ClaudeX pull --ff-only
+   T="$USERPROFILE/.claude/skills/claudex-memory"
+   [ -d "$T" ] && mv "$T" "$T.bak-$(date +%Y%m%d%H%M%S)"
+   mkdir -p "$USERPROFILE/.claude/skills" && cp -r D:/ClaudeX/agent-skills/claudex-memory "$T"
+   ```
+
+   回報一行「已裝好 claudex-memory skill」。skill 在新對話才會自動載入；這個對話裡你先讀 `$T/SKILL.md`，照它的守則做接下來的步驟。之後第 4 步 `run` 會再從執行環境的版本核對一次（相同就顯示「已是最新」）。
+
 1. **先問兩件事**（一次問完）：
    - 要自動擷取哪個（或哪些）專案資料夾？每個給一個名稱，例如 `D:\projects\my-app` 叫 `my-app`。
    - 這是第一台電腦，還是記憶庫已經在 GitHub 上（預設 `https://github.com/jaylooloomi/claudex-pool.git`，token 放在使用者環境變數 `GithubSelfToken`）？是的話再確認「這是你自己的私有庫嗎？」，明確說是才繼續。
@@ -21,7 +32,6 @@
 2. **規劃**（只讀，會產生計畫檔和一個四個字母的代碼）：
 
    ```bash
-   git clone https://github.com/jaylooloomi/ClaudeX D:/ClaudeX   # 已經有就略過
    cd D:/ClaudeX && python install.py plan --project "D:/projects/my-app=project:my-app"
    ```
 
@@ -38,7 +48,7 @@
    cd D:/ClaudeX && python install.py run --code K7QM
    ```
 
-   照輸出最後的表格（執行環境、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、skill、排程資料夾）逐項回報。有「失敗」時說原因，處理後從第 2 步重來（已完成的會自動略過）。過期、代碼用過、說「不是 同意 代碼」時，也從第 2 步重來。
+   照輸出最後的表格（執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾）逐項回報。有「失敗」時說原因，處理後從第 2 步重來（已完成的會自動略過）。過期、代碼用過、說「不是 同意 代碼」時，也從第 2 步重來。
 
 5. **排程提煉任務**：用你的排程任務工具（Claude app Code 分頁的排程，不是 Dispatch）建立任務：名稱「ClaudeX 排程提煉」、工作資料夾、每小時一次、提示全部取自 `run` 輸出 JSON 的 `result.scheduled_task`（就是 docs/scheduled-distill.md 的提示，路徑已換好）；不要用略過權限模式。建立後立即執行一次，確認沒有卡在核准；沒有工作時回報 0 個是正常的。工具不能用時，把名稱、資料夾和提示交給擁有者，請他在 Code 分頁的排程裡建立。
 
