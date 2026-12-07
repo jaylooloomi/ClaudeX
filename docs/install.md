@@ -161,7 +161,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 第一台電腦已經把記憶庫推到私有 GitHub 庫（例如 `https://github.com/jaylooloomi/claudex-pool.git`）時，第二台電腦（例如公司電腦）不要 `init`，改用 `connect` 下載同一個庫，兩台之後透過 GitHub 互相同步。這裡用環境變數提供 token，不必在這台電腦的 credential manager 登入 GitHub；細節見[認證](git.md#git-auth)。
 
-照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），把要貼的指令準備好；你說「好」之後，它能代做的就由它執行，只能在一般 PowerShell 跑的（`runtime-apply`、`connect`、`adapter-apply`）由你貼上執行。token 一律由你自己處理，不要貼進對話。
+照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），你說「好」之後由它代為執行，包括只有你能做的 `runtime-apply`、`connect`、`adapter-apply` 與改 `hooks.json`（它會在 Claude Code 外的環境執行，不用你開 PowerShell）。token 一律由你自己處理，不要貼進對話。
 
 1. **準備與取得程式**：照第 0、1、2 步（Python、Git for Windows、clone、`runtime-plan`／`runtime-apply`、設定 `$py`）。
 2. **設定 token 環境變數**（你自己做）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token。這台電腦已經有同名變數就跳過。用 Windows 的視窗設定，token 不會留在任何指令紀錄裡：按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在上半部「使用者變數」按「新增」，變數名稱填 `GithubSelfToken`，變數值貼上 token，按「確定」兩次。
