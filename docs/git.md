@@ -24,7 +24,7 @@ python -m claudex --repo /absolute/path/personal-pool status
 
 ## 配置與同步
 
-需要遠端時，先由擁有者確認該儲存庫的可見性、權限、完整版本歷史及資料邊界。公開產品 repo 與私人記憶 repo 分開。ClaudeX 使用標準 Git 傳輸，保留 SSH host key 與 HTTPS TLS 檢查。認證由 OS 管理的 Git credential helper 或 SSH agent 提供。在 CLI、設定檔及遠端 URL 中只填目的地。
+需要遠端時，先由擁有者確認該儲存庫的可見性、權限、完整版本歷史及資料邊界。公開產品 repo 與私人記憶 repo 分開。ClaudeX 使用標準 Git 傳輸，保留 SSH host key 與 HTTPS TLS 檢查。認證由 OS 管理的 Git credential helper 或 SSH agent 提供；HTTPS 遠端也可以改從一個環境變數讀 token（`token_env`，見[認證](#git-auth)）。在 CLI、設定檔及遠端 URL 中只填目的地，`token_env` 只填環境變數的名稱。
 
 ```sh
 python -m claudex --repo /absolute/path/personal-pool remote-preview \
@@ -53,6 +53,33 @@ python -m claudex --repo /absolute/path/second-pool connect \
   --json '{"remote":"/absolute/path/private-backup.git","branch":"main","private_confirmed":true}'
 python -m claudex --repo /absolute/path/second-pool health --json '{"remote":true}'
 ```
+
+<a id="git-auth"></a>
+
+## 認證：credential helper、SSH agent 或環境變數
+
+預設不需要設定什麼：HTTPS 遠端由 OS 的 Git credential helper（Windows 是 Git Credential Manager）提供帳密，SSH 遠端由 SSH agent 提供金鑰。ClaudeX 執行 Git 時關掉終端機提示，所以第一次登入要先在一般終端機自己跑一次 `git ls-remote <遠端網址>`，讓登入視窗出現。
+
+不想把 token 存進 credential manager，或第二台電腦（例如公司電腦）不方便登入時，可以讓記憶庫在**每次**連到遠端時從一個環境變數讀 token：
+
+1. 在 GitHub 建一個 fine-grained personal access token：Repository access 只選記憶庫那一個 repo（例如 `jaylooloomi/claudex-pool`），權限只給 **Contents: Read and write**（Metadata: Read 會自動帶上）。其他權限都不要給。
+2. 把 token 存成**使用者環境變數**，名稱自己取，例如 `GithubSelfToken`：Windows 在「編輯您帳戶的環境變數」新增，或在 PowerShell 執行 `[Environment]::SetEnvironmentVariable("GithubSelfToken", "<token>", "User")`。token 只放在這裡，不要貼進對話、JSON 檔或遠端網址。
+3. **完全關掉 Claude app 再打開**（系統匣也要結束）。環境變數只有在程序啟動時讀進來；hooks、MCP 與排程任務都是 Claude app 啟動的程序，舊的程序看不到新變數。一般終端機也要重開。
+4. 在 `remote-preview`／`remote-set` 或 `connect` 的 JSON 加上 `"token_env": "GithubSelfToken"`（變數的**名稱**）。
+
+```json
+{"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken"}
+```
+
+規則與行為：
+
+- `remote.json`（`.git/claudex/remote.json`）只存名稱：`{"remote": "...", "branch": "main", "token_env": "GithubSelfToken"}`。token 不會出現在命令列、檔案、磁碟上的 Git 設定、`remote.json`、紀錄或錯誤訊息裡。
+- 名稱必須是英文字母或底線開頭、只含英數與底線、最多 64 字元；不能以 `GIT_` 開頭（ClaudeX 執行 Git 前會清掉 `GIT_*` 變數）。看起來像 token 本身的值（`ghp_`、`github_pat_` 開頭，或又長又像亂碼）會被拒絕，錯誤訊息不會重複你填的內容。只能搭配 `https://` 遠端。
+- 每次 fetch、push、`ls-remote`（`sync`、`sync-due`、`health` 的遠端核對、`connect` 的下載）都會在當下讀這個變數，並只對那一次 Git 指令加上 `-c credential.helper= -c credential.helper=!f() {...}; f`：先清掉繼承的 helper（不問 credential manager，也不會把 token 存進去），再用一個只回應 `get` 的 helper 從變數讀 token（使用者名稱 `x-access-token`）。Windows 上由 Git for Windows 的 sh 執行，Linux 一樣。
+- 變數不存在或是空的時，立刻失敗並說出變數名稱：「環境變數 GithubSelfToken 未設定或是空的 (environment variable GithubSelfToken is not set or is empty)」，不會連線。背景推送（`sync-due`）把它記成代碼 `token-env`，和離線一樣保留標記與本機 commit、依間隔重試，不會讓 hooks 出錯。
+- `status` 與 `remote-preview` 顯示 `token_env`（名稱）和 `token_env_set`（現在有沒有設定，`true`／`false`），從不顯示值。
+- 清除：`remote-preview` 傳 `"token_env": null`，再照預覽 `remote-set`，之後回到 credential manager／SSH agent。`remote-preview` 沒有帶 `token_env` 時，同一個遠端沿用原本的名稱；換到別的遠端則不沿用，token 不會跟著送到另一台主機。
+- token 過期或換新時，只要更新環境變數的值並重開 Claude app，不必改 ClaudeX 的設定。
 
 <a id="git-revert"></a>
 
