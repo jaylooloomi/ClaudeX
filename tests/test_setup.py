@@ -1,4 +1,4 @@
-"""2026-12-08 one-approval install (claudex/setup.py, install.py, INSTALL-AGENT.md). Everything runs in temporary
+"""2026-12-08 one-approval install (claudex/setup.py, install.py, agent-skills/claudex-install). Everything runs in temporary
 folders with a fake Claude app (LOCALAPPDATA/Claude-Data), CLAUDEX_HOME, CLAUDE_CONFIG_DIR and a synthetic transcript;
 nothing touches the real ~/.claude or ~/.claudex, and no runtime is installed."""
 from datetime import datetime, timezone
@@ -125,26 +125,62 @@ class PieceTest(Sandbox):
             setup.claude_exe({"LOCALAPPDATA": str(self.base / "empty"), "PATH": ""})
 
     def test_skill_copy_backs_up_and_is_idempotent(self):
-        files = {"SKILL.md": b"# skill\n", "sync.md": b"sync\n"}
+        skills = {"claudex-memory": {"SKILL.md": b"# memory\n", "sync.md": b"sync\n"},
+                  "claudex-install": {"SKILL.md": b"# install\n"}}
         product = self.base / "product"
-        source = product / setup.SKILL
-        source.mkdir(parents=True)
-        for name, data in files.items():
-            (source / name).write_bytes(data)
-        target = self.claude / "skills" / "claudex-memory"
-        target.mkdir(parents=True)
-        (target / "SKILL.md").write_bytes(b"old\n")
+        items = []
+        for name, files in skills.items():
+            source = product / setup.SKILLS / name
+            source.mkdir(parents=True)
+            for rel, data in files.items():
+                (source / rel).write_bytes(data)
+            items.append({"name": name, "source": f"{setup.SKILLS}/{name}",
+                          "target": str(self.claude / "skills" / name),
+                          "files": {rel: blob_id(data) for rel, data in files.items()}})
+        memory = self.claude / "skills" / "claudex-memory"
+        memory.mkdir(parents=True)
+        (memory / "SKILL.md").write_bytes(b"old\n")
         plan = {"runtime": {"product": str(product)},
-                "skill": {"target": str(target), "files": {n: blob_id(d) for n, d in files.items()},
-                          "backup": str(self.root / "install" / "backups")}}
-        self.assertEqual(setup.skill_status(target, plan["skill"]["files"]), "upgrade")
+                "skill": {"items": items, "backup": str(self.root / "install" / "backups")}}
+        self.assertEqual(setup.skill_status(memory, items[0]["files"]), "upgrade")
+        self.assertEqual(setup.skill_status(self.claude / "skills" / "claudex-install", items[1]["files"]), "ready")
         status, reason = setup._skill(plan, setup.OWNER)
         self.assertEqual(status, setup.OK, reason)
-        self.assertEqual((target / "sync.md").read_bytes(), b"sync\n")
+        self.assertIn("claudex-memory", reason)
+        self.assertIn("claudex-install", reason)
+        self.assertEqual((memory / "sync.md").read_bytes(), b"sync\n")
+        self.assertEqual((self.claude / "skills" / "claudex-install" / "SKILL.md").read_bytes(), b"# install\n")
         backups = list((self.root / "install" / "backups").iterdir())
         self.assertEqual(len(backups), 1)
+        self.assertTrue(backups[0].name.startswith("claudex-memory-"))
         self.assertEqual((backups[0] / "SKILL.md").read_bytes(), b"old\n")
-        self.assertIn("已是最新", setup._skill(plan, setup.OWNER)[1])
+        again = setup._skill(plan, setup.OWNER)[1]
+        self.assertEqual(again.count("已是最新"), 2, again)
+
+    def test_skill_copy_checks_every_file_before_writing(self):
+        product = self.base / "product"
+        good = product / setup.SKILLS / "claudex-memory"
+        good.mkdir(parents=True)
+        (good / "SKILL.md").write_bytes(b"# memory\n")
+        bad = product / setup.SKILLS / "claudex-install"
+        bad.mkdir(parents=True)
+        (bad / "SKILL.md").write_bytes(b"changed\n")
+        items = [{"name": "claudex-memory", "source": f"{setup.SKILLS}/claudex-memory",
+                  "target": str(self.claude / "skills" / "claudex-memory"), "files": {"SKILL.md": blob_id(b"# memory\n")}},
+                 {"name": "claudex-install", "source": f"{setup.SKILLS}/claudex-install",
+                  "target": str(self.claude / "skills" / "claudex-install"), "files": {"SKILL.md": blob_id(b"# install\n")}}]
+        plan = {"runtime": {"product": str(product)},
+                "skill": {"items": items, "backup": str(self.root / "install" / "backups")}}
+        with self.assertRaisesRegex(ValueError, "claudex-install/SKILL.md"):
+            setup._skill(plan, setup.OWNER)
+        self.assertFalse((self.claude / "skills" / "claudex-memory").exists())
+
+    def test_installable_skills_skip_drafts(self):
+        commit = repository.git(PRODUCT, "rev-parse", "HEAD")
+        names = setup.skill_names(PRODUCT, commit)
+        self.assertIn("claudex-memory", names)
+        self.assertIn("claudex-install", names)
+        self.assertFalse([n for n in names if n.startswith("_")], names)
 
     def test_scheduled_folder_and_capture(self):
         python = (self.root / "runtime" / "Scripts" / "python.exe").as_posix()
@@ -215,8 +251,17 @@ class FlowTest(Sandbox):
         self.assertEqual(plan["adapter"]["mcp_scope"], "user")
         self.assertEqual(plan["adapter"]["distill_mode"], "scheduled")
         self.assertEqual(plan["adapter"]["allowlist"], [{"root": str(self.project.resolve()), "scope": "project:my-app"}])
-        self.assertEqual(Path(plan["skill"]["target"]), self.claude / "skills" / "claudex-memory")
-        self.assertIn("SKILL.md", plan["skill"]["files"])
+        items = {item["name"]: item for item in plan["skill"]["items"]}
+        self.assertLessEqual({"claudex-memory", "claudex-install"}, set(items))
+        self.assertFalse([name for name in items if name.startswith("_")])
+        for name, item in items.items():
+            self.assertEqual(Path(item["target"]), self.claude / "skills" / name)
+            self.assertEqual(item["source"], f"agent-skills/{name}")
+            self.assertIn("SKILL.md", item["files"])
+            self.assertEqual(item["status"], "ready")
+        described = setup.describe(plan)
+        self.assertIn("skill claudex-memory", described)
+        self.assertIn("skill claudex-install", described)
         self.assertEqual(Path(plan["scheduled"]["folder"]), self.root / "scheduled")
         self.assertEqual(result["owner_types"], f"同意 {result['code']}")
         self.assertIn(str(self.base / "pool"), result["tell_owner"])
@@ -289,13 +334,20 @@ class FlowTest(Sandbox):
 
 class GuideTest(unittest.TestCase):
     def test_install_agent_guide(self):
-        text = (PRODUCT / "INSTALL-AGENT.md").read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.splitlines()), 60)
+        guide = PRODUCT / "agent-skills" / "claudex-install" / "SKILL.md"
+        text = guide.read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.splitlines()), 70)
         for needed in ("install.py plan", "install.py run --code", "同意", "GithubSelfToken", "編輯您帳戶的環境變數",
-                       "ClaudeX 排程提煉", "hook-status", "transcript cannot be found"):
+                       "ClaudeX 排程提煉", "hook-status", "transcript cannot be found", "claudex-memory",
+                       "claudex-install", "_drafts"):
             self.assertIn(needed, text)
         self.assertNotIn("env -u CLAUDECODE ", text.replace("`env -u CLAUDECODE`", ""))
+        # The owner's one-line prompt still names INSTALL-AGENT.md, which points the agent to the skill.
+        pointer = (PRODUCT / "INSTALL-AGENT.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(pointer.splitlines()), 5)
+        self.assertIn("agent-skills/claudex-install/SKILL.md", pointer)
         prompt = "幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\\ClaudeX，照裡面的 INSTALL-AGENT.md 做。"
+        self.assertIn(prompt, text)
         for doc in ("README.md", "docs/install.md"):
             self.assertIn(prompt, (PRODUCT / doc).read_text(encoding="utf-8"), doc)
 

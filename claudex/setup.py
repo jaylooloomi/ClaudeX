@@ -3,15 +3,18 @@
 `python install.py plan` (system Python, run from the clone, no -I) is read-only apart from the plan file and the
 pending approval: it checks Python, Git and Git Bash, finds the newest claude.exe bundled with the Claude app,
 decides the memory pool (reuse a healthy pool, connect a private remote with token_env, or init), previews the
-runtime, and lists what the adapter, the claudex-memory skill and the scheduled-distill folder will change. It writes
+runtime, and lists what the adapter, the agent skills and the scheduled-distill folder will change. It writes
 one install plan JSON (<ClaudeX root>/install/plan-<time>.json) and stores it under one owner-plan code for the
 composite action "install" (claudex/approval.py), so the owner types 同意 CODE once.
 
 `python install.py run --code CODE` is owner-run: after the owner's approval it runs, in order, runtime-apply,
 init or connect (with health, sync and status when there is a remote), adapter-plan/apply for claude-code, hooks-mode
-capture, the skill copy and the scheduled folder with its .claude/settings.json (docs/scheduled-distill.md). It stops
+capture, the skill copies and the scheduled folder with its .claude/settings.json (docs/scheduled-distill.md). It stops
 at the first failure with a plain reason; a later plan and run skips what is already in place. Planning again on an
 installed machine is the update: the new commit's runtime with the same pool, allowlist and settings.
+
+The skills are every folder directly under agent-skills/ whose name does not start with "_" (claudex-memory and
+claudex-install today; agent-skills/_drafts/ is not installed), each copied to <claude dir>/skills/<name>.
 
 adapter-plan/apply must run in the runtime's own interpreter (restore._plan_claude_code), which does not exist when
 the plan is made, so that one step runs as a child of the runtime Python. The child runs only for an install request
@@ -37,10 +40,10 @@ from .session import within
 KIND = "claudex-install"
 DEFAULT_REMOTE = "https://github.com/jaylooloomi/claudex-pool.git"
 DEFAULT_TOKEN_ENV = "GithubSelfToken"
-SKILL = "agent-skills/claudex-memory"
+SKILLS = "agent-skills"
 TASK_NAME = "ClaudeX 排程提煉"
-# The skill comes right after the runtime it is copied from, so a later failure (GitHub, adapter) still leaves the
-# owner with the skill that explains the rest (owner request 2026-12-08: install claudex-memory first).
+# The skills come right after the runtime they are copied from, so a later failure (GitHub, adapter) still leaves the
+# owner with the skills that explain the rest (owner request 2026-12-08: install the skills first).
 STEPS = (("runtime", "執行環境"), ("skill", "skill"), ("pool", "記憶庫"), ("sync", "GitHub 同步"),
          ("adapter", "Claude Code 接上"), ("capture", "擷取模式"), ("scheduled", "排程資料夾"))
 OK, FAILED, SKIPPED = "正常", "失敗", "略過"
@@ -202,6 +205,19 @@ def _tree(checkout, commit, prefix):
     return files
 
 
+def skill_names(checkout, commit):
+    """The installable skills at commit: folders directly under agent-skills/ not starting with "_"."""
+    names = []
+    for record in repository.git_bytes(checkout, "ls-tree", "-z", "--full-tree", commit, "--",
+                                       SKILLS + "/").split(b"\0"):
+        if record:
+            meta, name = record.split(b"\t", 1)
+            base = name.decode("utf-8").rsplit("/", 1)[-1]
+            if meta.split()[1] == b"tree" and not base.startswith("_"):
+                names.append(base)
+    return sorted(names)
+
+
 def skill_status(target, files):
     target = Path(target)
     if not target.exists():
@@ -269,9 +285,14 @@ def make_plan(opts, env=None):
     pool_config = Path(pool["path"]) / ".git" / "claudex" / "config.json"
     destinations = [str(settings), str(hooks_json), str(pool_config), str(Path.home() / ".claude.json"),
                     *(str(Path(row["root"]) / "CLAUDE.md") for row in allowlist)]
-    skill_target = claude_dir / "skills" / "claudex-memory"
-    files = _tree(checkout, commit, SKILL)
-    require(files, f"這個版本沒有 {SKILL}")
+    skills = []
+    for name in skill_names(checkout, commit):
+        source, target = f"{SKILLS}/{name}", claude_dir / "skills" / name
+        files = _tree(checkout, commit, source)
+        require("SKILL.md" in files, f"這個版本的 {source} 沒有 SKILL.md")
+        skills.append({"name": name, "source": source, "target": str(target), "files": files,
+                       "status": skill_status(target, files)})
+    require(skills, f"這個版本的 {SKILLS} 裡沒有可安裝的 skill")
     folder = root / "scheduled"
     payload = scheduled_settings(preview["interpreter"], hooks_json)
     plan = {
@@ -283,8 +304,7 @@ def make_plan(opts, env=None):
         "pool": pool,
         "adapter": adapter, "hooks_config": str(hooks_json), "destinations": destinations,
         "capture": True,
-        "skill": {"source": SKILL, "target": str(skill_target), "files": files,
-                  "status": skill_status(skill_target, files), "backup": str(root / "install" / "backups")},
+        "skill": {"items": skills, "backup": str(root / "install" / "backups")},
         "scheduled": {"folder": str(folder), "settings": str(folder / ".claude" / "settings.json"),
                       "sha256": runtime._digest(payload), "status": _status_of(folder / ".claude" / "settings.json",
                                                                                 payload)},
@@ -337,11 +357,12 @@ def describe(plan):
     folders = "、".join(f"{row['root']}（{row['scope']}）" for row in adapter["allowlist"])
     lines.append(f"- 擷取模式：開始擷取這些專案資料夾的對話：{folders}")
     skill = plan["skill"]
-    if skill["status"] == "satisfied":
-        lines.append("- skill：claudex-memory 已是最新")
-    else:
-        backup = f"（原有的先備份到 {skill['backup']}）" if skill["status"] == "upgrade" else ""
-        lines.append(f"- skill：把 claudex-memory 複製到 {skill['target']}{backup}")
+    for item in skill["items"]:
+        if item["status"] == "satisfied":
+            lines.append(f"- skill {item['name']}：已是最新")
+        else:
+            backup = f"（原有的先備份到 {skill['backup']}）" if item["status"] == "upgrade" else ""
+            lines.append(f"- skill {item['name']}：複製到 {item['target']}{backup}")
     lines.append(f"- 排程資料夾：建立 {plan['scheduled']['folder']} 和它的 .claude/settings.json（只允許兩個 ClaudeX 指令）")
     lines.append("原本的設定檔都會先備份。")
     return "\n".join(lines)
@@ -512,18 +533,39 @@ def _capture(plan, context):
 
 
 def _skill(plan, context):
+    """Copy every planned skill. Every file is checked against the runtime's copy before any skill is written."""
     skill = plan["skill"]
-    target, files = Path(skill["target"]), skill["files"]
-    if skill_status(target, files) == "satisfied":
-        return OK, f"{target} 已是最新"
-    source = Path(plan["runtime"]["product"]) / SKILL
-    data = {}
-    for rel, oid in files.items():
-        blob = (source / rel).read_bytes()
-        require(runtime._blob_id(blob, oid) == oid, f"執行環境裡的 skill 檔案 {rel} 和版本不符；請重新規劃")
-        data[rel] = blob
+    require(skill.get("items"), "the install plan lists no skill; run install.py plan again")
+    product = Path(plan["runtime"]["product"])
+    todo = []
+    for item in skill["items"]:
+        target, files = Path(item["target"]), item["files"]
+        if skill_status(target, files) == "satisfied":
+            continue
+        source = product.joinpath(*item["source"].split("/"))
+        data = {}
+        for rel, oid in files.items():
+            blob = (source / rel).read_bytes()
+            require(runtime._blob_id(blob, oid) == oid,
+                    f"執行環境裡的 skill 檔案 {item['name']}/{rel} 和版本不符；請重新規劃")
+            data[rel] = blob
+        todo.append((item, target, data))
+    copied = {item["name"]: _copy_skill(item["name"], target, data, Path(skill["backup"]))
+              for item, target, data in todo}
+    reasons = []
+    for item in skill["items"]:
+        if item["name"] not in copied:
+            reasons.append(f"{item['name']} 已是最新")
+            continue
+        backup = copied[item["name"]]
+        reasons.append(f"{item['name']} 已複製到 {item['target']}" + (f"（舊的備份在 {backup}）" if backup else ""))
+    return OK, "；".join(reasons)
+
+
+def _copy_skill(name, target, data, backups):
+    """Write one skill into a staging folder beside target, move any existing copy to backups, then rename."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    staging = target.parent / f".claudex-memory-{os.urandom(3).hex()}.tmp"
+    staging = target.parent / f".{name}-{os.urandom(3).hex()}.tmp"
     try:
         for rel, blob in data.items():
             path = staging.joinpath(*rel.split("/"))
@@ -531,13 +573,13 @@ def _skill(plan, context):
             path.write_bytes(blob)
         backup = None
         if target.exists():
-            backup = Path(skill["backup"]) / f"claudex-memory-{_stamp()}-{os.urandom(2).hex()}"
+            backup = backups / f"{name}-{_stamp()}-{os.urandom(2).hex()}"
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(target), str(backup))
         os.rename(staging, target)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return OK, f"已複製到 {target}" + (f"（舊的備份在 {backup}）" if backup else "")
+    return backup
 
 
 def _scheduled(plan, context):

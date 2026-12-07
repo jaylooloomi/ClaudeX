@@ -1,4 +1,7 @@
-"""Static checks for the agent skills in agent-skills/: they must match the CLI they drive."""
+"""Static checks for the agent skills in agent-skills/: they must match the CLI they drive.
+
+Every folder directly under agent-skills/ whose name does not start with "_" is an installable skill (claudex/setup.py
+copies each one); agent-skills/_drafts/ holds drafts that are never installed."""
 import json
 import os
 from pathlib import Path
@@ -27,8 +30,18 @@ SCOPED = {"review-plan", "preview", "pending", "review", "import", "settle", "di
 OWNER_BLOCKS = {"bat"}
 
 
+# Repository paths a skill may mention in text (not only as links); each must exist in the product.
+REPO_PATH = re.compile(r"(?<![\w/.~-])((?:agent-skills|claudex|docs|tests)/[\w./-]*\w\.(?:md|py|csv))")
+# Paths that name a file in the owner's own project as an example (remember.md: refs such as docs/plan.md).
+EXAMPLE_PATHS = {"docs/plan.md"}
+
+
+def skill_dirs():
+    return sorted(path for path in SKILLS.iterdir() if path.is_dir() and not path.name.startswith("_"))
+
+
 def skill_files():
-    return sorted(SKILLS.glob("*/*.md"))
+    return sorted(path for folder in skill_dirs() for path in folder.glob("*.md"))
 
 
 def commands(text):
@@ -63,33 +76,64 @@ def commands(text):
 
 
 class AgentSkillTest(unittest.TestCase):
+    def test_installable_skills(self):
+        names = [path.name for path in skill_dirs()]
+        self.assertIn("claudex-memory", names)
+        self.assertIn("claudex-install", names)
+        self.assertTrue((SKILLS / "README.md").is_file())
+        index = (SKILLS / "README.md").read_text(encoding="utf-8")
+        for name in names:
+            self.assertIn(name, index)
+        self.assertFalse((PRODUCT / "drafts").exists())
+        self.assertTrue((SKILLS / "_drafts" / "memory-classification" / "SKILL.md").is_file())
+
     def test_skills_exist_with_frontmatter(self):
-        files = sorted(SKILLS.glob("*/SKILL.md"))
-        self.assertTrue(files)
-        for path in files:
+        for folder in skill_dirs():
+            path = folder / "SKILL.md"
+            self.assertTrue(path.is_file(), folder)
             text = path.read_text(encoding="utf-8")
             match = re.match(r"---\n(.*?)\n---\n", text, re.S)
             self.assertIsNotNone(match, path)
             fields = dict(line.split(": ", 1) for line in match.group(1).splitlines())
             self.assertEqual(set(fields), {"name", "description"}, path)
-            self.assertEqual(fields["name"], path.parent.name)
+            self.assertEqual(fields["name"], folder.name)
+            self.assertTrue(fields["description"].strip(), path)
             self.assertLessEqual(len(fields["description"]), 1024, path)
+
+    def test_referenced_files_exist(self):
+        for path in skill_files():
+            text = path.read_text(encoding="utf-8")
             for link in re.findall(r"\]\(([^)#:]+\.md)\)", text):
                 self.assertTrue((path.parent / link).is_file(), f"{path}: {link}")
+            for mention in set(REPO_PATH.findall(text)) - EXAMPLE_PATHS:
+                self.assertTrue((PRODUCT / mention).is_file(), f"{path}: {mention}")
+
+    def test_install_skill_triggers(self):
+        text = (SKILLS / "claudex-install" / "SKILL.md").read_text(encoding="utf-8")
+        description = re.match(r"---\n(.*?)\n---\n", text, re.S).group(1)
+        for trigger in ("安裝 ClaudeX", "更新 ClaudeX", "重裝 ClaudeX", "install ClaudeX", "update ClaudeX"):
+            self.assertIn(trigger, description)
+        memory = (SKILLS / "claudex-memory" / "SKILL.md").read_text(encoding="utf-8")
+        route = memory[memory.index("## 更新或重裝 ClaudeX"):]
+        self.assertIn("claudex-install", route.split("\n## ", 1)[0])
 
     def test_unguarded_list_matches_cli(self):
-        for path in SKILLS.glob("*/SKILL.md"):
-            text = path.read_text(encoding="utf-8")
+        declared = []
+        for folder in skill_dirs():
+            text = (folder / "SKILL.md").read_text(encoding="utf-8")
             listed = re.search(r"<!-- unguarded:start -->(.*?)<!-- unguarded:end -->", text, re.S)
-            self.assertIsNotNone(listed, path)
-            self.assertEqual({a.strip() for a in listed.group(1).split(",")}, cli.UNGUARDED)
+            if listed:
+                declared.append(folder.name)
+                self.assertEqual({a.strip() for a in listed.group(1).split(",")}, cli.UNGUARDED, folder)
+        # claudex-memory is the skill that runs claudex actions, so it must always declare the list.
+        self.assertIn("claudex-memory", declared)
 
     def test_commands_parse_and_respect_the_guard(self):
         seen = 0
         for path in skill_files():
             for lang, action, values, line in commands(path.read_text(encoding="utf-8")):
                 seen += 1
-                where = f"{path.name}: {line}"
+                where = f"{path.parent.name}/{path.name}: {line}"
                 self.assertIn(action, {*cli.ACTIONS, "mcp"}, where)
                 self.assertIn(lang, {"bash", *OWNER_BLOCKS}, where)
                 if lang == "bash":

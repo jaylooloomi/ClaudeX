@@ -6,7 +6,7 @@
 
 - README.md、01–07 原始及後續規格。
 - ADDITION-DIFF.md、ADDITION-TWO.md。
-- drafts/memory-classification/SKILL.md 及 ADDITION-TWO 內的架構圖。
+- agent-skills/_drafts/memory-classification/SKILL.md 及 ADDITION-TWO 內的架構圖。
 - 最新程式及既有驗收報告（保留實際版本資訊）。
 
 ## 首輪文件差異（基準 fa6ae90e8dba5113b1d4c66c649956fcd68f97cc）

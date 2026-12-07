@@ -169,7 +169,8 @@ HELP = {
                   "JSON: mode (probe or capture); --config names hooks.json. Inside Claude Code, approve it with "
                   "owner-plan and owner-run.\nSee docs/pool.md#owner-approvals",
     "install": "Install or update ClaudeX from the plan `python install.py plan` wrote: runtime, memory pool, "
-               "GitHub sync, Claude Code adapter, capture mode, claudex-memory skill and the scheduled folder, "
+               "GitHub sync, Claude Code adapter, capture mode, the agent skills (agent-skills/) and the scheduled "
+               "folder, "
                "stopping at the first failure.\nJSON: the install plan (use --file). Inside Claude Code it runs only "
                "through install.py run (owner-run) after the owner typed 同意 CODE.\n"
                "See docs/install.md#one-step-install",

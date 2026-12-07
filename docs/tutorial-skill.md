@@ -6,7 +6,7 @@
 
 | 項目 | 狀態 |
 | --- | --- |
-| `claudex-memory` skill | 已裝在 `%USERPROFILE%\.claude\skills\claudex-memory`，新會話會自動載入 |
+| `claudex-memory` 與 `claudex-install` skill | 安裝時一起裝在 `%USERPROFILE%\.claude\skills\` 底下，新會話會自動載入（說「更新 ClaudeX」時用 claudex-install；見 [agent-skills/README.md](../agent-skills/README.md)） |
 | 記憶庫 | `D:\claudex-m1\pool`（一個人只用這一個庫，工作與生活用範圍區分） |
 | GitHub 私有庫 | <https://github.com/jaylooloomi/claudex-pool>（私有，已完成第一次推送） |
 | 自動擷取的專案資料夾 | `D:\claudex-m1\demo`（只有這裡會自動擷取；查詢與沉澱在任何資料夾都能用） |

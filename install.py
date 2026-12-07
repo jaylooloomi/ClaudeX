@@ -1,4 +1,6 @@
-"""Install or update ClaudeX with one owner approval (see INSTALL-AGENT.md and docs/install.md#one-step-install).
+"""Install or update ClaudeX with one owner approval.
+
+See agent-skills/claudex-install/SKILL.md (INSTALL-AGENT.md points there) and docs/install.md#one-step-install.
 
 Run it with the system Python from this clone, without -I:
 

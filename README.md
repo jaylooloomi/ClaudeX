@@ -12,8 +12,8 @@
 
   > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
 
-  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、skill、記憶庫、接上 Claude Code、擷取模式、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
-- **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [claudex-memory skill](#skill)。
+  它會先問你要擷取哪個專案資料夾、是不是第一台電腦，然後列出會改什麼並給你一個代碼；你在對話框打一次「同意 代碼」，它就裝完全部（執行環境、兩個 skill、記憶庫、接上 Claude Code、擷取模式、排程資料夾），再幫你建好排程提煉任務。細節與手動步驟見[安裝指南](docs/install.md)。說「更新 ClaudeX」就用同樣方式更新。
+- **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [skill](#skill)。
 
 ### 三步上手
 
@@ -29,12 +29,13 @@ ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話
 
 <a id="skill"></a>
 
-### 讓 Claude 幫你操作（claudex-memory skill）
+### 讓 Claude 幫你操作（claudex-memory 與 claudex-install skill）
 
-裝上 skill 之後，指令都不用自己組，直接用平常的話跟 Claude 說。用上面那一句安裝時 skill 已經一起裝好。只想單獨裝 skill 時，對 Claude 說「把 D:\ClaudeX\agent-skills\claudex-memory 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這行，Claude Code 可能先問你要不要允許：
+本專案的 skill 都放在 [agent-skills/](agent-skills/README.md)，會裝上兩個：**claudex-memory**（日常使用，下表）和 **claudex-install**（說「更新 ClaudeX」「重裝 ClaudeX」時接手安裝與更新）；`agent-skills/_drafts/` 是草稿，不會安裝。用上面那一句安裝時兩個 skill 已經一起裝好，之後每次更新也會重裝。只想單獨裝 skill 時，對 Claude 說「把 D:\ClaudeX\agent-skills 裡的 skill 裝成我的 Claude Code skill」（`D:\ClaudeX` 換成你 clone 的資料夾）。Claude 會在它的 Bash 執行下面這段（名稱以 `_` 開頭的資料夾略過），Claude Code 可能先問你要不要允許：
 
 ```bash
-mkdir -p "$USERPROFILE/.claude/skills/claudex-memory" && cp -R D:/ClaudeX/agent-skills/claudex-memory/. "$USERPROFILE/.claude/skills/claudex-memory/"
+for S in D:/ClaudeX/agent-skills/*/; do N=$(basename "$S"); case "$N" in _*) continue;; esac
+  mkdir -p "$USERPROFILE/.claude/skills/$N" && cp -R "$S." "$USERPROFILE/.claude/skills/$N/"; done
 ```
 
 裝完開新會話就能用：

@@ -10,15 +10,15 @@
 
 > 幫我安裝 ClaudeX：clone https://github.com/jaylooloomi/ClaudeX 到 D:\ClaudeX，照裡面的 INSTALL-AGENT.md 做。
 
-Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md)：
+Claude 會照 [INSTALL-AGENT.md](../INSTALL-AGENT.md) 指向的 [claudex-install skill](../agent-skills/claudex-install/SKILL.md)：先把 `agent-skills/` 裡可安裝的 skill（claudex-memory、claudex-install）複製到 `%USERPROFILE%\.claude\skills\`（原有的先備份），然後：
 
 1. 先問你要自動擷取哪個專案資料夾，以及這是第一台電腦、還是記憶庫已經在 GitHub 上（第二台電腦要先照[第二台電腦](#second-computer)第 2 步設好 `GithubSelfToken` 環境變數）。
 2. 在 clone 的資料夾用系統 Python 執行 `python install.py plan --project <資料夾>=project:<名稱>`（第二台電腦再加 `--remote https://github.com/jaylooloomi/claudex-pool.git`；記憶庫預設 `D:/claudex-pool`，可用 `--pool` 換）。這一步只檢查與規劃：Python 3.11+、Git、Git Bash、token 變數有沒有設（只看有沒有，不讀出值）、Claude app 內建最新的 `claude.exe`，決定沿用、下載（`connect`）或新建（`init`）記憶庫，把整份計畫寫到 `%USERPROFILE%\.claudex\install\plan-<時間>.json`，再列出會改什麼、改在哪裡，附一個代碼。
-3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、把 claudex-memory skill 複製到 `%USERPROFILE%\.claude\skills\claudex-memory`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
+3. 你打一次「**同意 代碼**」，Claude 執行 `python install.py run --code 代碼`：依序裝好執行環境、再從執行環境的版本核對並複製一次 `agent-skills/` 底下每個可安裝的 skill（claudex-memory、claudex-install，`_drafts/` 不裝）到 `%USERPROFILE%\.claude\skills\<名稱>`（舊的先備份；先裝 skill，後面哪一步失敗都還有它可用）、建立或下載記憶庫（有遠端時同步一次）、接上 Claude Code（掛鉤、整個帳號的 MCP、專案 `CLAUDE.md`）、切到擷取模式、建立排程資料夾與它的權限設定。遇到第一個失敗就停下並說明原因；修好後重新規劃再同意一次，已完成的項目會略過。最後回報一張表：執行環境、skill、記憶庫、GitHub 同步、Claude Code 接上、擷取模式、排程資料夾，各是正常、失敗或略過。
 4. Claude 用排程任務工具建立「ClaudeX 排程提煉」並執行一次（提示與[排程任務](scheduled-distill.md#排程任務)相同，路徑已代入）。
 5. 請你在專案資料夾開一個新對話說一句話，Claude 跑 `hook-status` 確認掛鉤有觸發。
 
-**更新**：說「更新 ClaudeX」。Claude 先 `git pull`，再跑一次 `install.py plan`（不帶 `--project` 就沿用已裝的專案清單與記憶庫），你同意一次即可；執行環境換成新版本，其他設定不變。
+**更新**：說「更新 ClaudeX」（claudex-install skill 會接手）。Claude 先 `git pull` 並重裝 skill，再跑一次 `install.py plan`（不帶 `--project` 就沿用已裝的專案清單與記憶庫），你同意一次即可；執行環境換成新版本，其他設定不變。
 
 一句話安裝做的事和下面的手動步驟相同（只是直接切到擷取模式，不先停在探測模式）；下面保留作為參考與排錯用。
 
@@ -202,7 +202,7 @@ PY="$USERPROFILE/.claudex/runtime/Scripts/python.exe"
 | `events` | 最近的會話有 `SessionStart`、`UserPromptSubmit`、`Stop`，`status` 為 `ok` |
 | `version.mismatch` | `false`；之後 Claude app 更新會變成 `true`，只是提醒，仍會擷取 |
 
-全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），再照 README 裝上 [claudex-memory skill](../README.md#skill)。ClaudeX 的 MCP 預設登記給整個帳號（`mcp_scope: "user"`），裝好後任何資料夾、任何對話都能查詢與沉澱 `global` 經驗；自動擷取仍只在允許清單的專案。
+全部符合就裝好了，接著照 [README 的試用教學](../README.md#trial)試用。想直接用說的操作（「記下來」「有什麼待審」「停用這條」「同步記憶」），用一句話安裝時 claudex-memory 和 claudex-install 兩個 skill 已經一起裝好；手動安裝時再照 README 裝上 [skill](../README.md#skill)。ClaudeX 的 MCP 預設登記給整個帳號（`mcp_scope: "user"`），裝好後任何資料夾、任何對話都能查詢與沉澱 `global` 經驗；自動擷取仍只在允許清單的專案。
 
 <a id="second-computer"></a>
 

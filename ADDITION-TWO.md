@@ -32,7 +32,7 @@
 
 ## 4. 記憶分類規範與案例核對
 
-分類規範草案：[memory-classification/SKILL.md](drafts/memory-classification/SKILL.md)。分類由 AI 處理，通常不需要使用者逐項確認；目前只是獨立草案，未接入既有程式。
+分類規範草案：[memory-classification/SKILL.md](agent-skills/_drafts/memory-classification/SKILL.md)。分類由 AI 處理，通常不需要使用者逐項確認；目前只是獨立草案，未接入既有程式。
 
 本次與使用者確認兩個示例的分類方向：
 
