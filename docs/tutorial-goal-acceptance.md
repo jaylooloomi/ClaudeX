@@ -7,6 +7,8 @@
 - 全部做完也**不等於 v1 完成**。
 - 通過條件和規則的完整版在 [Goal 驗收](goal-acceptance.md)；這裡只寫怎麼做。
 
+> **2026-12-08 註記（[擁有者決定 F](owner-decisions-2026-12-08.md)）**：ClaudeX 不再有 MCP 伺服器，本文用本機 MCP（`mcp_scope: local`、`claude.exe mcp get claudex`、MCP 的 `search`／`propose`／`feedback`）把 Goal 資料夾接到 Goal 驗收庫的做法已經不適用。Goal 驗收要改用新的接法：Goal 資料夾的 hooks 設定（`hooks.json` 指向 Goal 驗收庫）加上 Agent 指令帶 `--repo D:/claudex-goal/pool`。新的步驟還沒寫；在那之前不要照下文的 MCP 步驟做。
+
 ## 已經幫你做好的（2026-12-07）
 
 | 項目 | 狀態 |

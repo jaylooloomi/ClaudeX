@@ -2,15 +2,17 @@
 
 2026-11-29（台北）與擁有者逐段確認，同日經一致性、可行性、隱私與安全三個方向的交叉審查後修訂。依據：[07｜最終目標與首版完成定義](../07-final-goal.md)、[ADDITION-DIFF](../ADDITION-DIFF.md)、[ADDITION-TWO](../ADDITION-TWO.md)、[記憶分類規範草稿](../agent-skills/_drafts/memory-classification/SKILL.md)、[缺口清單](gaps-2026-11-29.md)。M1 完成的判定以 07 的 S1.0–S1.6 與第 4 節底線為準；本文件說明怎麼做到。
 
+> **2026-12-08 註記（[擁有者決定 F](owner-decisions-2026-12-08.md)）**：ClaudeX 的 MCP 伺服器已移除，完整程式保留在分支 `archive/mcp-server-before-skill-only-2026-12-08`。Agent 改照 claudex-memory skill 執行 CLI（`propose --file` 是唯一的寫入指令，範圍限 `global` 與允許清單），常用指令由 adapter [預先允許](restore.md#agent-permissions)，`UserPromptSubmit` 掛鉤[自動帶入相關記憶](install.md#auto-recall)。下文提到 MCP 的段落是當時的設計紀錄；目前做法以各段的 2026-12-08 註記與 [usage.md](usage.md)、[restore.md](restore.md) 為準。
+
 ## 0. 擁有者決定
 
 | 項目 | 決定 |
 |---|---|
 | 沉澱積極度 | 只在有價值時提煉：先用便宜的規則門檻過濾，通過才做語意提煉 |
 | 新條目核准 | 2026-12-06 起改為預設直接生效，只有三種情況待擁有者決定（[擁有者決定 E](owner-decisions-2026-12-06.md)，[審查關卡](pool.md#review-gates)）。原決定是「首版每條人工核准；自動提升只限 `authorize` 加獨立驗證收據」 |
-| 安裝範圍 | 先只對測試專案生效，驗收後再擴大到所有專案。2026-12-06 起（[擁有者決定 D](owner-decisions-2026-12-06.md)）MCP 預設登記給整個帳號，任何資料夾都能查詢與送出 `global`；自動擷取仍只在允許清單 |
+| 安裝範圍 | 先只對測試專案生效，驗收後再擴大到所有專案。2026-12-06 起（[擁有者決定 D](owner-decisions-2026-12-06.md)）任何資料夾都能查詢與送出 `global`（當時靠登記給整個帳號的 MCP；2026-12-08 [決定 F](owner-decisions-2026-12-08.md) 起改靠使用者層級的 skill、掛鉤與預先允許的 CLI 指令）；自動擷取仍只在允許清單 |
 | ADDITION-DIFF | 01–04 全部併入 M1；新目錄結構在 M1 一起完成 |
-| 沒有 MCP 的寫入 | 收件匣：Agent 把候選寫成 Markdown 放進 `inbox/`，ClaudeX 以相同檢查收進待審 |
+| 不能執行 CLI 的寫入 | 收件匣：Agent 把候選寫成 Markdown 放進 `inbox/`，ClaudeX 以相同檢查收進待審 |
 | experiences 粒度 | 領域資料夾加主題檔：`experiences/<領域>/<主題>.md` |
 | 專業領域 | ADDITION-TWO 的七大領域；每條選一個主領域，可加關聯領域，只存一份 |
 | 自動沉澱做法 | 背景提煉：hooks 只記指標，背景程序負責門檻與語意提煉 |
@@ -68,7 +70,7 @@ M1 分三段，依序施工：
 - 專案指引區塊：宿主只會讀自己專案或使用者資料夾裡的 `CLAUDE.md`／`AGENTS.md`，讀不到記憶庫裡的入口檔。因此 adapter 在宿主實際讀取的指示檔寫入 ClaudeX 管理的區塊（沿用現有指引區塊的插入方式，其他內容位元組不變）：M1 為 `D:/claudex-m1/demo/CLAUDE.md`，M2 的 Codex 為該專案的 `AGENTS.md`。區塊內容：記憶庫的絕對路徑、先讀 `<記憶庫>/RULES.md`、本專案的範圍名稱。
 - `RULES.md` 內容大綱：
   1. 目錄對應與檔案格式，附一筆完整範例。
-  2. 讀取：有 MCP 時用 `search`／`get`；沒有時直接讀正式目錄，只採用專案指引區塊列出的範圍加上 global（沒有指引區塊時只用 global），忽略 `status` 不是 active 的條目；不讀 `inbox/` 與 `.git/claudex/`。
+  2. 讀取：能執行 ClaudeX CLI 時用 `search`／`get`（claudex-memory skill；2026-12-08 以前是 MCP）；不能時直接讀正式目錄，只採用專案指引區塊列出的範圍加上 global（沒有指引區塊時只用 global），忽略 `status` 不是 active 的條目；不讀 `inbox/` 與 `.git/claudex/`。
   3. 寫入：一律寫成收件匣候選（格式見 2.5），先寫 `*.tmp` 再改名為 `*.md`，不直接修改正式檔。沒有寫入權限時只能讀取，不得宣稱已更新。
   4. 更新與去重：沿用穩定 ID 表示修正；以 `supersedes` 取代舊條目；相同內容不重送。
   5. 沉澱與分類：只記可重複使用的經驗，附來源、理由、適用與不適用情境、證據；不記原始對話、個資、密鑰或任務進度（專案進度以專案自己的 TASKS.md、PROGRESS.md 為準）。分類依 `agent-skills/_drafts/memory-classification/SKILL.md`：類型、主領域與關聯領域、範圍三個維度分開；證據不足時標為 unclassified；抽象化時保留來源與適用條件，區分觀察、推論與待確認的原則。
@@ -254,7 +256,7 @@ M1 分三段，依序施工：
 - 條目變成停用、被取代、被刪除或移出可讀範圍：只注入「ClaudeX：<ID> 已不再適用，請停止使用」，不附內容。
 - `seen_head` 與已通知清單在輸出寫出後才前進，逾時的那次會在下一個訊息重試。
 - 通知在下一個 UserPromptSubmit 才送達；回合進行中的核准要等下一個訊息才生效（7 節）。
-- 新會話透過 MCP `search`／`get`（或依 `RULES.md` 直接讀檔）取得新版。
+- 新會話透過 CLI 的 `search`／`get`（或依 `RULES.md` 直接讀檔）取得新版；擷取模式下掛鉤也會在每則擁有者訊息自動帶入相關條目（2026-12-08 起）。
 
 ### 3.6 背景程序
 
@@ -359,7 +361,10 @@ M1 分三段，依序施工：
 - 不傳 `base`，修訂既有條目（`target_id`）時除外。
 - 去重層次：hook 端的事件檔與糾正帳本 → 背景程序的游標與合併視窗（`/compact` 後立刻結束，第二個視窗沒有新紀錄）→ 待送區與條件式先讀後送 → 記憶庫的 CORE-5 修正 → 審查畫面把相近改寫歸在一組。
 
-### 3.10 MCP 伺服器
+### 3.10 MCP 伺服器（2026-12-08 已移除）
+
+> 決定 F 移除了 MCP 伺服器（`claudex/mcp.py`）與它的 `mcp` 動作。它的工具參數格式留在 `claudex/schema.py`，CLI 用來檢查 Agent 的 `propose`、`feedback`；它的範圍限制（global 加允許清單專案）由 CLI 的 `agent-cli` 範圍檢查接手（[pool.md](pool.md#agent-scopes)）；它的說明文字搬進 claudex-memory skill。以下是當時的設計。
+
 
 - 工具：`search`、`get`、`propose`，沒有核准。通道為 `mcp`，套用 2.11 的保留規則。
 - 每次呼叫重新判斷目前專案，依序：
@@ -411,7 +416,7 @@ M1 分三段，依序施工：
 第二步以執行環境的直譯器執行 `adapter-plan`／`adapter-apply`；啟動指令必須等於執行環境收據中的直譯器。沿用現有的計畫摘要、狀態鎖、備份、意圖與最終收據、紀錄流程。計畫拒絕目標位於產品目錄或記憶庫內。項目：
 
 - **hooks**（`C:/Users/User/.claude/settings.json`）：每個事件加一組 ClaudeX 專屬群組（只含一個指令含 `-m claudex.hook` 的 hook）。以保留原始位元組的方式插入；檢查「新檔去掉 ClaudeX 群組＝舊檔去掉 ClaudeX 群組」且「ClaudeX 群組＝預期內容」；寫入前驗證 JSON 並以 `bash -n -c` 檢查指令；重跑回報已滿足；唯讀與移除只刪 ClaudeX 群組。不使用 `args`、`onFailure`、`asyncRewake`，因為 PATH 上的 2.1.104 也讀同一個檔。
-- **MCP 登記**（指令型項目）：
+- **MCP 登記**（指令型項目；2026-12-08 起只會移除以前登記的 claudex 項目，見 [restore.md](restore.md#claude-code-setup)）：
   - 計畫記錄：Desktop 內建 `claude.exe` 的路徑、版本與 sha256；登記範圍；專案本機範圍時的工作目錄（允許清單的根目錄）；預期的項目 JSON；以唯讀方式從 `~/.claude.json` 讀出的現有 claudex 項目摘要。
   - 套用：重新核對執行檔 sha256 與該項目摘要，在指定工作目錄執行 `mcp add-json --scope <範圍> claudex '<json>'`，再只讀回該項目驗證。
   - 收據只存項目摘要與先前的 claudex 項目；從不複製 `~/.claude.json`。回復時執行 `mcp remove --scope <範圍> claudex`，再以先前的項目 `add-json`。
@@ -446,7 +451,7 @@ M1 分三段，依序施工：
 - 逐筆或批次核准、退回（附理由）、拒絕（附理由）、略過；需要修改時顯示以修訂內容 rebase 的指令。每次核准各自成為一個 commit；無變更的核准不建 commit。
 
 **誤操作防護與偵測**
-- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。
+- 防護：除唯讀動作外，所有會寫入 Git、記憶庫私有狀態或宿主與 ClaudeX 設定的指令，在 `CLAUDECODE=1` 時拒絕執行。唯讀動作：`search`、`get`、`index`、`export`、`status`、`hosts`、`health`、`preview`、`pending`、`feedback-list`、`remote-preview`、`revert-preview`、`restore-plan`、`adapter-plan`、`runtime-plan`、`review-plan`、`hook-status`；另外 `mcp` 不受防護，因為它就是宿主通道；`distill-next`、`distill-submit` 也不受防護，因為排程提煉的會話就是 Claude Code（它們只以 `claude-code-hook` 通道建立待審候選，從不核准）。不過 `distill-next` 會輸出所有允許清單專案停放工作的對話節錄與相關條目，`distill-submit` 會消耗任何專案的工作，所以兩者在工作目錄或 `CLAUDE_PROJECT_DIR` 位於任何允許清單根目錄內時拒絕執行；排程任務的工作資料夾在所有根目錄之外。這項檢查與 `CLAUDECODE` 防護一樣不是硬性邊界（會話切換目錄即可繞過），只擋住一般專案會話順手或受注入內容引導而跨專案讀取節錄。CLI 的 `propose` 以擁有者身分記錄，所以也被拒絕：Claude Code 會話的提名走 MCP 的 `propose` 或 `inbox/`（收件程序以 `inbox` 通道記錄，不受此防護影響）。2026-12-08 起（決定 F）：`mcp` 動作已移除；在 Claude Code 裡 CLI 的 `propose` 以 `agent-cli` 通道執行（不是擁有者身分），參數照 `claudex/schema.py` 檢查，範圍限 global 與允許清單專案；整批的 `import` 改為受防護。
 - 2026-12-06 起（[擁有者決定 E](owner-decisions-2026-12-06.md)，使用者不需要會 PowerShell），Agent 可替擁有者執行 `sync-due`、`import`、`sync`、`settle`、`revert`、`disable`、`undo`。這時 CLI 以 `agent-cli` 通道記錄（不是 `owner-cli`），寫入照樣經過審查關卡，commit 紀錄也記下通道。`import` 因此是沒有 MCP 時的提名後路；CLI 的 `propose` 仍被拒絕。決定待審候選的 `approve`、`return`、`reject`、`review`、`rebase`，以及 `remote-set`、`authorize`、`feedback-revert`、`init`、`connect`、`layout-migrate`、各種 `*-apply`、`distiller-login`、`distiller-check` 仍受防護。`disable`、`undo` 見 [docs/pool.md](pool.md#disable-undo)。2026-12-07 起 `feedback` 也不受防護：Agent 用過條目後回報結果（`agent-cli` 通道，或 MCP 的 `feedback` 工具）。Agent 自報的結果程式無法查證真假，所以這些紀錄帶通道名稱，只能把條目標為有爭議，不會讓條目升為已實證或降級；層級只隨擁有者自己的回饋或驗證者收據改變（[docs/pool.md](pool.md#trust)，2026-12-07 審查修正）。
 - 帶審查關卡的候選，擁有者在對話裡打字決定（例如「第 1 筆核准」）。UserPromptSubmit hook 只把整則訊息都是「編號加動作」的決定記成結構化資料（不存文字；問句不算），Agent 再執行不受防護的 `decide`，只帶它顯示的 `review-plan` 版本與卡片 `event_id`。`decide` 只用這個會話最新一句擁有者輸入的決定：要在 `choice_window`（預設 600 秒）內、未用過、這個會話的對話紀錄確認是人打的且文字解析出同樣的決定，卡片沒變也不比那句話新；第一次套用時固定每個編號對應的卡片；以 `owner-prompt` 通道套用，理由由系統寫入。細節見 [docs/pool.md](pool.md#owner-choices)。
 - 2026-12-08 起，擁有者指令可以在對話中同意（擁有者不開 PowerShell）：Agent 執行不受防護的 `owner-plan`（指令名稱加完整參數或參數檔），ClaudeX 檢查指令在允許清單內（`init`、`connect`、`remote-set`、`runtime-apply`、`adapter-apply`、`restore-apply`、`authorize`、`feedback-revert`、帶 `digest` 的 `layout-migrate`、`reindex`、新的 `hooks-mode`），算出涵蓋指令、參數、`--repo`／`--scope`、它會讀的檔案內容、摘要文字、時間與會話的摘要值，回傳由摘要值導出的四字母代碼與一句白話說明；擁有者打「同意 代碼」後 Agent 執行 `owner-run`。`owner-run` 不靠 hook：以 `CLAUDE_CODE_SESSION_ID` 找到 `~/.claude/projects/*/<會話>.jsonl`，要求最新一則人打的訊息（`distill.human`，同 `decide`）正好是這個代碼的同意、晚於 `owner-plan`、在 `approval_window`（預設 600 秒）內、請求未用過且檔案沒變；hook 已裝時它在 `owner-approvals/` 的紀錄必須指向同一則提示。通過後以 `owner-prompt` 通道照擁有者 CLI 執行，並寫入 `owner-approvals/audit.jsonl`。新電腦的 `runtime-apply`、`connect`、`init`、`adapter-apply` 因此也能在裝 hook 前同意。待審卡片的 `approve` 等仍走 `decide`，CLI `propose` 不在清單內。細節見 [docs/pool.md](pool.md#owner-approvals)。
