@@ -279,11 +279,11 @@ class FlowTest(Sandbox):
             done = approval.run({"code": result["code"]}, now=time.time() + 2)
             self.assertTrue(done["ok"], done)
             self.assertEqual([name for name, _ in calls],
-                             ["runtime", "pool", "sync", "adapter", "capture", "skill", "scheduled"])
+                             ["runtime", "skill", "pool", "sync", "adapter", "capture", "scheduled"])
             self.assertEqual(calls[0][1], "owner-prompt")
             steps = done["result"]["steps"]
             self.assertEqual([s["name"] for s in steps], [name for _, name in setup.STEPS])
-            self.assertEqual(steps[2]["status"], setup.SKIPPED)
+            self.assertEqual(steps[3]["status"], setup.SKIPPED)  # sync: no remote
             self.assertIn("| 執行環境 | 正常 |", done["result"]["table"])
             with self.assertRaisesRegex(ValueError, "already used"):
                 approval.run({"code": result["code"]}, now=time.time() + 3)
@@ -295,8 +295,8 @@ class FlowTest(Sandbox):
             done = setup.execute(plan, adapter=lambda p, c: adapter(p))
         self.assertFalse(done["ok"])
         self.assertEqual([s["status"] for s in done["steps"]],
-                         [setup.OK, setup.OK, setup.SKIPPED, setup.FAILED, setup.SKIPPED, setup.SKIPPED, setup.SKIPPED])
-        self.assertEqual(done["steps"][4]["reason"], "前一步失敗，沒有執行")
+                         [setup.OK, setup.OK, setup.OK, setup.SKIPPED, setup.FAILED, setup.SKIPPED, setup.SKIPPED])
+        self.assertEqual(done["steps"][5]["reason"], "前一步失敗，沒有執行")
         self.assertNotIn("capture", [name for name, _ in calls])
         self.assertNotIn("scheduled_task", done)
 
@@ -336,7 +336,7 @@ class GuideTest(unittest.TestCase):
     def test_install_agent_guide(self):
         guide = PRODUCT / "agent-skills" / "claudex-install" / "SKILL.md"
         text = guide.read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.splitlines()), 70)
+        self.assertLessEqual(len(text.splitlines()), 80)  # frontmatter included
         for needed in ("install.py plan", "install.py run --code", "同意", "GithubSelfToken", "編輯您帳戶的環境變數",
                        "ClaudeX 排程提煉", "hook-status", "transcript cannot be found", "claudex-memory",
                        "claudex-install", "_drafts"):
