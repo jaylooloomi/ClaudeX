@@ -5,7 +5,7 @@
 可以把這份指南交給 Claude Code，對它說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」。分工如下：
 
 - **Claude 可以代做**：clone、查版本、產生計畫（`runtime-plan`、`adapter-plan`）、寫計畫用的 JSON、檢查狀態（`hosts`、`health`、`hook-status`），以及幫你建立排程任務。
-- **一定要你自己在一般 PowerShell 執行**：安裝與設定的寫入指令（`runtime-apply`、`init`、`adapter-apply`），以及之後第一次設定 GitHub 遠端的 `remote-set`。從開始功能表開 PowerShell，不要用 Claude 裡的終端機。在 Claude Code 啟動的程序裡這些指令會被拒絕（`refused inside Claude Code`），這是刻意的防護：Agent 不能替你安裝或改設定。Claude 會把要貼的指令準備好給你。
+- **只有你能同意的步驟**：安裝與設定的寫入指令（`runtime-apply`、`init`、`connect`、`adapter-apply`、切換擷取模式的 `hooks-mode`），以及第一次設定 GitHub 遠端的 `remote-set`。Claude 直接執行這些會被拒絕（`refused inside Claude Code`），這是刻意的防護。2026-12-08 起不用開 PowerShell：Claude 會用一句白話告訴你會改什麼，附一個四個字母的代碼；你在對話框親手打「同意 代碼」（例如「同意 K7QM」），它才執行，10 分鐘內有效、只能用一次（[在對話中同意擁有者指令](pool.md#owner-approvals)）。只有 Claude 找不到這個對話的紀錄檔時，才會請你自己在一般 PowerShell 貼一行。
 - **裝好之後不再需要 PowerShell**（[擁有者決定 E](owner-decisions-2026-12-06.md)）：匯入、推送、停用、撤銷、還原都由 Claude 替你執行；待審的候選你在對話裡打字決定（例如「第 1 筆核准」），Claude 再套用。
 
 每個寫入步驟都分兩段：先「計畫」列出會寫到哪裡，你核對後再「套用」，套用時帶上計畫回傳的 `plan_id`。
@@ -127,7 +127,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 2. 隨便問一句話，等回答完，再關掉會話。
 3. 執行 `& $py -I -m claudex hook-status`，`events` 底下的 `SessionStart`、`UserPromptSubmit`、`Stop` 都要有剛才時間的紀錄，`status` 為 `ok`。時間是 UTC（結尾有 `Z`），加 8 小時就是台灣時間。
 
-確認後，用記事本打開 `%USERPROFILE%\.claudex\claude-code\hooks.json`，把最外層的 `"mode": "probe"` 改成 `"mode": "capture"` 並存檔（`distiller` 裡的 `"mode": "scheduled"` 不要動），然後用第 5 步同一份 JSON 再跑一次 `adapter-plan`，把新的 `plan_id` 換進 JSON，再跑 `adapter-apply`。計畫會保留你改好的模式：重新計畫時各項目顯示 `satisfied`、`hooks-json` 的 `mode` 為 `capture`，套用回傳 `installed: []`，這是正常的。ClaudeX 每次事件都會重讀 `hooks.json`，改成 capture 後不必重開會話。
+確認後，請 Claude 把擷取模式切到 capture：它執行 `owner-plan {"action":"hooks-mode","args":{"mode":"capture"}}`，說明會改什麼並給代碼，你打「同意 代碼」後它執行 `owner-run`（只改最外層的 `mode`，`distiller` 裡的 `"mode": "scheduled"` 等其他欄位不動；自己在一般 PowerShell 也可以跑 `& $py -I -m claudex hooks-mode --json '{"mode":"capture"}'`，不用再用記事本改）。然後用第 5 步同一份 JSON 再跑一次 `adapter-plan`，把新的 `plan_id` 換進 JSON，再跑 `adapter-apply`。計畫會保留你改好的模式：重新計畫時各項目顯示 `satisfied`、`hooks-json` 的 `mode` 為 `capture`，套用回傳 `installed: []`，這是正常的。ClaudeX 每次事件都會重讀 `hooks.json`，改成 capture 後不必重開會話。
 
 ## 7. 建立排程提煉任務
 
@@ -161,7 +161,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 
 第一台電腦已經把記憶庫推到私有 GitHub 庫（例如 `https://github.com/jaylooloomi/claudex-pool.git`）時，第二台電腦（例如公司電腦）不要 `init`，改用 `connect` 下載同一個庫，兩台之後透過 GitHub 互相同步。這裡用環境變數提供 token，不必在這台電腦的 credential manager 登入 GitHub；細節見[認證](git.md#git-auth)。
 
-照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），你說「好」之後由它代為執行，包括只有你能做的 `runtime-apply`、`connect`、`adapter-apply` 與改 `hooks.json`（它會在 Claude Code 外的環境執行，不用你開 PowerShell）。token 一律由你自己處理，不要貼進對話。
+照[擁有者決定 E](owner-decisions-2026-12-06.md)，Claude 會先用白話說明每個只能由你做的步驟（做什麼、寫到哪裡、為什麼要你自己來），你在對話框打它給的「同意 代碼」之後由它執行（`owner-plan`／`owner-run`，見[在對話中同意擁有者指令](pool.md#owner-approvals)），包括只有你能做的 `runtime-apply`、`connect`、`adapter-apply` 與切換擷取模式的 `hooks-mode`（不用手改 `hooks.json`，也不用開 PowerShell）。只說「好」不算同意。token 一律由你自己處理，不要貼進對話。
 
 1. **準備與取得程式**：照第 0、1、2 步（Python、Git for Windows、clone、`runtime-plan`／`runtime-apply`、設定 `$py`）。
 2. **設定 token 環境變數**（你自己做）：在 GitHub 建一個只給記憶庫那個 repo、權限只有 **Contents: Read and write** 的 fine-grained token。這台電腦已經有同名變數就跳過。用 Windows 的視窗設定，token 不會留在任何指令紀錄裡：按「開始」，搜尋「編輯您帳戶的環境變數」並開啟，在上半部「使用者變數」按「新增」，變數名稱填 `GithubSelfToken`，變數值貼上 token，按「確定」兩次。
@@ -175,7 +175,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
    ```
 
    然後**完全關掉 Claude app 再打開**，PowerShell 也重開。檢查變數有設好但不印出值：`[bool]$env:GithubSelfToken` 要是 `True`。
-3. **連接記憶庫**（一般 PowerShell）：選一個新的空資料夾（上層要存在、不在任何 Git checkout 裡），例如 `D:\claudex-pool`。把下面內容以 UTF-8 存成 `D:\claudex-install\connect.json`：
+3. **連接記憶庫**（Claude 用 `owner-plan` 準備 `connect`，你打「同意 代碼」後它執行並接著跑 `health`、`sync`、`status`；下面是自己在一般 PowerShell 做的寫法）：選一個新的空資料夾（上層要存在、不在任何 Git checkout 裡），例如 `D:\claudex-pool`。把下面內容以 UTF-8 存成 `D:\claudex-install\connect.json`：
 
    ```json
    {"remote": "https://github.com/jaylooloomi/claudex-pool.git", "branch": "main", "token_env": "GithubSelfToken", "private_confirmed": true}
@@ -194,7 +194,7 @@ ClaudeX 只擷取允許清單裡的專案資料夾，其他專案完全不受影
 4. **接上 Claude Code、探測與擷取、排程提煉、最後檢查**：照第 4 到第 8 步，`--repo` 一律用 `D:/claudex-pool`。這台電腦的允許清單可以和第一台不同。
 5. 之後兩台電腦的新 commit 都會自動推到 GitHub（[自動推送](pool.md#auto-push)），另一台在下次同步時取得。背景推送的程序（hooks 的 worker 和 MCP 啟動的 `sync-due`）只會多拿到 `token_env` 指定的那一個變數，交給蒸餾用 `claude -p` 的環境不會有它。`hook-status` 的 `push.error` 出現 `token-env` 時，表示 Claude app 是在設定變數之前開的：完全關掉 Claude app 再打開即可。
 
-已經用 credential manager 登入的電腦也可以改用環境變數：先 `remote-preview` 加 `"token_env": "GithubSelfToken"`，再照預覽 `remote-set`（擁有者指令，在一般 PowerShell 執行）。
+已經用 credential manager 登入的電腦也可以改用環境變數：先 `remote-preview` 加 `"token_env": "GithubSelfToken"`，再照預覽 `remote-set`（擁有者指令：Claude 用 `owner-plan` 說明，你打「同意 代碼」後它執行）。
 
 ## 之後的維護
 

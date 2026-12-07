@@ -272,7 +272,7 @@ class InterfaceTests(unittest.TestCase):
                                          "restore-plan", "adapter-plan", "runtime-plan", "review-plan",
                                          "hook-status", "distill-next", "distill-submit", "mcp", "sync-due",
                                          "import", "sync", "settle", "revert", "disable", "undo", "decide",
-                                         "feedback"})
+                                         "feedback", "owner-plan", "owner-run"})
         # Deciding a gated candidate and confirming an entry stay the owner's own; 2026-12-07: the agent records
         # feedback, which never approves or confirms.
         self.assertTrue({"approve", "return", "reject", "review", "rebase", "authorize", "remote-set", "init",

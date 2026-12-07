@@ -8,7 +8,7 @@
 
 ## 快速開始
 
-- **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的指令由你在一般 PowerShell 執行。
+- **新電腦安裝**：照[安裝指南](docs/install.md)。對 Claude Code 說「幫我照 https://github.com/jaylooloomi/ClaudeX 的 docs/install.md 安裝 ClaudeX」，它會帶你一步步做；會寫入設定的步驟，它先用一句話說明並給你一個代碼，你在對話框打「同意 代碼」它才執行。
 - **已經安裝好**：照下面三步快速上手，細節見[試用教學](#trial)。想用說的操作，裝上 [claudex-memory skill](#skill)。
 
 ### 三步上手
@@ -19,7 +19,7 @@ ClaudeX 是全域的：任何資料夾、任何對話（包括以前開的對話
 2. **自動生效**：排程任務每小時把值得記的工作整理成經驗，**直接生效**並自動推上你的私有 GitHub。每次生效都是一個 commit，可以查看、撤銷或修改，對 Claude 說「停用這條」「剛剛那條不要」就好。
 3. **只審少數幾筆**：只有三種情況會停下來等你決定：內容像密鑰、個資或像是要 Agent 執行的指令；和既有的經驗衝突；來源是外部網站或別人的內容。對 Claude 說「有什麼待審」，它會編號說明，你直接打「第 1 筆核准」即可。
 
-你不需要開 PowerShell，也不用記任何指令。只有安裝、升級和第一次設定 GitHub 遠端時，Claude 會給你一行貼到 PowerShell。
+你不需要開 PowerShell，也不用記任何指令。安裝、升級和第一次設定 GitHub 遠端這類只有你能做的事，Claude 會用一句話說明要改什麼並附一個四個字母的代碼，你在對話框打「同意 代碼」（例如「同意 K7QM」）它才執行；只說「好」不算（[在對話中同意擁有者指令](docs/pool.md#owner-approvals)）。
 
 卡住時對 Claude 說「ClaudeX 有在跑嗎」，或自己跑下面這行看狀態，各欄位的意思見[試用教學第 7 步](#trial)：
 

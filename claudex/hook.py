@@ -35,6 +35,14 @@ CHOICE_VERBS = {"approve": ("核准", "批准", "通過", "approve", "accept"), 
                 "reject": ("拒絕", "駁回", "reject"), "skip": ("跳過", "略過", "skip"),
                 # 2026-12-07: the owner confirms a provisional entry review-plan numbered (owner.decide).
                 "confirm": ("確認", "轉正", "confirm")}
+# 2026-12-08 owner approvals (claudex/approval.py): the owner approves one owner-only action in chat by typing a verb
+# and the four-letter code owner-plan printed, and nothing else. The alphabet leaves out letters that look like digits
+# or each other (B G I L O Q S Z), so a code is never a number decide could read. 核准 and the other card verbs stay
+# with decide.
+APPROVAL_VERBS = ("同意", "approve")
+APPROVAL_ALPHABET = "ACDEFHJKMNPRTUVWXY"
+APPROVAL_LENGTH = 4
+_APPROVAL = re.compile(rf"(?:{'|'.join(APPROVAL_VERBS)})\s*[:：]?\s*([a-z]{{{APPROVAL_LENGTH}}})")
 _VERB = "|".join(sorted((re.escape(w) for words in CHOICE_VERBS.values() for w in words), key=len, reverse=True))
 _ITEM = r"(?:第\s*)?#?\s*([0-9]{1,3})\s*(?:筆|項|條|個|號)?"
 _EVERY = r"(?:全部|所有|all)\s*(?:都\s*)?"
@@ -341,7 +349,8 @@ def _prune(run):
             (os.path.join(run.state, "ledger"), r"[0-9a-f]{64}\.json|.+\.tmp", RETENTION),
             (os.path.join(run.state, "prompt-state"), r"[0-9a-f]{16}\.json|notice-[0-9]{8}|.+\.tmp", RETENTION),
             (run.log_dir, r"hook-[0-9]{6}\.jsonl", RETENTION),
-            (os.path.join(run.root, "owner-choices"), r"[0-9a-f]{16}\.json|.+\.tmp", CHOICE_RETENTION)):
+            (os.path.join(run.root, "owner-choices"), r"[0-9a-f]{16}\.json|.+\.tmp", CHOICE_RETENTION),
+            (os.path.join(run.root, "owner-approvals"), r"ledger-[0-9a-f]{16}\.json|.+\.tmp", CHOICE_RETENTION)):
         cutoff = now - keep
         try:
             names = os.listdir(folder)
@@ -511,6 +520,42 @@ def _choices(prompt):
     return sorted(chosen, key=lambda pair: (pair[0] != "all", pair[0] if pair[0] != "all" else 0))[:CHOICE_LIMIT]
 
 
+def approval_code(prompt):
+    """The code an owner-typed approval names (同意 K7QM, approve k7qm), upper case, or None.
+
+    The whole prompt must be the verb and one code, optionally in 「」 and ending in one 。 . ! or ！; a question, a
+    quoted line inside a longer message or any other word approves nothing. Never returns prompt text."""
+    import unicodedata
+    if not isinstance(prompt, str):
+        return None
+    text = unicodedata.normalize("NFKC", prompt).casefold().strip()
+    if len(text) > 40:
+        return None
+    if text[:1] == "「" and text[-1:] == "」":
+        text = text[1:-1].strip()
+    text = re.sub(r"[。.!！]$", "", text).strip()
+    match = _APPROVAL.fullmatch(text)
+    code = match.group(1).upper() if match else None
+    return code if code and all(c in APPROVAL_ALPHABET for c in code) else None
+
+
+def _record_approval(run, session, data, prompt):
+    """2026-12-08: keep the latest owner-typed approval code with its prompt ID for approval.run to cross-check, or
+    forget an older one when the owner types anything else. Structured data only, never the prompt text."""
+    path = os.path.join(run.root, "owner-approvals", "ledger-" + _key(session) + ".json")
+    code = approval_code(prompt)
+    prompt_id, transcript = _text(data.get("prompt_id")), data.get("transcript_path")
+    if code is None or prompt_id is None or not isinstance(transcript, str) or not transcript:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    _save(path, {"v": 1, "prompt": prompt_id, "transcript": transcript, "at": time.time(), "code": code},
+          run.deadline)
+    run.codes.append("approval")
+
+
 def _record_choices(run, session, data, prompt):
     """Owner decision E: keep the latest owner-typed prompt's choices for owner.decide, or forget older ones.
 
@@ -530,6 +575,15 @@ def _record_choices(run, session, data, prompt):
     run.codes.append(f"choices-{len(found)}")
 
 
+def _record_owner(run, session, data, prompt):
+    """Owner choices for decide and owner approvals for approval.run; a failure in one keeps the other."""
+    for record, code in ((_record_choices, "choices-"), (_record_approval, "approval-")):
+        try:
+            record(run, session, data, prompt)
+        except Exception as exc:
+            run.codes.append(code + type(exc).__name__)
+
+
 def _outside(run, config, data):
     """Outside the allowlist only owner choices are kept, in capture mode, and only once one is parsed: no log."""
     session = _text(data.get("session_id"))
@@ -540,7 +594,7 @@ def _outside(run, config, data):
     if not run.environ.get("CLAUDE_CODE_ENTRYPOINT") and config.get("headless_human") is not True:
         run.version, run.entrypoint = _version(data.get("transcript_path"))
     if not _headless(run):
-        _record_choices(run, session, data, prompt)
+        _record_owner(run, session, data, prompt)
 
 
 def _headless(run):
@@ -820,10 +874,7 @@ def _prompt(run, entry, data):
         except Exception as exc:
             # Like freshness: a failed ledger, key or spool write costs only the correction notes.
             run.codes.append("correction-" + type(exc).__name__)
-        try:
-            _record_choices(run, session, data, prompt)
-        except Exception as exc:
-            run.codes.append("choices-" + type(exc).__name__)
+        _record_owner(run, session, data, prompt)
     path = _state_file(run, "prompt-state", session)
     saved = _read(path)
     try:

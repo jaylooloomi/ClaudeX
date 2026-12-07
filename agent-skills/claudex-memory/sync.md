@@ -2,7 +2,7 @@
 
 使用者說「同步記憶」「推到 GitHub」「commit push 記憶」「換電腦前先備份」「先把記憶拉下來」時照這份做。
 
-先跟使用者說清楚：**commit 在生效時已經自動做了**（每次生效或核准都會在本機記憶庫產生 commit）。設了私有遠端之後，**推送也是自動的**（擁有者決定 E）：生效後會在背景推上去，不用使用者操作。同步只在第一次設定遠端、背景推送失敗，或要從遠端拉回來時才需要。除了第一次設定遠端，其他都由你自己執行，不用擁有者開 PowerShell。
+先跟使用者說清楚：**commit 在生效時已經自動做了**（每次生效或核准都會在本機記憶庫產生 commit）。設了私有遠端之後，**推送也是自動的**（擁有者決定 E）：生效後會在背景推上去，不用使用者操作。同步只在第一次設定遠端、背景推送失敗，或要從遠端拉回來時才需要。都由你執行，不用擁有者開 PowerShell；第一次設定遠端也只要擁有者在對話裡打「同意 代碼」。
 
 ## 0. 先看背景推送的狀態
 
@@ -24,7 +24,7 @@
   - 回 `local-only`：沒有設遠端，走第 2 節。
   - 回 `busy`：另一個寫入正在進行，稍後再跑一次。
 
-第 2 節的 `remote-set` 是擁有者的動作，你準備好一行交給擁有者；第 3 節的 `sync` 你自己執行。
+第 2 節的 `remote-set` 是擁有者的動作：你用 `owner-plan` 準備，擁有者在對話裡打「同意 代碼」後你用 `owner-run` 執行；第 3 節的 `sync` 你自己執行。
 
 ## 1. 看現在的狀態
 
@@ -49,7 +49,19 @@
    ```
 
 4. 把回傳的**整個物件**原樣寫進 `D:/claudex-install/remote.json`（含 `remote`、`branch`、`expected_head`、`expected_old`；第一次 `expected_old` 是 `null`，這個鍵也要保留），再加上 `"private_confirmed": true`。用 Write 工具寫，UTF-8。
-5. 在聊天裡列出 `remote`、`branch`、`private_confirmed`，然後交給擁有者這一行（設遠端，成功才接著第一次推送）：
+5. 照 SKILL.md 的「擁有者同意」請擁有者同意設遠端：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex --repo <pool> owner-plan --json '{"action":"remote-set","file":"D:/claudex-install/remote.json"}'
+   ```
+
+   把 `tell_owner` 原樣轉告；擁有者打「同意 代碼」後執行 `owner-run`，成功（`"changed": true`）再照第 3 節自己做第一次推送：
+
+   ```bash
+   "$USERPROFILE/.claudex/runtime/Scripts/python.exe" -I -m claudex owner-run --json '{"code":"<代碼>"}'
+   ```
+
+   `owner-run` 回「transcript cannot be found」時才改給擁有者這一行 PowerShell（設遠端，成功才接著第一次推送）：
 
    ```powershell
    $py="$env:USERPROFILE\.claudex\runtime\Scripts\python.exe"; & $py -I -m claudex --repo <pool> remote-set --file D:/claudex-install/remote.json; if ($?) { '{"push":true,"expected_remote":"<remote>"}' | & $py -I -m claudex --repo <pool> sync --file - }

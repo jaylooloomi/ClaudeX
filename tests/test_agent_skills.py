@@ -130,8 +130,9 @@ class AgentSkillTest(unittest.TestCase):
         self.assertIn("remote-set", owner)
         self.assertLessEqual(owner, {"remote-set", "sync", "review"})
         # Everything else the agent runs itself, gated candidates included through decide.
+        # 2026-12-08: owner-only actions go through owner-plan and owner-run after the owner types 同意 CODE.
         self.assertTrue({"import", "sync", "settle", "revert", "disable", "undo", "sync-due", "decide",
-                         "review-plan"} <= agent, agent)
+                         "review-plan", "owner-plan", "owner-run"} <= agent, agent)
 
 
 class SessionsScriptTest(unittest.TestCase):
