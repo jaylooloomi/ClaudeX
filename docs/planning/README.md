@@ -4,6 +4,8 @@
 
 開發 Agent 首次接手，先讀 [開發 Agent 閱讀指南](開發Agent閱讀指南.md)，依核心方向、情境、架構到介面／Schema 理解文件順序；後續依任務按需加讀。
 
+要交由 Claude Code 持續開發時，可使用 [Claude Code 開發委託 Prompt](ClaudeCode開發委託Prompt.md) 的 /goal 指令與執行約定；本檔僅提供委託文字，尚未啟動實作，也不把候選方案升為定案。
+
 ## 已確認的方向
 
 | 文件 | 內容與狀態 |
