@@ -1,3 +1,3 @@
-# 文件已集中整理
+# 歷史文件已封存
 
-[請閱讀目前的規劃文件](planning/distillation-mvp-plan.md)。此處只保留舊連結入口，正文以新位置為準。
+本文件為舊規劃入口。請先閱讀 [最新規劃](planning/README.md)；原討論保留於 [歷史封存](planning/archive/distillation-mvp-plan.md)。
