@@ -10,7 +10,7 @@ function Arr($x,$y,$xx,$yy){$g.DrawLine($p,$x,$y,$xx,$yy)}
 $g.DrawString('六張表 Schema 關係圖｜討論版',$t,$ink,40,25)
 Txt '箭頭：外鍵所在表 → 被引用表（多 → 一）；PK 主鍵，FK 外鍵，UK 唯一約束。' 45 85
 Box 40 175 490 290 'domains｜領域' "PK  id`nUK  code（穩定代碼）`n      name（顯示名稱）`n      status（是否可用）" '#E0E7FF'
-Box 700 175 590 540 'memories｜目前成果' "PK  id`nFK  domain_id → domains.id`n      title / kind / project`n      summary`n      content_md / applies_when`n      basis / verification_status`n      status / current_revision / use_count`n      created_at / updated_at`n`n每筆一個主領域；可不限定領域。" '#DCFCE7'
+Box 700 175 590 540 'memories｜目前成果' "PK  id`nFK  domain_id → domains.id`n      title / kind`n      summary / keywords (JSON)`n      content_md / applies_when`n      basis / verification_status`n      status / current_revision / use_count`n      created_at / updated_at`n`n每筆一個主領域；可不限定領域。" '#DCFCE7'
 Box 1460 175 500 365 'memory_relations｜成果關聯' "PK  id（候選）`nFK  from_memory_id → memories.id`nFK  to_memory_id → memories.id`n      relation_type`n`n例：規範 M002 源自經驗 M001`n同一成果可有多筆關聯。" '#FEF3C7'
 Arr 695 300 535 300;Txt 'N → 1' 575 250
 Arr 1455 340 1295 340;Txt 'from：N → 1' 1300 290
