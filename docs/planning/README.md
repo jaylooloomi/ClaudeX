@@ -28,12 +28,12 @@
 | [通用系統架構](通用系統架構.md) | 已確認角色分工、API＋管理 CLI 與按需服務方向；框架與快取細節仍待確認，圖片已同步目前決策。 |
 | [萃取到保存流程範例](萃取到保存流程範例.md) | 三階段圖示已確認表達正確；是流程例子，不等於全部技術選型已定案。 |
 
-## 決策索引與歷史
+## 開發交接內容
 
 - [已確認決策索引](confirmed-decisions.md)：只整理有效方向；有衝突先回查此處與對應主題文件。
-- [archive/](archive/README.md)：舊憲法、早期 MVP、重複摘要、舊路徑及早期圖片。不是當前實作依據，不需逐份重讀。
-- images/：只保留目前主題文件引用的流程圖與架構確認圖；被取代圖片放 archive/images/。
+- 交接 planning 頂層全部 MD 與完整 images/，保留相對路徑即可。images 含現行圖片與產圖腳本，腳本僅在維護圖片時按需讀取。
+- archive 是原專案的封存備份，不複製、不閱讀，也不是缺漏資訊的補查入口。若現行規劃有未決內容，依閱讀指南處理。
 
 規劃文件目前仍在舊工具專案；v2 倉庫已指定但尚未因此執行遷移。未確認的推薦不因出現在文件或圖片中自動定案。
 
-目前圖片：[通用架構 v3](images/general-system-architecture-v3.png)、[萃取到保存範例 v2](images/distillation-three-stages-v2.png)。歷史版本僅留 archive/images/，最新文件不以舊圖作為實作依據。
+目前圖片：[通用架構 v3](images/general-system-architecture-v3.png)、[萃取到保存範例 v2](images/distillation-three-stages-v2.png)、[六表 Schema](images/six-table-schema.png)。現行連結不依賴封存圖片。
