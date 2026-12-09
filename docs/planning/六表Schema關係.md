@@ -26,3 +26,5 @@
 圖片產生來源：[render-six-table-schema.ps1](images/render-six-table-schema.ps1)。
 
 本輪同步：memories 增加 use_count，調用統計不改內容版本／修改時間；status 收斂為啟用／停用，不另設 enabled。來源工具由 agent_type 改名 agent_tool；來源標題 session_title 與內容標題 title 分開，不另設 topic。
+
+後續已確認新增 memories.summary，供 Agent 快速判斷是否讀全文，與正文同次保存並納入版本快照；六張表的關係不變。
