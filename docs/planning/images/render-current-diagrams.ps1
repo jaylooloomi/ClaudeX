@@ -38,7 +38,7 @@ Text '服務內共用核心與資料操作' 480 865
 Box 530 910 740 140 'Python 核心｜固定規則' "範圍與結構驗證、精確去重、重送識別`n預期版本、交易、快取失效、同步安排`n語意理解仍交給 Agent／subagent" '#DBEAFE'
 Arrow 900 830 900 905
 Box 510 1130 420 125 '記憶體快取｜候選' "摘要／單筆查詢的衍生副本`n有容量上限；更新後失效" '#FEF3C7'
-Box 1030 1130 660 125 '本機 SQLite｜唯一正式來源' "~/.hands/data/hands.sqlite`nmemories ＋ memory_revisions" '#DCFCE7'
+Box 1030 1130 660 125 '本機 SQLite｜唯一正式來源' "~/.hands/data/hands.sqlite`n六表：內容／版本／領域／關聯／來源／版本來源" '#DCFCE7'
 Arrow 720 1055 720 1125;Text '查詢／失效' 535 1075
 Arrow 1170 1055 1170 1125;Text '讀取／交易寫入' 1210 1075
 Box 1030 1350 660 150 '同步模組｜自動處理' "保存成功後產生一致 SQLite 快照＋manifest`n在 hands-memory 專案 commit，再 push`n失敗待補推，不撤銷已保存成果" '#DBEAFE'
